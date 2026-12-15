@@ -23,9 +23,12 @@ jobs:
           - os: ubuntu-24.04
             platform: linux
             build_args: --linux AppImage tar.gz --x64
-          - os: macos-14
-            platform: mac
-            build_args: --mac dmg zip --x64 --arm64
+          - os: macos-15
+            platform: mac-arm64
+            build_args: --mac dmg zip --arm64
+          - os: macos-15-intel
+            platform: mac-x64
+            build_args: --mac dmg zip --x64
           - os: windows-latest
             platform: win
             build_args: --win nsis --x64

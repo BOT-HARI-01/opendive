@@ -63,7 +63,7 @@ First working TypeScript, Node, and Electron build for GNOME 46 Wayland.
 - End-to-end live task through the Electron bar with the NIM actor.
 - Live human speech through the bar **Mic** button or `opendive listen` with the real microphone.
 - Live DeepSeek Flash call (same gateway is covered by mock server tests; `.env` pins NIM to avoid unnecessary DeepSeek usage).
-- macOS and Windows installers: built by GitHub Actions on `macos-14` and `windows-latest`; the native bridges have not been run on real macOS or Windows hardware yet.
+- macOS and Windows installers: built by GitHub Actions on `macos-15`, `macos-15-intel`, and `windows-latest`; the native bridges have not been run on real macOS or Windows hardware yet.
 - GitHub Pages and rolling release: workflows are committed and run on the next push to main.
 
 ### Security

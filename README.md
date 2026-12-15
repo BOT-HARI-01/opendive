@@ -90,7 +90,7 @@ Prebuilt packages are attached to the rolling GitHub Release and replaced on eve
 | macOS Intel | `Opendive-macOS-<version>-x64.dmg`, `.zip` | Experimental; unsigned. Right-click the app and choose Open |
 | Windows 10/11 x64 | `Opendive-Setup-<version>-x64.exe` | Experimental; unsigned. SmartScreen: More info, then Run anyway |
 
-The landing page at <https://bot-hari-01.github.io/opendive/#download> resolves these assets from the latest release automatically. The assets are produced by `.github/workflows/release.yml` on `ubuntu-24.04`, `macos-14`, and `windows-latest`, then uploaded to the rolling release `v<version>` with `gh release upload --clobber`.
+The landing page at <https://bot-hari-01.github.io/opendive/#download> resolves these assets from the latest release automatically. The assets are produced by `.github/workflows/release.yml` on `ubuntu-24.04`, `macos-15` (arm64), `macos-15-intel` (x64), and `windows-latest`, then uploaded to the rolling release `v<version>` with `gh release upload --clobber`.
 
 ### From source
 
