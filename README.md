@@ -96,7 +96,8 @@ The earlier `AgentSession` remains for CLI runs, dry runs, and environments with
 - **Continuous live voice and screen** with Gemini Live, OpenAI Realtime, or OpenRouter realtime.
 - **Exact native-resolution capture** (1920x1080 verified; no stretched frames) with changed-frame upload pacing.
 - **Visible beacon cursor** with smooth flight and click pulses, plus the real portal pointer moving underneath.
-- **Dynamic-island bar** with icon-only controls and hover expansion.
+- **Dynamic-island bar** with icon-only controls and hover expansion, using the dot app icon across windows and packaged builds.
+- **In-app updates** through Settings > Updates: checks GitHub Releases, downloads in place, and installs on restart while keeping keys, preferences, and session history.
 - **Daily session history** with timestamps and persistence across reconnects and restarts.
 - **Glass settings panel** with animated cards and write-only key fields.
 - **Dynamic installed-app discovery** on Linux with ambiguity handling and a system default URL handler.

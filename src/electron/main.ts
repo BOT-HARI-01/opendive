@@ -167,6 +167,11 @@ let updateState: UpdateState = { status: "idle", message: "Not checked yet." };
 
 const SETTINGS_FILE = path.join(cfg.configDir, "settings.json");
 const KEYS_FILE = path.join(cfg.configDir, "keys.json");
+const ALLOWED_LIVE_MODELS: Record<"geminiLiveModel" | "openaiRealtimeModel" | "openrouterLiveModel", string[]> = {
+  geminiLiveModel: ["gemini-4-live", "gemini-3.8-live"],
+  openaiRealtimeModel: ["gpt-realtime-2.1", "gpt-realtime-2.1-mini"],
+  openrouterLiveModel: ["google/gemini-3.8-live"],
+};
 
 function readJsonFile(file: string): Record<string, unknown> {
   try {
@@ -212,9 +217,15 @@ function applyStoredSettings(): void {
   } else {
     liveProviderPreference = (process.env.OPENDIVE_LIVE_PROVIDER || "auto").trim().toLowerCase();
   }
-  if (typeof settings.geminiLiveModel === "string" && /^[\w.\-:/]{1,120}$/.test(settings.geminiLiveModel)) cfg.geminiLiveModel = settings.geminiLiveModel;
-  if (typeof settings.openaiRealtimeModel === "string" && /^[\w.\-:/]{1,120}$/.test(settings.openaiRealtimeModel)) cfg.openaiRealtimeModel = settings.openaiRealtimeModel;
-  if (typeof settings.openrouterLiveModel === "string" && /^[\w.\-:/]{1,120}$/.test(settings.openrouterLiveModel)) cfg.openrouterLiveModel = settings.openrouterLiveModel;
+  if (typeof settings.geminiLiveModel === "string" && ALLOWED_LIVE_MODELS.geminiLiveModel.includes(settings.geminiLiveModel)) {
+    cfg.geminiLiveModel = settings.geminiLiveModel;
+  }
+  if (typeof settings.openaiRealtimeModel === "string" && ALLOWED_LIVE_MODELS.openaiRealtimeModel.includes(settings.openaiRealtimeModel)) {
+    cfg.openaiRealtimeModel = settings.openaiRealtimeModel;
+  }
+  if (typeof settings.openrouterLiveModel === "string" && ALLOWED_LIVE_MODELS.openrouterLiveModel.includes(settings.openrouterLiveModel)) {
+    cfg.openrouterLiveModel = settings.openrouterLiveModel;
+  }
   if (typeof settings.alwaysListen === "boolean") cfg.alwaysListen = settings.alwaysListen;
   if (typeof settings.voiceInput === "string" && settings.voiceInput.trim()) cfg.voiceInput = settings.voiceInput.trim();
   if (typeof settings.glassLevel === "number" && Number.isFinite(settings.glassLevel)) {
@@ -1826,7 +1837,7 @@ function registerIpc(): void {
       const value = patch[key];
       if (typeof value === "string") {
         const clean = value.trim();
-        if (!clean || !/^[\w.\-:/]{1,120}$/.test(clean)) return { ok: false, error: `Invalid model id for ${key}` };
+        if (!ALLOWED_LIVE_MODELS[key].includes(clean)) return { ok: false, error: `Unsupported model for ${key}` };
         cfg[key] = clean;
         settings[key] = clean;
       }

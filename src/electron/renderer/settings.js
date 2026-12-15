@@ -127,9 +127,13 @@
     if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.0";
     if (s.update) applyUpdateState(s.update);
     el.liveProvider.value = s.liveProviderPreference || "auto";
-    el.geminiModel.value = s.geminiLiveModel || "";
-    el.openaiModel.value = s.openaiRealtimeModel || "";
-    el.openrouterModel.value = s.openrouterLiveModel || "";
+    const pick = (select, value) => {
+      const found = Array.from(select.options).some((o) => o.value === value);
+      select.value = found ? value : select.options[0]?.value || "";
+    };
+    pick(el.geminiModel, s.geminiLiveModel);
+    pick(el.openaiModel, s.openaiRealtimeModel);
+    pick(el.openrouterModel, s.openrouterLiveModel);
     applyGlassLevel(s.glassLevel ?? 35);
     el.activeLine.textContent = s.liveConfigured
       ? `${providerLabel(s.liveProvider)} · ${s.liveModel}`

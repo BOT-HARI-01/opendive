@@ -40,16 +40,24 @@
           <div class="grid2">
             <label class="field">
               <span>Gemini Live model</span>
-              <input id="geminiModel" type="text" spellcheck="false" autocomplete="off" />
+              <select id="geminiModel">
+                <option value="gemini-4-live">Gemini 4 Live</option>
+                <option value="gemini-3.8-live">Gemini 3.8 Live</option>
+              </select>
             </label>
             <label class="field">
               <span>OpenAI Realtime model</span>
-              <input id="openaiModel" type="text" spellcheck="false" autocomplete="off" />
+              <select id="openaiModel">
+                <option value="gpt-realtime-2.1">GPT Realtime 2.1</option>
+                <option value="gpt-realtime-2.1-mini">GPT Realtime 2.1 mini</option>
+              </select>
             </label>
           </div>
           <label class="field">
             <span>OpenRouter realtime model</span>
-            <input id="openrouterModel" type="text" spellcheck="false" autocomplete="off" />
+            <select id="openrouterModel">
+              <option value="google/gemini-3.8-live">Gemini 3.8 Live</option>
+            </select>
           </label>
         </section>
 
