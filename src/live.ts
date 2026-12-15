@@ -42,7 +42,7 @@ export interface LiveBackend {
   sendAudio(pcm: Buffer): void;
   sendFrame(jpeg: Buffer): void;
   sendText(text: string): void;
-  sendToolResult(callId: string, name: string, output: string): void;
+  sendToolResult(callId: string, name: string, output: string, frame?: Buffer): void;
   close(): void;
 }
 
@@ -170,11 +170,11 @@ abstract class BaseLive implements LiveBackend {
 
   protected abstract sendTextImpl(text: string): void;
 
-  sendToolResult(callId: string, name: string, output: string): void {
-    this.sendToolResultImpl(callId, name, output);
+  sendToolResult(callId: string, name: string, output: string, frame?: Buffer): void {
+    this.sendToolResultImpl(callId, name, output, frame);
   }
 
-  protected abstract sendToolResultImpl(callId: string, name: string, output: string): void;
+  protected abstract sendToolResultImpl(callId: string, name: string, output: string, frame?: Buffer): void;
 
   close(): void {
     if (this.closed) return;
@@ -283,10 +283,15 @@ export class GeminiLiveBackend extends BaseLive {
     });
   }
 
-  protected sendToolResultImpl(callId: string, name: string, output: string): void {
-    this.sendJson({
-      toolResponse: { functionResponses: [{ id: callId, name, response: { output } }] },
-    });
+  protected sendToolResultImpl(callId: string, name: string, output: string, frame?: Buffer): void {
+    // Attach the fresh post-action screen image directly to the tool response.
+    // Realtime video can be reordered relative to tool results; inline parts
+    // keep observation tied to the exact action that produced it.
+    const entry: Record<string, unknown> = { id: callId, name, response: { output } };
+    if (frame && frame.length) {
+      entry.parts = [{ inlineData: { mimeType: "image/jpeg", data: frame.toString("base64") } }];
+    }
+    this.sendJson({ toolResponse: { functionResponses: [entry] } });
   }
 }
 
@@ -410,7 +415,8 @@ export class OpenAiStyleLiveBackend extends BaseLive {
     this.sendJson({ type: "response.create" });
   }
 
-  protected sendToolResultImpl(callId: string, name: string, output: string): void {
+  protected sendToolResultImpl(callId: string, name: string, output: string, frame?: Buffer): void {
+    if (frame && frame.length) this.sendFrameImpl(frame);
     this.sendJson({
       type: "conversation.item.create",
       item: { type: "function_call_output", call_id: callId, output },

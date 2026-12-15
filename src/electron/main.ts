@@ -1089,6 +1089,22 @@ function pointOnBar(nx: number, ny: number): boolean {
   return x >= b.x - 8 && x <= b.x + b.width + 8 && y >= b.y - 8 && y <= b.y + b.height + 8;
 }
 
+async function waitForFreshFrame(
+  before: Buffer | undefined,
+  backend: LiveBackend,
+  timeoutMs = 1200,
+): Promise<Buffer | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  let latest = liveBus?.latest()?.jpeg;
+  if (!before && latest) return latest;
+  while (Date.now() < deadline && liveBackend === backend) {
+    latest = liveBus?.latest()?.jpeg;
+    if (latest && (!before || !latest.equals(before))) return latest;
+    await sleep(60);
+  }
+  return latest;
+}
+
 async function abortableLiveWait(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   await new Promise<void>((resolve) => {
@@ -1212,6 +1228,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
   for (const call of calls) {
     if (liveBackend !== backend) return;
     let output = "";
+    let freshFrame: Buffer | undefined;
     if (call.name === "act") {
       const lines = call.args.lines;
       const key = JSON.stringify(lines);
@@ -1223,6 +1240,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       if (liveActRepeats >= 2) {
         // Do not loop the same sequence on an unchanged screen; ask for a new view.
         output = "Duplicate batch skipped: this exact sequence already ran. Inspect the current screen and use a different approach, or ask the user.";
+        freshFrame = await waitForFreshFrame(undefined, backend, 500);
         console.error("[live] duplicate act skipped:", key);
       } else {
         console.error("[live] act lines:", JSON.stringify(lines));
@@ -1235,8 +1253,8 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         liveActionAbort = ac;
         output = await executeLiveLines(lines, ac.signal);
         if (liveActionAbort === ac) liveActionAbort = null;
-        await sleep(350);
-        const frameAfter = liveBus?.latest()?.jpeg;
+        const frameAfter = await waitForFreshFrame(frameBefore, backend, 1200);
+        freshFrame = frameAfter;
         const lineText = (Array.isArray(lines) ? lines : []).join(" ; ");
         const looksLikePointerAction = /\b(click|double|rightclick|drag|move|type|press)\b/i.test(lineText);
         if (looksLikePointerAction && frameBefore && frameAfter && frameBefore.equals(frameAfter)) {
@@ -1262,10 +1280,13 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       output = `Unknown tool ${call.name}`;
     }
     if (liveBackend !== backend) return;
-    // Let the UI paint, then push a fresh frame before returning the tool result.
-    await sleep(call.name === "act" ? 320 : 80);
-    if (liveBackend === backend && liveBus?.latest()) backend.sendFrame(liveBus.latest()!.jpeg);
-    backend.sendToolResult(call.id, call.name, output);
+    if (!freshFrame) {
+      await sleep(80);
+      freshFrame = liveBus?.latest()?.jpeg;
+    }
+    const frameAge = liveBus?.latest() ? Date.now() - liveBus.latest()!.capturedAt : -1;
+    console.error(`[live] tool result ${call.name} + frame age ${frameAge}ms`);
+    backend.sendToolResult(call.id, call.name, output, freshFrame);
     await sleep(120);
   }
   if (liveBackend === backend && liveBus) {
@@ -1299,6 +1320,7 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
       break;
     case "speech_end":
       liveUserSpeaking = false;
+      if (liveBus?.latest()) backend.sendFrame(liveBus.latest()!.jpeg);
       break;
     case "user_transcript":
       console.error("[live] heard:", JSON.stringify(ev.text));
