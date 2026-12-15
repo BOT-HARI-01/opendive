@@ -1,0 +1,419 @@
+#!/usr/bin/env node
+/**
+ * opendive CLI: doctor, virtual/live task runs, and a portal capture probe.
+ */
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as readline from "node:readline";
+import {
+  loadConfig,
+  loadPortalState,
+  savePortalState,
+} from "./config";
+import { EventLogger } from "./core/logger";
+import { StaticFrameProvider, syntheticFrame } from "./core/frames";
+import { AgentSession, type FrameProvider } from "./core/session";
+import { DeepSeekActor, MockActor } from "./model";
+import { GstPipeWireCapture, FrameBus } from "./platform/capture";
+import { PortalExecutor, VirtualExecutor } from "./platform/injector";
+import { PortalError, PortalSession, portalCapabilities } from "./platform/portal";
+import type { Action, Actor, Frame } from "./types";
+
+const VERSION = "0.1.0";
+
+function parseArgs(argv: string[]): { cmd: string; flags: Record<string, string | boolean> } {
+  const [cmd = "help", ...rest] = argv;
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < rest.length; i += 1) {
+    const tok = rest[i];
+    if (!tok.startsWith("--")) continue;
+    const eq = tok.indexOf("=");
+    const key = eq >= 0 ? tok.slice(2, eq) : tok.slice(2);
+    if (eq >= 0) {
+      flags[key] = tok.slice(eq + 1);
+    } else if (i + 1 < rest.length && !rest[i + 1].startsWith("--")) {
+      flags[key] = rest[i + 1];
+      i += 1;
+    } else {
+      flags[key] = true;
+    }
+  }
+  return { cmd, flags };
+}
+
+function which(bin: string): string | null {
+  if (bin.includes("/")) return fs.existsSync(bin) ? bin : null;
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const full = path.join(dir, bin);
+    try {
+      fs.accessSync(full, fs.constants.X_OK);
+      return full;
+    } catch {
+      /* keep looking */
+    }
+  }
+  return null;
+}
+
+function runCmd(bin: string, args: string[], timeoutMs = 4000): Promise<{ ok: boolean; code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    execFile(bin, args, { timeout: timeoutMs, encoding: "utf8" }, (err, stdout, stderr) => {
+      const code = err && typeof (err as any).code === "number" ? (err as any).code : err ? 1 : 0;
+      resolve({ ok: !err, code, out: `${stdout || ""}${stderr || ""}`.trim() });
+    });
+  });
+}
+
+function ask(question: string): Promise<string> {
+  if (!process.stdin.isTTY) return Promise.resolve("");
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+  });
+}
+
+async function cmdDoctor(): Promise<number> {
+  const cfg = loadConfig();
+  let failures = 0;
+  const line = (level: "OK" | "WARN" | "FAIL", label: string, detail: string) => {
+    console.log(`[${level.padEnd(4)}] ${label.padEnd(24)} ${detail}`);
+    if (level === "FAIL") failures += 1;
+  };
+
+  line(process.versions.node.startsWith("2") ? "OK" : "WARN", "node", `${process.versions.node} (${process.platform}/${process.arch})`);
+  line("OK", "session", `type=${process.env.XDG_SESSION_TYPE || "?"} wayland=${process.env.WAYLAND_DISPLAY || "-"} x11=${process.env.DISPLAY || "-"} desktop=${process.env.XDG_CURRENT_DESKTOP || "?"}`);
+  line(
+    cfg.actorConfigured ? "OK" : "WARN",
+    "actor",
+    cfg.actorConfigured
+      ? `provider=${cfg.provider} model=${cfg.model} base=${cfg.baseURL} (key present)`
+      : "no actor key (DEEPSEEK_API_KEY or NVIDIA_API_KEY) - live model calls disabled; mock/virtual still work",
+  );
+  line(
+    cfg.nvidiaConfigured ? "OK" : "WARN",
+    "nvidia nim",
+    cfg.nvidiaConfigured ? `key present, actor=${process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"}, verifier=${cfg.verifierModel}` : "NVIDIA_API_KEY missing (optional NIM actor/verifier disabled)",
+  );
+  line(cfg.deepseekConfigured ? "OK" : "WARN", "deepseek", cfg.deepseekConfigured ? "key present" : "DEEPSEEK_API_KEY missing (optional; auto falls back to NIM when NVIDIA_API_KEY exists)");
+
+  const gst = which("gst-launch-1.0");
+  const gstInspect = which("gst-inspect-1.0");
+  if (gst && gstInspect) {
+    const r = await runCmd(gstInspect, ["pipewiresrc"]);
+    line(r.ok && r.out.includes("PipeWire source") ? "OK" : "FAIL", "gstreamer pipewiresrc", r.ok ? gst! : r.out.split("\n")[0] || "missing element");
+  } else {
+    line("FAIL", "gstreamer", "gst-launch-1.0 / gst-inspect-1.0 not found");
+  }
+
+  const chrome = which("google-chrome") || which("chromium") || which("chromium-browser");
+  line(chrome ? "OK" : "WARN", "chrome", chrome || "google-chrome not found in PATH");
+  line(which("gdbus") ? "OK" : "WARN", "gdbus", which("gdbus") || "gdbus not found (only used diagnostics)");
+
+  try {
+    const caps = await portalCapabilities();
+    const ok = caps.screenCastVersion >= 4 && caps.remoteDesktopVersion >= 1;
+    line(ok ? "OK" : "FAIL", "xdg portals", `ScreenCast v${caps.screenCastVersion}, RemoteDesktop v${caps.remoteDesktopVersion}, sources=${caps.availableSourceTypes}, cursors=${caps.availableCursorModes}, devices=${caps.availableDeviceTypes}`);
+  } catch (err) {
+    line("FAIL", "xdg portals", err instanceof Error ? err.message : String(err));
+  }
+
+  const saved = loadPortalState(cfg.configDir);
+  line(saved.restoreToken ? "OK" : "WARN", "portal restore token", saved.restoreToken ? `saved in ${cfg.configDir}` : "none yet (first live run will prompt once)");
+  line("OK", "capture config", `${cfg.captureWidth}x${cfg.captureHeight} @ ${cfg.captureFps} fps, quality ${cfg.jpegQuality}, settle ${cfg.settleMs}ms`);
+  console.log(`\nVerdict: ${failures === 0 ? "ready (warnings are optional)" : `${failures} blocker(s)`}`);
+  return failures === 0 ? 0 : 1;
+}
+
+async function openLivePortal(
+  cfg: ReturnType<typeof loadConfig>,
+  opts: { cursorMode?: "hidden" | "embedded"; requireInput?: boolean } = {},
+): Promise<PortalSession> {
+  const saved = loadPortalState(cfg.configDir);
+  const requireInput = opts.requireInput !== false;
+  const session = await PortalSession.open({
+    persist: true,
+    restoreToken: saved.restoreToken,
+    cursorMode: opts.cursorMode ?? "embedded",
+    requireInput,
+    onStage: (stage) => console.error(`[portal] ${stage}`),
+  });
+  // Save only a grant that includes pointer + keyboard, so a screen-only
+  // token never silently breaks live input on the next run.
+  if (session.restoreToken && (session.devices & 3) === 3) {
+    savePortalState(cfg.configDir, { restoreToken: session.restoreToken });
+  }
+  return session;
+}
+
+async function cmdPortalCapture(flags: Record<string, string | boolean>): Promise<number> {
+  const cfg = loadConfig();
+  const seconds = Math.max(1, Number(flags.seconds || 6) || 6);
+  let portal: PortalSession | null = null;
+  let capture: GstPipeWireCapture | null = null;
+  try {
+    portal = await openLivePortal(cfg, { requireInput: false });
+    console.log(`portal ready: node=${portal.stream.nodeId} logical=${portal.stream.width}x${portal.stream.height} pos=${portal.stream.positionX},${portal.stream.positionY} devices=${portal.devices} (${(portal.devices & 3) === 3 ? "pointer+keyboard granted" : "screen only, remote control not enabled"}) restoreToken=${portal.restoreToken ? "yes" : "no"}`);
+    const bus = new FrameBus(3);
+    capture = new GstPipeWireCapture({
+      nodeId: portal.stream.nodeId,
+      bus,
+      width: cfg.captureWidth,
+      height: cfg.captureHeight,
+      fps: cfg.captureFps,
+      jpegQuality: cfg.jpegQuality,
+      logicalWidth: portal.stream.width || cfg.captureWidth,
+      logicalHeight: portal.stream.height || cfg.captureHeight,
+      onLog: (l) => console.error(`[gst] ${l}`),
+      onExit: (code, tail) => console.error(`[gst] exit code=${code} tail=${tail.slice(-400)}`),
+    });
+    capture.start();
+    const first = await bus.waitForNext(null, 10_000);
+    if (!first) {
+      console.error("no frame captured within 10s");
+      console.error(capture.stats().stderrTail);
+      return 1;
+    }
+    console.log(`first frame: id=${first.id} bytes=${first.jpeg.length} ${first.width}x${first.height} after ${Date.now() - capture.stats().startedAt}ms`);
+    for (let i = 0; i < seconds; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = capture.stats();
+      console.log(`t+${i + 1}s frames=${s.frames} fps=${s.fps.toFixed(2)} bytes=${s.bytes} lastFrameAge=${s.lastFrameAt ? Date.now() - s.lastFrameAt : -1}ms`);
+    }
+    const st = capture.stats();
+    const outDir = path.join(cfg.repoRoot, "runs", "portal-capture");
+    fs.mkdirSync(outDir, { recursive: true });
+    const latest = bus.latest();
+    if (latest) {
+      const sample = path.join(outDir, "sample.jpg");
+      fs.writeFileSync(sample, latest.jpeg);
+      console.log(`saved ${sample} (${latest.jpeg.length} bytes)`);
+    }
+    console.log(`capture done: ${st.frames} frames, ${st.fps.toFixed(2)} fps avg, ${st.bytes} bytes`);
+    return st.frames > 0 ? 0 : 1;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  } finally {
+    if (capture) await capture.stop();
+    if (portal) await portal.close();
+  }
+}
+
+async function cmdRun(flags: Record<string, string | boolean>): Promise<number> {
+  const cfg = loadConfig();
+  const task = typeof flags.task === "string" ? flags.task.trim() : "";
+  if (!task) {
+    console.error('usage: opendive run --task "..." [--virtual] [--model mock|deepseek] [--image frame.jpg]');
+    return 2;
+  }
+  const virtual = flags.virtual === true || cfg.virtual;
+  const modelChoice = (typeof flags.model === "string" ? flags.model : flags.provider ? String(flags.provider) : cfg.actorConfigured ? "auto" : "mock").toLowerCase();
+  const maxSteps = typeof flags.steps === "string" ? Math.max(1, Number(flags.steps) || cfg.maxSteps) : cfg.maxSteps;
+  const confirm = flags["no-confirm"] === true ? false : cfg.confirm;
+  const localCommands = flags["no-local"] !== true;
+
+  let actor: Actor;
+  let actorLabel = "mock";
+  if (modelChoice === "mock") {
+    actor = new MockActor();
+  } else if (["auto", "deepseek", "nim", "nvidia"].includes(modelChoice)) {
+    // Resolve provider: explicit CLI choice overrides OPENDIVE_PROVIDER / auto.
+    const deepseekBaseURL = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim();
+    const deepseekModel = (process.env.OPENDIVE_MODEL || "deepseek-flash").trim();
+    const nimBaseURL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").trim();
+    const nimModel = (process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim();
+    let provider = cfg.provider;
+    if (modelChoice === "deepseek") provider = "deepseek";
+    else if (modelChoice === "nim" || modelChoice === "nvidia") provider = "nim";
+    else if (modelChoice === "auto" && provider === "none") {
+      provider = cfg.deepseekConfigured ? "deepseek" : cfg.nvidiaConfigured ? "nim" : "none";
+    }
+    const apiKey = provider === "deepseek" ? (process.env.DEEPSEEK_API_KEY || "").trim() : provider === "nim" ? (process.env.NVIDIA_API_KEY || "").trim() : "";
+    if (!apiKey || provider === "none") {
+      console.error(`No API key configured for provider '${provider === "none" ? modelChoice : provider}'. Put DEEPSEEK_API_KEY or NVIDIA_API_KEY in .env, pass --model deepseek or --model nim, or use --model mock.`);
+      return 2;
+    }
+    const baseURL = provider === "deepseek" ? deepseekBaseURL : nimBaseURL;
+    const model = provider === "deepseek" ? deepseekModel : nimModel;
+    actorLabel = `${provider}:${model}`;
+    actor = new DeepSeekActor({
+      apiKey,
+      baseURL,
+      model,
+      maxTokens: 512,
+      temperature: 0.1,
+      timeoutMs: 60_000,
+      maxRetries: 2,
+      extraBody: provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+    });
+    console.log(`[actor] ${actorLabel} via ${baseURL}`);
+  } else {
+    console.error(`unknown model '${modelChoice}' (use mock, auto, deepseek, or nim)`);
+    return 2;
+  }
+
+  if (!virtual && flags.image) {
+    console.error("--image is only supported with --virtual (no live desktop injection)");
+    return 2;
+  }
+
+  let portal: PortalSession | null = null;
+  let capture: GstPipeWireCapture | null = null;
+  let virtualExecutor: VirtualExecutor | null = null;
+  try {
+    let frames: FrameProvider;
+    let executor;
+    if (virtual) {
+      const imgPath = typeof flags.image === "string" ? flags.image : "";
+      let frame: Frame;
+      if (imgPath) {
+        const jpeg = fs.readFileSync(imgPath);
+        frame = { ...syntheticFrame(cfg.captureWidth, cfg.captureHeight), jpeg, id: 0, capturedAt: Date.now() };
+      } else {
+        frame = syntheticFrame(cfg.captureWidth, cfg.captureHeight);
+      }
+      frames = new StaticFrameProvider(frame);
+      virtualExecutor = new VirtualExecutor({ onAction: (a) => console.log(`[virtual] ${JSON.stringify(a)}`) });
+      executor = virtualExecutor;
+    } else {
+      portal = await openLivePortal(cfg);
+      console.log(`[portal] stream node=${portal.stream.nodeId} logical=${portal.stream.width}x${portal.stream.height} devices=${portal.devices}`);
+      const bus = new FrameBus(3);
+      capture = new GstPipeWireCapture({
+        nodeId: portal.stream.nodeId,
+        bus,
+        width: cfg.captureWidth,
+        height: cfg.captureHeight,
+        fps: cfg.captureFps,
+        jpegQuality: cfg.jpegQuality,
+        logicalWidth: portal.stream.width || cfg.captureWidth,
+        logicalHeight: portal.stream.height || cfg.captureHeight,
+        onLog: (l) => console.error(`[gst] ${l}`),
+      });
+      capture.start();
+      const first = await bus.waitForNext(null, 10_000);
+      if (!first) throw new Error("no screen frame captured - check the portal stream and GStreamer output");
+      frames = bus;
+      executor = new PortalExecutor(portal, {
+        logicalWidth: portal.stream.width || cfg.captureWidth,
+        logicalHeight: portal.stream.height || cfg.captureHeight,
+      });
+    }
+
+    const logger = new EventLogger("cli");
+    const session = new AgentSession({
+      actor,
+      executor,
+      frames,
+      logger,
+      maxSteps,
+      settleMs: cfg.settleMs,
+      confirm,
+      localCommands,
+      ui: {
+        status: (state) => console.log(`[status] ${state}`),
+        annotate: (action: Action) => console.log(`[annotate] ${JSON.stringify(action)}`),
+        confirm: async (question) => {
+          const answer = await ask(`\n[CONFIRM] ${question} [y/N] `);
+          return /^y(es)?$/i.test(answer.trim());
+        },
+        done: (summary) => console.log(`[done] ${summary}`),
+      },
+      onEvent: (type, data) => {
+        if (type === "model.decision") {
+          const a = data.action as Action;
+          console.log(`[step] ${a.type} ${JSON.stringify(a)} (ttft=${data.ttftMs}ms total=${data.totalMs}ms)`);
+        } else if (type === "action.executed" && data.error) {
+          console.log(`[exec] failed: ${data.error}`);
+        }
+      },
+    });
+    const result = await session.run(task);
+    console.log(`\nResult: ${result.decision} - ${result.reason} (steps=${result.steps}, actor=${actorLabel})`);
+    console.log(`Events: ${logger.file}`);
+    if (virtualExecutor) console.log(`Virtual actions: ${virtualExecutor.actions.length}`);
+    return result.ok ? 0 : 1;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  } finally {
+    if (capture) await capture.stop();
+    if (portal) await portal.close();
+  }
+}
+
+function cmdStop(): number {
+  const cfg = loadConfig();
+  const pidFile = path.join(cfg.configDir, "opendive.pid");
+  try {
+    const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    if (!Number.isFinite(pid) || pid <= 1) throw new Error("bad pid file");
+    process.kill(pid, "SIGUSR1");
+    console.log(`sent stop signal to pid ${pid}`);
+    return 0;
+  } catch (err) {
+    console.error(`no running Opendive Electron process found (${err instanceof Error ? err.message : String(err)})`);
+    return 1;
+  }
+}
+
+function usage(): void {
+  console.log(`opendive ${VERSION} - TypeScript/Node Skydive-style desktop agent for Linux
+
+Usage:
+  opendive doctor                         Check portals, GStreamer, Chrome, keys
+  opendive run --task "..." [options]     Run a task
+      --virtual                           Do not touch the desktop (dry-run)
+      --model mock|auto|deepseek|nim      Actor (default: auto; DeepSeek Flash if key present, else NIM Nemotron Omni)
+      --provider deepseek|nim             Same as --model for the actor provider
+      --image path.jpg                    Screenshot for --virtual tests
+      --no-confirm                        Skip human confirmation gates (tests only)
+      --no-local                          Disable instant local commands
+      --steps N                           Max steps
+  opendive portal-capture [--seconds 6]   Open portal + capture live frames (consent dialog)
+  opendive stop                           Ask running Electron app to stop
+  opendive version
+`);
+}
+
+async function main(): Promise<void> {
+  const { cmd, flags } = parseArgs(process.argv.slice(2));
+  let code = 0;
+  switch (cmd) {
+    case "doctor":
+      code = await cmdDoctor();
+      break;
+    case "run":
+      code = await cmdRun(flags);
+      break;
+    case "portal-capture":
+      code = await cmdPortalCapture(flags);
+      break;
+    case "stop":
+      code = cmdStop();
+      break;
+    case "version":
+    case "--version":
+    case "-v":
+      console.log(VERSION);
+      break;
+    default:
+      usage();
+      code = cmd === "help" || cmd === "--help" ? 0 : 2;
+  }
+  process.exitCode = code;
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.stack || err.message : String(err));
+    process.exitCode = 1;
+  });
+}
+
+export { PortalError };

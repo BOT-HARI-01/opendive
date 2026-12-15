@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <title>Opendive</title>
+    <link rel="stylesheet" href="bar.css" />
+  </head>
+  <body>
+    <div id="shell" class="shell">
+      <section class="bar" aria-label="Opendive control bar">
+        <div class="row main-row">
+          <div class="orb" id="orb" aria-hidden="true"><span></span></div>
+          <input
+            id="prompt"
+            type="text"
+            dir="auto"
+            placeholder="Tell Opendive what to do..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Task"
+          />
+          <label class="sim" title="Dry run: mock actor, no portal consent, no desktop input">
+            <input type="checkbox" id="simulate" />
+            <span>Simulate</span>
+          </label>
+          <button id="start" class="btn primary" title="Start (Enter)">Start</button>
+          <button id="stop" class="btn danger" hidden title="Stop (Ctrl+Shift+Esc)">Stop</button>
+          <button id="quit" class="btn ghost" title="Quit Opendive" aria-label="Quit">×</button>
+        </div>
+
+        <div class="row status-row">
+          <span class="dot idle" id="dot"></span>
+          <span id="status" class="status-text">Starting...</span>
+          <span id="meta" class="meta"></span>
+        </div>
+
+        <div id="confirm" class="confirm" hidden>
+          <div class="confirm-text" id="confirmQ"></div>
+          <div class="confirm-actions">
+            <button id="deny" class="btn subtle">Deny</button>
+            <button id="approve" class="btn approve">Approve</button>
+          </div>
+        </div>
+
+        <div id="toast" class="toast" hidden></div>
+      </section>
+    </div>
+    <script src="bar.js"></script>
+  </body>
+</html>

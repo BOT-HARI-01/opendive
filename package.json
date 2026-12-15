@@ -1,0 +1,29 @@
+{
+  "name": "opendive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Skydive-style real-time computer-use agent for Linux \u2014 TypeScript/Node + Electron, GNOME Wayland portals, DeepSeek Flash actor.",
+  "license": "MIT",
+  "main": "dist/src/electron/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && mkdir -p dist/src/electron && cp -r src/electron/renderer dist/src/electron/",
+    "start": "npm run build --silent && ELECTRON_OZONE_PLATFORM_HINT=x11 electron --ozone-platform=x11 --no-sandbox dist/src/electron/main.js",
+    "cli": "npm run build --silent && node dist/src/cli.js",
+    "doctor": "npm run build --silent && node dist/src/cli.js doctor",
+    "test": "npm run build --silent && node --test dist/test/*.test.js",
+    "clean": "rm -rf dist"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dbus-next": "^0.10.2",
+    "openai": "^7.74.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.7.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}
