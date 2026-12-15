@@ -8,6 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Action, ExecResult, Executor, MouseButton } from "../types";
 import { charToKeysym, parseChord } from "./keys";
+import { nativeLaunchCommand } from "./native";
 import type { PortalSession } from "./portal";
 
 const BUTTON_CODE: Record<MouseButton, number> = { left: 272, right: 273, middle: 274 };
@@ -445,7 +446,12 @@ export class PortalExecutor implements Executor {
 /** Spawn an app/URL without involving the model or desktop portal. */
 export async function spawnLaunch(target: string): Promise<ExecResult> {
   try {
-    const { cmd, args } = launchCommand(target);
+    // Linux resolves installed desktop entries; macOS and Windows use their
+    // native open/start commands instead of Linux gtk-launch or xdg-open.
+    const { cmd, args } =
+      process.platform === "darwin" || process.platform === "win32"
+        ? nativeLaunchCommand(process.platform, target)
+        : launchCommand(target);
     await new Promise<void>((resolve, reject) => {
       const child = spawn(cmd, args, { stdio: "ignore", detached: true });
       child.once("error", (err) => reject(new Error(`could not launch ${cmd}: ${err.message}`)));
