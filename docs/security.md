@@ -74,6 +74,24 @@ Everything else is rejected. No shell is used. Model output cannot inject extra 
 - `OpenPipeWireRemote` is not needed for local capture because GStreamer connects to the portal's PipeWire node by path. The method is exposed on `PortalSession` for future use.
 - If `persist: true` succeeds, the new single-use restore token is saved immediately after Start and is used on the next run.
 
+## Voice data flow
+
+```text
+Mic button / Ctrl+Shift+M / opendive listen
+  -> ffmpeg -f pulse -i default -ac 1 -ar 16000 -f s16le pipe:1
+  -> VoiceActivityCollector in memory (pre-roll 200 ms, 900 ms silence end, 15 s max)
+  -> PCM16 WAV in memory -> base64 data URL
+  -> POST NVIDIA NIM /chat/completions with audio_url + text prompt
+  -> cleaned transcript -> bar prompt -> optional auto-start of AgentSession
+```
+
+- Microphone capture starts only on explicit user action. There is no wake-word engine and no background listening.
+- Raw audio stays in memory in the `VoiceRecorder`/`VoiceActivityCollector`. The bar and Electron path never write audio files. The CLI writes a file only with `opendive listen --save <path>`.
+- The transcript becomes the task prompt and is logged in `events.jsonl` through normal session events. Treat the `runs/` directory as private.
+- Speaking while a task runs aborts the current task before listening for the replacement command, so voice outranks the running agent.
+- If `NVIDIA_API_KEY` is missing, the Mic button is disabled and the CLI exits with a clear error; voice never falls back to an unauthenticated endpoint.
+- Voice prompts are fixed English instructions. The setting `OPENDIVE_VOICE_AUTOSTART=0` fills the prompt without starting the task, which lets the user review the transcript before any desktop action.
+
 ## Logging and redaction
 
 - The bar logs step events and timings to stderr only when `OPENDIVE_DEBUG=1`.

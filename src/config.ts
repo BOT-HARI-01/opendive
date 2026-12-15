@@ -54,6 +54,15 @@ export interface AppConfig {
   /** Optional verifier model on NVIDIA NIM. */
   verifierModel: string;
   nvidiaApiKey: string;
+  nvidiaBaseURL: string;
+  /** Voice input via ffmpeg + NVIDIA NIM speech-to-text. */
+  voiceConfigured: boolean;
+  voiceAutoSubmit: boolean;
+  voiceAsrModel: string;
+  voiceInput: string;
+  voiceMaxMs: number;
+  voiceSilenceMs: number;
+  voiceStartTimeoutMs: number;
   captureFps: number;
   captureWidth: number;
   captureHeight: number;
@@ -125,6 +134,14 @@ export function loadConfig(): AppConfig {
     model,
     verifierModel: (process.env.NVIDIA_VERIFIER_MODEL || "nvidia/nemotron-3.5-super-vl-120b-a12b").trim(),
     nvidiaApiKey: nvidiaKey,
+    nvidiaBaseURL: nimBaseURL,
+    voiceConfigured: nvidiaKey.length > 0,
+    voiceAutoSubmit: boolEnv("OPENDIVE_VOICE_AUTOSTART", true),
+    voiceAsrModel: (process.env.OPENDIVE_VOICE_ASR_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim(),
+    voiceInput: (process.env.OPENDIVE_AUDIO_INPUT || "default").trim(),
+    voiceMaxMs: numberEnv("OPENDIVE_VOICE_MAX_MS", 15000, 1000, 60000),
+    voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 900, 200, 5000),
+    voiceStartTimeoutMs: numberEnv("OPENDIVE_VOICE_START_TIMEOUT_MS", 8000, 1000, 30000),
     captureFps: numberEnv("OPENDIVE_CAPTURE_FPS", 4, 1, 15),
     captureWidth: numberEnv("OPENDIVE_CAPTURE_WIDTH", 1280, 640, 2560),
     captureHeight: numberEnv("OPENDIVE_CAPTURE_HEIGHT", 800, 400, 1600),

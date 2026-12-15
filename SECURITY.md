@@ -7,6 +7,7 @@ Opendive is a deliberately powerful tool: it can see your desktop and inject poi
 Opendive runs as your normal user with no root privileges. After you approve the GNOME portal dialog, it can:
 
 - capture the monitor you shared and send JPEG frames to the configured model endpoint,
+- capture microphone audio only while voice listening is active and send the WAV clip to the configured NVIDIA NIM endpoint for transcription,
 - move the pointer, click, drag, scroll, and type into whichever app has focus,
 - launch whitelisted applications, URLs, domains, and simple desktop IDs,
 - read and act on everything visible on the shared screen.
@@ -47,6 +48,7 @@ Include a description of the issue, reproduction steps, the affected version, an
 - DeepSeek error messages are truncated and checked in tests to confirm the key does not appear.
 - Screen frames are sent only to the configured model endpoint (`DEEPSEEK_BASE_URL`, default `https://api.deepseek.com`). No telemetry or other network destination is used.
 - Frames and prompts leave your machine for the model call. Do not share a monitor containing data you are not willing to send to that provider.
+- Voice clips are sent to NVIDIA NIM (`NVIDIA_BASE_URL`, model from `OPENDIVE_VOICE_ASR_MODEL`) only after you start listening from the bar, `Ctrl+Shift+M`, or `opendive listen`. The app does not write microphone audio to disk; only `opendive listen --save path.wav` saves a clip, and only when you pass that flag. There is no wake-word or always-on listening mode.
 
 ### Approval gate outside the model
 

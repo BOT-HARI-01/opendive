@@ -74,6 +74,10 @@ opendive/
       capture.ts             # GStreamer pipewiresrc to FrameBus
       keys.ts                # X11 keysym table and chord parser
       injector.ts            # PortalExecutor, VirtualExecutor, launch whitelist
+    voice/
+      recorder.ts            # ffmpeg mic capture, WAV encoder, VAD collector
+      asr.ts                 # NVIDIA NIM Nemotron Omni transcription
+      index.ts
     electron/
       main.ts                # windows, IPC, session orchestration, shortcuts
       preload.ts             # context-isolated bridge
@@ -81,8 +85,11 @@ opendive/
   test/
     core.test.ts             # keys, capture, policy, session, injector
     model.test.ts            # schema, prompts, DeepSeek streaming and retries
+    voice.test.ts            # WAV, VAD, transcript cleanup, NIM ASR
+  site/
+    index.html               # landing page source, published from gh-pages
+    assets/                  # styles.css, main.js, og-card.svg
   docs/
-    REFERENCES.md            # notes from opensky, freefall, opendyv, openskydive
     PLAN.md                  # scope, work split, verification gates
     security.md              # security implementation notes
   .github/workflows/ci.yml
@@ -95,7 +102,7 @@ opendive/
 - **Security issues:** read [SECURITY.md](./SECURITY.md) and report privately. Do not file public issues for vulnerabilities.
 - **Platform adapters:** KDE Plasma, wlroots, and other compositors are welcome behind the existing `FrameProvider` and `Executor` contracts. Keep compositor-specific code in `src/platform/`.
 - **Model providers:** new actors must implement `Actor` and return a validated `Action`. Keep provider-specific request and retry logic inside `src/model/`.
-- **Docs:** improvements to the README, reference notes, and security notes are welcome, especially after live testing on new desktops.
+- **Docs:** improvements to the README and security notes are welcome, especially after live testing on new desktops.
 
 ## Writing style
 

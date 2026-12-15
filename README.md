@@ -1,6 +1,6 @@
 # Opendive
 
-A Skydive-style real-time computer-use agent for Linux, built with **TypeScript, Node.js, and Electron** for **GNOME Wayland**.
+A Skydive-style real-time computer-use agent for the desktop, built with **TypeScript, Node.js, and Electron**. **GNOME Wayland** is the validated backend; automated **macOS** and **Windows** builds are downloadable from GitHub Releases and the landing page.
 
 Type a task. Opendive sees your desktop through the XDG ScreenCast portal, asks its actor model for one typed desktop action per step, passes risky actions through a human approval gate, and executes pointer and keyboard input through the XDG RemoteDesktop portal. A transparent Electron overlay shows status, click halos, and annotations.
 
@@ -10,7 +10,8 @@ Type a task. Opendive sees your desktop through the XDG ScreenCast portal, asks 
 
 - Publisher: `BOT-HARI-01` | Version: `0.1.0` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
-- Research and architecture notes: `~/Code/dart_learning/skydive-research/` (outside this repo)
+- Website and downloads: <https://bot-hari-01.github.io/opendive/>
+- Releases: <https://github.com/BOT-HARI-01/opendive/releases/latest>
 
 ---
 
@@ -21,6 +22,10 @@ Type a task. Opendive sees your desktop through the XDG ScreenCast portal, asks 
 - **DeepSeek Flash and NVIDIA Nemotron actors.** One OpenAI-compatible streaming gateway for DeepSeek (`https://api.deepseek.com`, model `deepseek-flash`) and NVIDIA NIM (`https://integrate.api.nvidia.com/v1`, default actor `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`). Bounded retries for 429, 5xx, network and timeout errors; no retries for 4xx or aborted requests. API keys are never logged.
 - **NIM coordinate normalization.** Nemotron 3 Nano Omni and Nemotron 3.5 Super VL 120B on NIM often return 0..1 fractional coordinates (`x: 0.2307`) and Super VL sometimes omits the `action` field. The gateway normalizes fractions to 0..1000 and infers the obvious action from the fields present before validation, so a README tab click becomes `click x=231 y=128` instead of a click at pixel 0.
 - **Thinking off for NIM actors.** Requests to NIM include `chat_template_kwargs: { enable_thinking: false }` for Nemotron instruct speed. `NVIDIA_VERIFIER_MODEL` defaults to `nvidia/nemotron-3.5-super-vl-120b-a12b`.
+- **Voice control through NVIDIA NIM.** Click **Mic** in the bar or press `Ctrl+Shift+M`. ffmpeg captures 16 kHz mono PCM with voice activity detection (two loud frames start speech, 900 ms of silence ends it, 200 ms pre-roll). Nemotron 3 Nano Omni transcribes the WAV clip, the cleaned transcript fills the prompt, and the task auto-starts unless `OPENDIVE_VOICE_AUTOSTART=0`. Speaking while a task runs interrupts it first.
+- **Automated builds for Linux, macOS, and Windows.** electron-builder targets AppImage and tar.gz (Linux x64), dmg and zip (macOS x64 and arm64), and an NSIS installer (Windows x64). The `Release desktop builds` workflow rebuilds and overwrites the rolling GitHub Release assets on every push to `main`. The `Deploy landing page` workflow publishes `site/` to `gh-pages`, and the download buttons resolve the newest release assets through the GitHub API.
+- **Experimental macOS and Windows runtime.** Electron `desktopCapturer` supplies frames on non-Linux platforms. A JXA (`osascript`) helper drives CoreGraphics and System Events on macOS, and a PowerShell helper drives user32 and SendKeys on Windows. These bridges need Accessibility permission on macOS or an interactive desktop on Windows, are unsigned, and are not yet validated to the same level as the Linux GNOME portal backend.
+- **Monochrome landing page and app UI.** The site and Electron chrome use a flat monochrome palette with a single lime accent, no gradients, no icon libraries, no emojis, and no pill-style eyebrow. `site/` is dependency-free and includes a centered dive-themed hero, voice walkthrough, download cards, quick start, and honest status.
 - **One observation per step.** Capture never blocks on the model. Each step reads the latest frame, sends the task plus the last eight action results, validates the returned action, executes it, waits for a fresh frame, and repeats.
 - **Instant local commands.** Exact commands such as `type hello`, `open https://example.com`, `open chrome`, `scroll down 5`, `press ctrl+l`, and `label Ship it` skip the model entirely and execute in the local loop.
 - **Human approval gate outside the model.** Enter or Return and clicks after typing in a risky context (`send`, `submit`, `delete`, `pay`, `purchase`, `post`, and similar words) require **Approve** in the bar. Destructive shell text typed by the model is always gated. Denials are fed back to the model, and three denials stop the task.
@@ -44,7 +49,10 @@ Opendive targets **this Linux laptop** first:
 | Shell | Electron 45 with `--ozone-platform=x11` and software compositing | Keeps transparent always-on-top windows and click-through predictable on GNOME |
 | Actor | DeepSeek Flash (`deepseek-flash`) or NVIDIA NIM Nemotron 3 Nano Omni (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`) | Auto picks DeepSeek when `DEEPSEEK_API_KEY` exists, otherwise NIM when `NVIDIA_API_KEY` exists. Override with `OPENDIVE_PROVIDER=deepseek\|nim` |
 | Verifier (future/optional) | `nvidia/nemotron-3.5-super-vl-120b-a12b` on NIM | Also validated as a selectable actor |
-| Candidate targets | Windows, macOS, KDE Plasma, wlroots | Not implemented yet |
+| macOS 13+ (experimental) | Electron `desktopCapturer` + JXA/CoreGraphics and System Events helper | Unsigned build; grant Screen Recording and Accessibility. `npm run dist:mac` builds x64 and arm64 on a Mac. |
+| Windows 10/11 x64 (experimental) | Electron `desktopCapturer` + PowerShell user32/SendKeys helper | Unsigned installer; SmartScreen may warn. `npm run dist:win` builds on Windows. |
+
+Experimental backend flow on macOS and Windows: `npm start` opens the same bar and overlay, uses Electron `desktopCapturer` thumbnails as the frame source, and routes model actions through `NativeExecutor` and the platform helper in `native/`. Live CLI runs and `portal-capture` remain Linux-only; `run --virtual`, `transcribe`, and `listen` work wherever Node and ffmpeg run.
 
 **First live run:** GNOME shows one consent dialog with a screen picker and a switch labeled **Allow Remote Interaction**. That switch is **off by default**. Pick the screen, turn **Allow Remote Interaction** ON, then click **Share**. If you only click Share, the portal returns `devices=0` (view-only) and Opendive stops with a clear error instead of pretending input works. With `persist: true`, the portal returns a single-use restore token that Opendive stores in `~/.config/opendive/portal-session.json` (mode 0600) only when pointer and keyboard were granted. Later runs try to restore silently. If a saved token was screen-only, Opendive discards it and shows one fresh dialog. If the stored token is rejected, GNOME prompts again.
 
@@ -54,16 +62,37 @@ Opendive targets **this Linux laptop** first:
 
 - Node.js 20 or newer (developed on Node 24.18)
 - npm 10 or newer
-- Linux with `gst-launch-1.0` and the GStreamer `pipewiresrc` element
-- `google-chrome` or `chromium` on `PATH` for URL launches and tests
 - A DeepSeek API key (`DEEPSEEK_API_KEY`) or an NVIDIA NIM API key (`NVIDIA_API_KEY`) for live model calls
-- GNOME 46 or newer on Wayland with `xdg-desktop-portal-gnome`
+- `ffmpeg` for voice input and microphone capture; an NVIDIA NIM key is required for speech-to-text
 
-Optional diagnostics: `gdbus`, `xwininfo`.
+Linux (validated backend):
+
+- Ubuntu 24.04 with GNOME 46 on Wayland and `xdg-desktop-portal-gnome`
+- GStreamer `gst-launch-1.0` with the `pipewiresrc` element
+- `google-chrome` or `chromium` on `PATH` for URL launches and tests
+
+macOS and Windows (experimental): download a package from the Releases page or the landing page, or build from source on the matching OS. macOS needs Screen Recording and Accessibility permissions; Windows needs an unlocked interactive desktop.
+
+Optional diagnostics: `gdbus`, `xwininfo` on Linux.
 
 ---
 
 ## Install
+
+### Download installers
+
+Prebuilt packages are attached to the rolling GitHub Release and replaced on every push to `main`:
+
+| Platform | Asset | Notes |
+| --- | --- | --- |
+| Linux x64 | `Opendive-Linux-<version>-x64.AppImage`, `.tar.gz` | Validated backend. `chmod +x` the AppImage before running |
+| macOS Apple Silicon | `Opendive-macOS-<version>-arm64.dmg`, `.zip` | Experimental; unsigned. Right-click the app and choose Open |
+| macOS Intel | `Opendive-macOS-<version>-x64.dmg`, `.zip` | Experimental; unsigned. Right-click the app and choose Open |
+| Windows 10/11 x64 | `Opendive-Setup-<version>-x64.exe` | Experimental; unsigned. SmartScreen: More info, then Run anyway |
+
+The landing page at <https://bot-hari-01.github.io/opendive/#download> resolves these assets from the latest release automatically. The assets are produced by `.github/workflows/release.yml` on `ubuntu-24.04`, `macos-14`, and `windows-latest`, then uploaded to the rolling release `v<version>` with `gh release upload --clobber`.
+
+### From source
 
 ```bash
 git clone git@github-bothari:BOT-HARI-01/opendive.git
@@ -106,9 +135,10 @@ npm start
 
 1. The control bar appears at the top center of the primary display.
 2. **Without an API key:** tick **Simulate**, type a task such as `play 2048 in chrome`, and press **Start**. The mock actor runs a four-step script, the bar logs step timings, and the overlay shows a click halo. Nothing touches your desktop.
-3. **Live:** leave Simulate unchecked and press **Start** after adding `DEEPSEEK_API_KEY` to `.env`. In the GNOME portal dialog, pick the screen, turn ON **Allow Remote Interaction** (it is off by default), then click **Share**. Opendive releases keyboard focus from its bar before injecting keys.
-4. Watch status in the bar. For consequential actions, click **Approve** or **Deny** in the panel that slides up under the bar.
-5. Stop with the bar **Stop** button, `Ctrl+Shift+Escape`, or `opendive stop` from another terminal.
+3. **Live:** leave Simulate unchecked and press **Start** after adding `NVIDIA_API_KEY` and/or `DEEPSEEK_API_KEY` to `.env`. In the GNOME portal dialog, pick the screen, turn ON **Allow Remote Interaction** (it is off by default), then click **Share**. Opendive releases keyboard focus from its bar before injecting keys.
+4. **Voice:** click **Mic** or press `Ctrl+Shift+M` (best effort global shortcut). The bar shows `Listening...`, then `Hearing you...`, then `Transcribing with Nemotron...`. When the transcript arrives it fills the prompt and auto-starts the task. Click **Stop** or press the shortcut again to cancel listening. Speaking while a task runs interrupts that task first.
+5. Watch status in the bar. For consequential actions, click **Approve** or **Deny** in the panel that slides up under the bar.
+6. Stop with the bar **Stop** button, `Ctrl+Shift+Escape`, or `opendive stop` from another terminal.
 
 ### CLI
 
@@ -118,6 +148,8 @@ npm run cli -- run --task "type hello from opendive" --virtual
 npm run cli -- run --task "play 2048" --model mock --virtual
 npm run cli -- run --task "open https://example.com" --image runs/portal-capture/sample.jpg --virtual
 npm run cli -- portal-capture --seconds 6
+npm run cli -- transcribe --file voice.wav
+npm run cli -- listen --run
 npm run cli -- stop
 ```
 
@@ -154,9 +186,26 @@ Anything more complex goes to the DeepSeek Flash actor.
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+Space` | Focus the Opendive bar |
+| `Ctrl+Shift+M` | Start or cancel voice listening |
 | `Ctrl+Shift+Escape` | Emergency stop |
 
-Registration is best effort under GNOME Wayland. The bar Stop button and `opendive stop` always work.
+Registration is best effort under GNOME Wayland. The bar buttons and `opendive stop` always work.
+
+### Voice input
+
+Voice input is push-to-talk with automatic endpointing and automatic submission.
+
+| Step | What happens |
+|---|---|
+| 1. Start listening | Click **Mic**, press `Ctrl+Shift+M`, or run `opendive listen`. If a task is running, it is interrupted first. |
+| 2. Capture | ffmpeg reads 16 kHz mono PCM16 from the default PulseAudio or PipeWire source (`OPENDIVE_AUDIO_INPUT`, default `default`). |
+| 3. VAD | Two consecutive 30 ms frames above RMS threshold 500 start speech. 200 ms of pre-roll is kept. 900 ms of silence ends the clip. 15 s is the hard limit. 8 s with no speech returns "I did not hear any speech." |
+| 4. Transcribe | The WAV clip is sent as a base64 `audio_url` data URL to NVIDIA NIM Nemotron 3 Nano Omni with `chat_template_kwargs.enable_thinking=false`. The prompt asks for a verbatim English command, or `EMPTY` for noise. Latency was about 1.9 s in our CLI probe. |
+| 5. Clean and run | Leading wake phrases like "Opendive," are stripped, surrounding quotes and `EMPTY` are removed, and the transcript fills the bar prompt. With `OPENDIVE_VOICE_AUTOSTART=1` (default) the task starts immediately. Set it to `0` to review or edit first. |
+
+Voice uses the NVIDIA NIM key even when the actor provider is DeepSeek. The `Mic` button is disabled with an explanatory tooltip when `NVIDIA_API_KEY` is missing. Raw microphone audio is never written to disk by the app; `opendive listen --save path.wav` is the only path that saves a clip, and only when you ask for it.
+
+No wake-word engine is included yet. Listening starts only from the bar button, the shortcut, or the CLI. Responses are text and overlay only; spoken agent replies (TTS) are not implemented.
 
 ---
 
@@ -230,7 +279,10 @@ Example actions:
 | `src/platform/portal.ts` | Combined ScreenCast and RemoteDesktop portal session over `dbus-next`, `Notify*` input methods, capability probe |
 | `src/platform/capture.ts` | GStreamer `pipewiresrc` pipeline, concatenated JPEG stream parser, `FrameBus` ring and waiters |
 | `src/platform/keys.ts` | X11 keysym table and key chord parser |
-| `src/platform/injector.ts` | `PortalExecutor` (real desktop), `VirtualExecutor` (dry run), launch whitelist |
+| `src/platform/injector.ts` | `PortalExecutor` (Linux real desktop), `VirtualExecutor` (dry run), launch whitelist |
+| `src/platform/native.ts` | Experimental macOS and Windows `NativeExecutor`, coordinate mapping, platform launch commands |
+| `native/macos/opendive-input.js` | JXA helper: CoreGraphics pointer, scroll, key chords; System Events typing |
+| `native/windows/opendive-input.ps1` | PowerShell helper: user32 pointer, scroll, SendKeys typing and chords |
 | `src/model/schema.ts` | `computer_action` tool definition and strict validator |
 | `src/model/prompts.ts` | System prompt and per-step user prompt |
 | `src/model/deepseek.ts` | DeepSeek Flash streaming client, retries, error taxonomy, timing |
@@ -239,11 +291,18 @@ Example actions:
 | `src/core/policy.ts` | Confirmation rules and instant local commands |
 | `src/core/frames.ts` | Synthetic and static frames for virtual runs |
 | `src/core/logger.ts` | `runs/<run>/events.jsonl` writer |
-| `src/electron/main.ts` | Electron windows, IPC, portal and session orchestration, shortcuts |
+| `src/voice/recorder.ts` | ffmpeg PCM capture, WAV encoder, pure voice activity collector, recorder state machine |
+| `src/voice/asr.ts` | NVIDIA NIM Nemotron Omni speech-to-text client and transcript cleanup |
+| `src/electron/main.ts` | Electron windows, IPC, portal and session orchestration, voice flow, shortcuts |
 | `src/electron/preload.ts` | Context-isolated bridge for bar and overlay |
 | `src/electron/renderer/` | Bar and overlay HTML, CSS, and JavaScript |
-| `src/cli.ts` | `doctor`, `run`, `portal-capture`, `stop` |
-| `test/` | Node test runner suites for core, platform, and model logic |
+| `src/cli.ts` | `doctor`, `run`, `portal-capture`, `transcribe`, `listen`, `stop` |
+| `test/` | Node test runner suites for core, platform, model, and voice logic |
+| `scripts/postbuild.mjs`, `scripts/clean.mjs` | Cross-platform build asset copy and clean steps |
+| `site/` | Monochrome dive-themed landing page with download cards, published to `gh-pages` by the Pages workflow |
+| `.github/workflows/release.yml` | Builds Linux, macOS x64 and arm64, and Windows installers, then updates the rolling GitHub Release |
+| `.github/workflows/pages.yml` | Publishes `site/` to `gh-pages` on pushes that touch the site |
+| `build/icon.png` | Flat mono application icon source for electron-builder |
 
 ---
 
@@ -265,11 +324,23 @@ Read [SECURITY.md](./SECURITY.md) for the full threat model and reporting proces
 
 ```bash
 npm run build        # tsc strict build + copy renderer assets to dist/
-npm test             # build + node --test dist/test/*.test.js
+npm test             # build + node --test dist/test/core.test.js dist/test/model.test.js dist/test/voice.test.js
+npm run dist:linux   # electron-builder AppImage + tar.gz (run on Linux)
+npm run dist:mac     # electron-builder dmg + zip for x64 and arm64 (run on macOS)
+npm run dist:win     # electron-builder NSIS installer for x64 (run on Windows)
 npm run cli -- doctor
 npm run cli -- run --task "play 2048" --model mock --virtual
 npm run cli -- portal-capture --seconds 6
+npm run cli -- transcribe --file voice.wav
+npm run cli -- listen --run
 npm start            # Electron bar and overlay
+```
+
+Preview the landing page locally:
+
+```bash
+python3 -m http.server 4173 --directory site
+# open http://127.0.0.1:4173/
 ```
 
 Useful environment variables:
@@ -284,6 +355,13 @@ Useful environment variables:
 | `OPENDIVE_NIM_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | NIM actor model ID |
 | `NVIDIA_VERIFIER_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | NIM verifier model ID |
 | `OPENDIVE_PROVIDER` | `auto` | `auto`, `deepseek`, or `nim` |
+| `OPENDIVE_VOICE_AUTOSTART` | `1` | Start the task automatically after a transcript; `0` fills the prompt only |
+| `OPENDIVE_VOICE_ASR_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | NIM model used for speech-to-text |
+| `OPENDIVE_AUDIO_INPUT` | `default` | PulseAudio or PipeWire source name for ffmpeg |
+| `OPENDIVE_AUDIO_FORMAT` | `pulse` | ffmpeg input format (`pulse` or `alsa`) |
+| `OPENDIVE_VOICE_MAX_MS` | `15000` | Hard limit for one spoken command |
+| `OPENDIVE_VOICE_SILENCE_MS` | `900` | Silence that ends an utterance |
+| `OPENDIVE_VOICE_START_TIMEOUT_MS` | `8000` | Give up if no speech starts within this time |
 | `OPENDIVE_CAPTURE_FPS` | `4` | Capture frame rate, 1 to 15 |
 | `OPENDIVE_CAPTURE_WIDTH`, `OPENDIVE_CAPTURE_HEIGHT` | `1280`, `800` | JPEG output size |
 | `OPENDIVE_JPEG_QUALITY` | `75` | JPEG quality, 30 to 95 |
@@ -306,10 +384,15 @@ opendive/
     core/        session.ts, policy.ts, frames.ts, logger.ts
     model/       schema.ts, prompts.ts, deepseek.ts, mock.ts, index.ts
     platform/    portal.ts, capture.ts, keys.ts, injector.ts
+    voice/       recorder.ts, asr.ts, index.ts
     electron/    main.ts, preload.ts, renderer/
-  test/          core.test.ts, model.test.ts
-  docs/          REFERENCES.md, PLAN.md, security.md
-  .github/workflows/ci.yml
+  test/          core.test.ts, model.test.ts, voice.test.ts
+  site/          index.html, assets/styles.css, assets/main.js, favicon.svg, assets/og-card.svg
+  native/        macos/opendive-input.js, windows/opendive-input.ps1
+  scripts/       postbuild.mjs, clean.mjs
+  build/         icon.png
+  docs/          PLAN.md, security.md
+  .github/workflows/ci.yml, release.yml, pages.yml
   CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, SUPPORT.md, CHANGELOG.md, LICENSE
 ```
 
@@ -318,7 +401,7 @@ opendive/
 Verified on this laptop:
 
 - Strict TypeScript build passes.
-- 26 unit tests pass: schema validation, prompts, fractional coordinate and missing action normalization, streaming against a local mock HTTP server, retries, abort, keysyms, JPEG stream parser, FrameBus, launch mapping, policy, session loop, local commands, approval and denial paths, and errors.
+- 36 unit tests pass: schema validation, prompts, fractional coordinate and missing action normalization, streaming against a local mock HTTP server, retries, abort, keysyms, JPEG stream parser, FrameBus, launch mapping, policy, session loop, local commands, approval and denial paths, errors, WAV encoding, voice activity detection, transcript cleanup, and NIM speech-to-text request handling.
 - `doctor` reports ScreenCast v5, RemoteDesktop v2, GStreamer `pipewiresrc`, Chrome, session type, and `provider=nim` with a key present.
 - Live portal session with restore token works: 1280x800 JPEG frames at about 4.3 fps, first frame in about 80 ms.
 - Electron Simulate run completes all mock steps; the bar and overlay are visible under XWayland when launched with `ELECTRON_OZONE_PLATFORM_HINT=x11 --ozone-platform=x11` and software compositing.
@@ -327,30 +410,22 @@ Verified on this laptop:
   - `nvidia/nemotron-3.5-super-vl-120b-a12b` returned `click x=240 y=126` in about 4.1 s after inferring the missing `action` field and normalizing fractions.
   - `nvidia/nemotron-3.5-lightning-30b-a3b` returned an empty stream and `nvidia/nemotron-3.5-bolt-e4b` returned HTTP 400 (degraded), so neither is used.
 - DeepSeek Flash stays available through the same gateway and is tested against a local mock server. The repository `.env` sets `OPENDIVE_PROVIDER=nim`, so DeepSeek is not called on the primary path.
+- Live voice transcription through NIM works: `opendive transcribe --file voice-test.wav` returned `"Open Chrome and search for Opendive"` in 1933 ms with `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`. `doctor` reports the voice line as OK with model, auto-submit, input, and silence settings. VAD, WAV encoding, transcript cleanup, and ASR request handling are covered by unit tests.
 
 Pending live verification:
 
 - Real pointer and keyboard injection into a Wayland-native target, such as Chrome focusing a field, typing, and clicking a button. The GNOME Remote Desktop dialog leaves **Allow Remote Interaction** off by default; the portal returns `devices=0` and every `Notify*` call is rejected until that switch is turned on. Opendive now rejects that grant with a clear error and retries once without the screen-only token. The injection test is waiting on a dialog approval with the switch on.
 - End-to-end live task through the Electron bar with the NIM actor.
+- Live human speech through the bar **Mic** button or `opendive listen`: ffmpeg matches the PulseAudio source here and the code is wired, but a spoken end-to-end test with the real microphone is still pending.
 
 Known limitations and next steps:
 
 - One action per model step. Batching or line-streamed commands are planned to reduce model round trips.
-- No voice input yet.
+- Voice is push-to-talk only: there is no wake-word engine, no continuous background listening, and no spoken agent replies (TTS) yet.
 - No AT-SPI semantic lane yet; input is coordinate based.
 - Overlay shows halos and simple ring or label annotations only.
-- GNOME 46 Wayland is the validated target. KDE and wlroots adapters are future work.
-
----
-
-## Design notes from reference projects
-
-We read the leading open-source alternatives and adopted the strongest ideas. Details are in [docs/REFERENCES.md](./docs/REFERENCES.md).
-
-- **opensky** (`saadkamal/opensky`, MIT): Electron bar and overlay, instant local commands, action batches, permission doctor, honest latency docs. Adopted: local reflexes, bar and halo UX, doctor, JSONL timings.
-- **freefall** (`walidboulanouar/freefall`, MIT): change-gated frames, line-streamed commands, centralized safety gate, dry-run default, six-clock timing. Adopted: local policy gate, virtual mode, per-stage timings, roadmap for change gating and streaming.
-- **opendyv** (`OttoOps/opendyv`, Apache-2.0): third-party teardown of the Skydive protocol showing streamed command batches, results with timings, NACK for stale batches, safety events, confirm, inspect, and overlay primitives. Used as a design reference only. Its ChatGPT auth and signalling path is not used.
-- **openskydive** (`wr-web/openskydive`): deterministic tier-1 safety, escalate-only tier-2 monitor, keyframe policy, audit trail. Adopted: deterministic gate with denial feedback; optional NIM guard model later.
+- GNOME 46 Wayland is the validated target. macOS and Windows packages build automatically and use experimental Electron `desktopCapturer` plus native input bridges; expect permission and edge-case gaps there. KDE and wlroots adapters are future work.
+- Builds are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn until signing certificates are configured.
 
 ---
 

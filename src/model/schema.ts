@@ -345,8 +345,18 @@ export function validateAction(input: unknown): Action {
   const wants = (field: keyof Action): boolean => fields.includes(field);
   const action: Action = { type };
 
-  if (wants("x")) action.x = requireNumber(raw, "x", { min: COORD_MIN, max: COORD_MAX });
-  if (wants("y")) action.y = requireNumber(raw, "y", { min: COORD_MIN, max: COORD_MAX });
+  if (type === "scroll") {
+    // Scroll x/y are an optional pointer anchor; dx/dy are the wheel ticks.
+    // Supply both coordinates or neither.
+    if (isMissing(raw.x) !== isMissing(raw.y)) {
+      throw new ActionValidationError('"scroll" needs both x and y, or neither');
+    }
+    action.x = readNumber(raw, "x", { min: COORD_MIN, max: COORD_MAX });
+    action.y = readNumber(raw, "y", { min: COORD_MIN, max: COORD_MAX });
+  } else {
+    if (wants("x")) action.x = requireNumber(raw, "x", { min: COORD_MIN, max: COORD_MAX });
+    if (wants("y")) action.y = requireNumber(raw, "y", { min: COORD_MIN, max: COORD_MAX });
+  }
   if (wants("from_x")) {
     action.from_x = requireNumber(raw, "from_x", { min: COORD_MIN, max: COORD_MAX });
   }

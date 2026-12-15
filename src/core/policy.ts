@@ -75,9 +75,8 @@ const APP_ALIASES: Record<string, string> = {
 };
 
 /**
- * Instant local commands that skip the model entirely (the opensky "local
- * reflex" idea). Only exact, unambiguous commands are matched; everything
- * else goes to the planner/actor.
+ * Instant local commands that skip the model entirely. Only exact,
+ * unambiguous commands are matched; everything else goes to the actor.
  */
 export function parseLocalCommand(input: string): LocalCommandResult | null {
   const raw = input.trim();
@@ -94,7 +93,7 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
   m = /^label\s+([\s\S]+)$/i.exec(raw);
   if (m) {
     return {
-      action: { type: "annotate", text: m[1].slice(0, 200), x: 500, y: 400, color: "#7dd3fc" },
+      action: { type: "annotate", text: m[1].slice(0, 200), x: 500, y: 400, color: "#c8ff4d" },
       summary: "Label shown.",
     };
   }

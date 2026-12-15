@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#0a0a0a"/>
+  <g stroke="#1c1c1c" stroke-width="1">
+    <path d="M0 90H1200M0 180H1200M0 270H1200M0 360H1200M0 450H1200M0 540H1200"/>
+    <path d="M100 0V630M200 0V630M300 0V630M400 0V630M500 0V630M600 0V630M700 0V630M800 0V630M900 0V630M1000 0V630M1100 0V630"/>
+  </g>
+  <rect x="24" y="24" width="1152" height="582" rx="16" fill="none" stroke="#2a2a2a" stroke-width="2"/>
+
+  <g transform="translate(88 78)">
+    <rect width="60" height="60" rx="14" fill="#c8ff4d"/>
+    <circle cx="30" cy="30" r="10" fill="#0a0a0a"/>
+    <text x="80" y="41" fill="#fafafa" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5">Opendive</text>
+  </g>
+
+  <text x="88" y="266" fill="#fafafa" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="78" font-weight="800" letter-spacing="-3">Tell your computer</text>
+  <text x="88" y="354" fill="#c8ff4d" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="78" font-weight="800" letter-spacing="-3">what to do.</text>
+  <text x="88" y="432" fill="#a3a3a3" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="29" font-weight="500">A Skydive-style desktop agent for Linux. Type or speak, watch it act.</text>
+
+  <g font-family="JetBrains Mono, ui-monospace, monospace" font-size="21" font-weight="500" letter-spacing="1">
+    <rect x="88" y="496" width="222" height="54" rx="4" fill="#111111" stroke="#333333" stroke-width="2"/>
+    <text x="199" y="531" text-anchor="middle" fill="#fafafa">TypeScript + Node</text>
+    <rect x="326" y="496" width="222" height="54" rx="4" fill="#111111" stroke="#333333" stroke-width="2"/>
+    <text x="437" y="531" text-anchor="middle" fill="#fafafa">GNOME Wayland</text>
+    <rect x="564" y="496" width="180" height="54" rx="4" fill="#111111" stroke="#c8ff4d" stroke-width="2"/>
+    <text x="654" y="531" text-anchor="middle" fill="#c8ff4d">MIT licensed</text>
+  </g>
+
+  <g transform="translate(842 132)">
+    <rect width="270" height="366" rx="12" fill="#111111" stroke="#2e2e2e" stroke-width="2"/>
+    <rect x="20" y="22" width="230" height="42" rx="6" fill="#0a0a0a" stroke="#333333" stroke-width="2"/>
+    <rect x="34" y="34" width="18" height="18" rx="4" fill="#c8ff4d"/>
+    <rect x="64" y="38" width="130" height="9" rx="2" fill="#3a3a3a"/>
+    <rect x="22" y="90" width="226" height="122" rx="8" fill="#ececec"/>
+    <rect x="38" y="106" width="82" height="9" rx="2" fill="#c8ff4d"/>
+    <rect x="38" y="130" width="170" height="16" rx="3" fill="#0a0a0a"/>
+    <rect x="38" y="154" width="196" height="8" rx="2" fill="#a3a3a3"/>
+    <rect x="38" y="170" width="150" height="8" rx="2" fill="#c2c2c2"/>
+    <rect x="38" y="190" width="112" height="12" rx="3" fill="#0a0a0a"/>
+    <rect x="22" y="228" width="226" height="1" fill="#2e2e2e"/>
+    <g fill="#c8ff4d">
+      <rect x="26" y="296" width="8" height="28" rx="2"/>
+      <rect x="44" y="278" width="8" height="46" rx="2"/>
+      <rect x="62" y="254" width="8" height="70" rx="2"/>
+      <rect x="80" y="286" width="8" height="38" rx="2"/>
+      <rect x="98" y="244" width="8" height="80" rx="2"/>
+      <rect x="116" y="268" width="8" height="56" rx="2"/>
+      <rect x="134" y="250" width="8" height="74" rx="2"/>
+      <rect x="152" y="280" width="8" height="44" rx="2"/>
+      <rect x="170" y="260" width="8" height="64" rx="2"/>
+      <rect x="188" y="290" width="8" height="34" rx="2"/>
+      <rect x="206" y="272" width="8" height="52" rx="2"/>
+      <rect x="224" y="298" width="8" height="26" rx="2"/>
+    </g>
+    <rect x="22" y="338" width="140" height="9" rx="2" fill="#333333"/>
+    <rect x="176" y="332" width="72" height="21" rx="4" fill="#c8ff4d"/>
+  </g>
+</svg>

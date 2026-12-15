@@ -5,6 +5,7 @@
   const simulate = $("simulate");
   const startBtn = $("start");
   const stopBtn = $("stop");
+  const micBtn = $("mic");
   const quitBtn = $("quit");
   const statusEl = $("status");
   const metaEl = $("meta");
@@ -51,6 +52,11 @@
     }
     statusEl.textContent = text;
     statusEl.title = text;
+  }
+
+  function resetMic() {
+    micBtn.classList.remove("listening");
+    micBtn.textContent = "Mic";
   }
 
   function setRunning(value) {
@@ -114,6 +120,9 @@
     stopBtn.disabled = true;
     window.opendive.stop();
   });
+  micBtn.addEventListener("click", () => {
+    window.opendive.voiceToggle();
+  });
   quitBtn.addEventListener("click", () => window.opendive.quit());
   approveBtn.addEventListener("click", () => {
     if (confirmId === null) return;
@@ -164,6 +173,57 @@
       case "local":
         metaEl.textContent = `Instant local command · ${describe(ev.action)}`;
         break;
+      case "voice": {
+        const state = ev.state;
+        if (state === "listening") {
+          micBtn.classList.add("listening");
+          micBtn.textContent = "Stop";
+          dot.className = "dot listening";
+          orb.className = "orb listening";
+          statusEl.textContent = "Listening... speak your command";
+          statusEl.title = statusEl.textContent;
+          metaEl.textContent = "VAD on · auto-submit after NIM transcription";
+        } else if (state === "speech") {
+          statusEl.textContent = "Hearing you...";
+          statusEl.title = statusEl.textContent;
+        } else if (state === "interrupting") {
+          micBtn.classList.add("listening");
+          micBtn.textContent = "Wait";
+          statusEl.textContent = "Interrupting task for voice...";
+          statusEl.title = statusEl.textContent;
+        } else if (state === "transcribing") {
+          micBtn.classList.add("listening");
+          micBtn.textContent = "Wait";
+          dot.className = "dot working";
+          orb.className = "orb working";
+          statusEl.textContent = "Transcribing with Nemotron...";
+          statusEl.title = statusEl.textContent;
+        } else if (state === "transcript") {
+          resetMic();
+          dot.className = "dot idle";
+          orb.className = "orb idle";
+          prompt.value = ev.text || "";
+          statusEl.textContent = `Heard: "${ev.text}"`;
+          statusEl.title = statusEl.textContent;
+          metaEl.textContent = `NIM ASR ${typeof ev.latencyMs === "number" ? ev.latencyMs + "ms" : ""}`;
+          showToast(`Heard: "${ev.text}"${typeof ev.latencyMs === "number" ? " (" + ev.latencyMs + "ms)" : ""}`);
+        } else if (state === "empty") {
+          resetMic();
+          dot.className = "dot idle";
+          orb.className = "orb idle";
+          statusEl.textContent = ev.message || "I did not catch a command.";
+          statusEl.title = statusEl.textContent;
+          showToast(statusEl.textContent);
+        } else if (state === "error") {
+          resetMic();
+          setState("error", ev.message || "Voice error");
+          showToast(ev.message || "Voice error");
+        } else if (state === "idle") {
+          resetMic();
+          if (!running) setState("idle");
+        }
+        break;
+      }
       case "done":
         if (ev.summary) {
           statusEl.textContent = ev.summary;
@@ -202,7 +262,7 @@
         break;
       case "shortcuts":
         if (!ev.focus || !ev.stop) {
-          showToast("Global shortcuts unavailable here - use Stop or `opendive stop`.", 5000);
+          showToast("Some global shortcuts are unavailable here - use the bar buttons or `opendive stop`.", 5000);
         }
         break;
       case "stage":
@@ -218,12 +278,18 @@
     try {
       info = await window.opendive.info();
       if (info) {
+        if (!info.voiceConfigured) {
+          micBtn.disabled = true;
+          micBtn.title = "Voice needs NVIDIA_API_KEY for NIM speech-to-text";
+        } else {
+          micBtn.title = `Voice input (${info.shortcuts.voice || "Ctrl+Shift+M"}) - NVIDIA NIM speech-to-text`;
+        }
         if (!info.actorConfigured) {
           setState("idle", "Dry run ready: add DEEPSEEK_API_KEY or NVIDIA_API_KEY in .env for live tasks");
         } else {
           setState("idle", `Ready - ${info.provider}:${info.model}`);
         }
-        prompt.title = `Actor: ${info.provider}:${info.model} | capture ${info.capture.width}x${info.capture.height}@${info.capture.fps}fps | Stop: ${info.shortcuts.stop}`;
+        prompt.title = `Actor: ${info.provider}:${info.model} | capture ${info.capture.width}x${info.capture.height}@${info.capture.fps}fps | Voice: ${info.voiceConfigured ? "NIM Omni" : "off"} | Stop: ${info.shortcuts.stop}`;
       }
     } catch {
       setState("idle", "Ready");

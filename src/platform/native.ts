@@ -1,0 +1,240 @@
+/**
+ * Experimental macOS and Windows executors.
+ *
+ * - macOS: a JXA (osascript -l JavaScript) helper drives CoreGraphics for the
+ *   pointer, scroll, and key chords, and System Events for typing.
+ * - Windows: a PowerShell helper uses user32 mouse_event/SetCursorPos and
+ *   SendKeys for typing and chords.
+ * Both need OS permissions: Accessibility on macOS and an interactive
+ * desktop session on Windows. Linux uses PortalExecutor instead.
+ */
+import { spawn } from "node:child_process";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { ExecResult, Executor, MouseButton } from "../types";
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/** Map normalized 0..1000 coordinates to screen pixels for the native bridge. */
+export function resolveNativePoint(nx: number, ny: number, width: number, height: number): { x: number; y: number } {
+  return {
+    x: Math.round((clamp(Number.isFinite(nx) ? nx : 0, 0, 1000) / 1000) * width),
+    y: Math.round((clamp(Number.isFinite(ny) ? ny : 0, 0, 1000) / 1000) * height),
+  };
+}
+
+export interface NativeExecutorOptions {
+  platform: NodeJS.Platform;
+  /** Screen width and height in the units used by the OS input bridge. */
+  width: number;
+  height: number;
+  /** Directory containing macos/ and windows/ helper folders. */
+  helpersDir: string;
+  timeoutMs?: number;
+}
+
+type LaunchTarget = { bin: string; args: string[] };
+
+/** Choose a launch command for macOS or Windows without using a shell. */
+export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): LaunchTarget {
+  const trimmed = target.trim();
+  if (!trimmed) throw new Error("launch target is empty");
+  const lower = trimmed.toLowerCase();
+  const url = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^[\w-]+(\.[\w-]+)+(\/[^\s]*)?$/.test(trimmed)
+      ? `https://${trimmed}`
+      : null;
+
+  if (platform === "darwin") {
+    if (url) return { bin: "open", args: [url] };
+    const apps: Record<string, string> = {
+      chrome: "Google Chrome",
+      "google-chrome": "Google Chrome",
+      chromium: "Google Chrome",
+      browser: "Google Chrome",
+      terminal: "Terminal",
+      files: "Finder",
+      nautilus: "Finder",
+      "text editor": "TextEdit",
+      texteditor: "TextEdit",
+      calculator: "Calculator",
+      settings: "System Settings",
+    };
+    if (apps[lower]) return { bin: "open", args: ["-a", apps[lower]] };
+    if (/^[a-z0-9][a-z0-9 ._-]{0,50}$/i.test(trimmed)) return { bin: "open", args: ["-a", trimmed] };
+    throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
+  }
+
+  if (platform === "win32") {
+    if (url) return { bin: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
+    const apps: Record<string, string> = {
+      chrome: "chrome",
+      "google-chrome": "chrome",
+      chromium: "chrome",
+      browser: "chrome",
+      terminal: "cmd",
+      files: "explorer",
+      nautilus: "explorer",
+      "text editor": "notepad",
+      texteditor: "notepad",
+      calculator: "calc",
+      settings: "ms-settings:",
+    };
+    if (apps[lower]) return { bin: "cmd", args: ["/c", "start", "", apps[lower]] };
+    if (/^[a-z0-9][a-z0-9._-]{0,50}$/i.test(trimmed)) return { bin: "cmd", args: ["/c", "start", "", trimmed] };
+    throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
+  }
+
+  throw new Error(`native launch is not implemented for ${platform}`);
+}
+
+export class NativeExecutor implements Executor {
+  private readonly timeoutMs: number;
+  constructor(private readonly opts: NativeExecutorOptions) {
+    this.timeoutMs = opts.timeoutMs ?? 12_000;
+  }
+
+  private point(nx: number, ny: number): { x: number; y: number } {
+    return resolveNativePoint(nx, ny, this.opts.width, this.opts.height);
+  }
+
+  private runBridge(cmd: Record<string, unknown>, signal?: AbortSignal): Promise<ExecResult> {
+    if (signal?.aborted) return Promise.resolve({ ok: false, error: "aborted" });
+    const platform = this.opts.platform;
+    let bin: string;
+    let args: string[];
+    if (platform === "darwin") {
+      bin = "osascript";
+      args = [
+        "-l",
+        "JavaScript",
+        path.join(this.opts.helpersDir, "macos", "opendive-input.js"),
+        JSON.stringify(cmd),
+      ];
+    } else if (platform === "win32") {
+      bin = "powershell.exe";
+      args = [
+        "-NoProfile",
+        "-STA",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        path.join(this.opts.helpersDir, "windows", "opendive-input.ps1"),
+        "-Encoded",
+        Buffer.from(JSON.stringify(cmd), "utf8").toString("base64"),
+      ];
+    } else {
+      return Promise.resolve({ ok: false, error: `native input bridge is not implemented for ${platform}` });
+    }
+
+    return new Promise<ExecResult>((resolve) => {
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const child = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      const finish = (result: ExecResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+        finish({ ok: false, error: `native input helper timed out: ${String(cmd.cmd)}` });
+      }, this.timeoutMs);
+      const onAbort = () => {
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+        finish({ ok: false, error: "aborted" });
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", (err) => finish({ ok: false, error: `native input helper failed: ${err.message}` }));
+      child.on("close", (code) => {
+        if (code !== 0) {
+          finish({ ok: false, error: (stderr || stdout || `native helper exited ${code}`).trim().slice(-300) });
+          return;
+        }
+        const lastLine = stdout.trim().split(/\r?\n/).pop() || "{}";
+        try {
+          const parsed = JSON.parse(lastLine);
+          if (parsed && parsed.ok === false) {
+            finish({ ok: false, error: String(parsed.error || "native input helper reported an error") });
+          } else {
+            finish({ ok: true, detail: `native ${String(cmd.cmd)}` });
+          }
+        } catch {
+          finish({ ok: true, detail: `native ${String(cmd.cmd)}` });
+        }
+      });
+    });
+  }
+
+  async move(nx: number, ny: number, signal?: AbortSignal): Promise<ExecResult> {
+    const p = this.point(nx, ny);
+    return this.runBridge({ cmd: "move", x: p.x, y: p.y }, signal);
+  }
+
+  async click(nx: number, ny: number, button: MouseButton = "left", count = 1, signal?: AbortSignal): Promise<ExecResult> {
+    const p = this.point(nx, ny);
+    return this.runBridge({ cmd: "click", x: p.x, y: p.y, button, count }, signal);
+  }
+
+  async drag(fromX: number, fromY: number, toX: number, toY: number, signal?: AbortSignal): Promise<ExecResult> {
+    const a = this.point(fromX, fromY);
+    const b = this.point(toX, toY);
+    return this.runBridge({ cmd: "drag", from_x: a.x, from_y: a.y, to_x: b.x, to_y: b.y }, signal);
+  }
+
+  async scroll(nx: number | undefined, ny: number | undefined, dx: number, dy: number, signal?: AbortSignal): Promise<ExecResult> {
+    const p = nx !== undefined && ny !== undefined ? this.point(nx, ny) : undefined;
+    return this.runBridge({ cmd: "scroll", x: p?.x, y: p?.y, dx, dy }, signal);
+  }
+
+  async type(text: string, signal?: AbortSignal): Promise<ExecResult> {
+    return this.runBridge({ cmd: "type", text }, signal);
+  }
+
+  async key(keys: string[], signal?: AbortSignal): Promise<ExecResult> {
+    return this.runBridge({ cmd: "key", keys }, signal);
+  }
+
+  async launch(target: string): Promise<ExecResult> {
+    try {
+      const { bin, args } = nativeLaunchCommand(this.opts.platform, target);
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: true });
+        child.once("error", (err) => reject(new Error(`could not launch ${bin}: ${err.message}`)));
+        child.once("spawn", () => {
+          child.unref();
+          resolve();
+        });
+      });
+      return { ok: true, detail: `launched ${target}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+}
+
+export function homeDirectory(): string {
+  return os.homedir();
+}

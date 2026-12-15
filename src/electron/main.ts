@@ -9,7 +9,7 @@
  * capture.ts (GStreamer/PipeWire frames), model/ (DeepSeek Flash actor) and
  * core/session.ts (observe -> decide -> gate -> execute).
  */
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
@@ -19,11 +19,13 @@ import { StaticFrameProvider, syntheticFrame } from "../core/frames";
 import { DeepSeekActor, MockActor } from "../model";
 import { FrameBus, GstPipeWireCapture } from "../platform/capture";
 import { PortalExecutor, VirtualExecutor } from "../platform/injector";
+import { NativeExecutor } from "../platform/native";
 import { PortalSession } from "../platform/portal";
+import { NimTranscriber, VoiceRecorder } from "../voice";
 import type { Action, Actor, AgentUiState, Executor, Frame, UiHooks } from "../types";
 
 // XWayland keeps transparent always-on-top overlays, positioning and
-// click-through predictable on GNOME Wayland (same strategy as opensky).
+// click-through predictable on GNOME Wayland.
 app.commandLine.appendSwitch("ozone-platform", "x11");
 // Software compositing avoids GPU process crashes under XWayland on this laptop.
 app.disableHardwareAcceleration();
@@ -49,9 +51,76 @@ let activeAbort: AbortController | null = null;
 let activeSession: AgentSession | null = null;
 let activePortal: PortalSession | null = null;
 let activeCapture: GstPipeWireCapture | null = null;
+let voiceActive = false;
+let voiceAbort: AbortController | null = null;
 let quitting = false;
 let confirmSeq = 0;
 const pendingConfirms = new Map<number, (approved: boolean) => void>();
+
+/**
+ * Experimental macOS and Windows screen capture via Electron desktopCapturer.
+ * Polls full-screen thumbnails into a FrameBus at the configured rate. Linux
+ * uses the portal and GStreamer pipeline instead.
+ */
+class DesktopCapturerFrames {
+  private readonly bus = new FrameBus(3);
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private busy = false;
+
+  constructor(
+    private readonly width: number,
+    private readonly height: number,
+    private readonly fps: number,
+    private readonly onError?: (message: string) => void,
+  ) {}
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    const tick = async () => {
+      if (!this.running) return;
+      if (!this.busy) {
+        this.busy = true;
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ["screen"],
+            thumbnailSize: { width: this.width, height: this.height },
+            fetchWindowIcons: false,
+          });
+          const primary = screen.getPrimaryDisplay();
+          const primaryId = String(primary.id);
+          const source = sources.find((s) => String(s.display_id) === primaryId) || sources[0];
+          if (source && !source.thumbnail.isEmpty()) {
+            const jpeg = source.thumbnail.toJPEG(cfg.jpegQuality);
+            this.bus.push(jpeg, this.width, this.height, { width: primary.size.width, height: primary.size.height });
+          }
+        } catch (err) {
+          this.onError?.(err instanceof Error ? err.message : String(err));
+        }
+        this.busy = false;
+      }
+      if (this.running) this.timer = setTimeout(() => void tick(), Math.max(50, Math.round(1000 / this.fps)));
+    };
+    void tick();
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  latest(): Frame | null {
+    return this.bus.latest();
+  }
+
+  waitForNext(afterId: number | null, timeoutMs?: number): Promise<Frame | null> {
+    return this.bus.waitForNext(afterId, timeoutMs);
+  }
+}
 
 function sendBar(event: Record<string, unknown>): void {
   if (process.env.OPENDIVE_DEBUG === "1") console.error("[ui]", JSON.stringify(event));
@@ -192,6 +261,7 @@ function createWindows(): void {
 }
 
 async function stopActive(reason: string): Promise<void> {
+  voiceAbort?.abort();
   activeAbort?.abort();
   activeSession?.stop();
   for (const [id, fn] of pendingConfirms) {
@@ -322,6 +392,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
   void (async () => {
     let portal: PortalSession | null = null;
     let capture: GstPipeWireCapture | null = null;
+    let nativeFrames: DesktopCapturerFrames | null = null;
     try {
       if (virtual) {
         setState("working", "Simulated run - no desktop input");
@@ -340,6 +411,45 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
 
       if (!cfg.actorConfigured) {
         throw new Error("No actor API key is configured. Add DEEPSEEK_API_KEY or NVIDIA_API_KEY to .env (gitignored), then restart Opendive - or tick Simulate for a dry run.");
+      }
+
+      if (process.platform !== "linux") {
+        // Experimental macOS and Windows path: Electron desktopCapturer for
+        // frames and the OS-native input bridge for clicks and keys.
+        sendBar({ type: "actor", provider: cfg.provider, model: cfg.model });
+        setState("working", "Capturing the screen with Electron. Grant Screen Recording and Accessibility permissions if prompted.");
+        nativeFrames = new DesktopCapturerFrames(cfg.captureWidth, cfg.captureHeight, cfg.captureFps, (line) =>
+          sendBar({ type: "log", line }),
+        );
+        nativeFrames.start();
+        const first = await nativeFrames.waitForNext(null, 12_000);
+        if (!first) {
+          throw new Error(
+            "No screen frame captured. On macOS grant Screen Recording to Opendive and restart it. On Windows make sure the desktop session is active and unlocked.",
+          );
+        }
+        const display = screen.getPrimaryDisplay();
+        const scale = process.platform === "win32" ? display.scaleFactor || 1 : 1;
+        const helpersDir = app.isPackaged ? path.join(process.resourcesPath, "native") : path.join(app.getAppPath(), "native");
+        const nativeActor = new DeepSeekActor({
+          apiKey: cfg.apiKey,
+          baseURL: cfg.baseURL,
+          model: cfg.model,
+          maxTokens: 512,
+          temperature: 0.1,
+          timeoutMs: 60_000,
+          maxRetries: 2,
+          extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+        });
+        const nativeExecutor = new NativeExecutor({
+          platform: process.platform,
+          width: Math.round(display.size.width * scale),
+          height: Math.round(display.size.height * scale),
+          helpersDir,
+        });
+        sendBar({ type: "notice", message: `Experimental ${process.platform} backend active.` });
+        await runSession({ actor: nativeActor, executor: nativeExecutor, frames: nativeFrames, task, abort, label: `${process.platform}-live` });
+        return;
       }
 
       setState("waiting_for_user", "In the GNOME dialog: pick a screen, turn ON the Allow Remote Interaction switch (off by default), then click Share");
@@ -400,6 +510,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
         sendBar({ type: "error", message });
       }
     } finally {
+      if (nativeFrames) nativeFrames.stop();
       const cap = capture;
       if (cap) await cap.stop().catch(() => {});
       if (capture === cap) activeCapture = null;
@@ -419,6 +530,102 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
   return { ok: true };
 }
 
+/**
+ * Voice input flow: push-to-talk / mic button -> ffmpeg mic capture with VAD
+ * -> NVIDIA NIM Nemotron Omni transcription -> prompt -> optional auto-start.
+ * Speaking while a task runs interrupts that task first (voice barge-in).
+ */
+async function startVoice(): Promise<void> {
+  if (voiceActive) return;
+  if (!cfg.voiceConfigured) {
+    setState("error", "Voice input needs NVIDIA_API_KEY for NIM speech-to-text. Add it to .env and restart Opendive.");
+    sendBar({ type: "voice", state: "error", message: "Voice input needs NVIDIA_API_KEY for NIM speech-to-text." });
+    return;
+  }
+  voiceActive = true;
+  const abort = new AbortController();
+  voiceAbort = abort;
+  const sendVoice = (state: string, extra: Record<string, unknown> = {}) => sendBar({ type: "voice", state, ...extra });
+
+  try {
+    if (running) {
+      sendVoice("interrupting");
+      await stopActive("Interrupted by voice");
+      for (let i = 0; i < 60 && running; i += 1) await new Promise((r) => setTimeout(r, 100));
+    }
+    setState("listening");
+    sendOverlay({ type: "status", state: "listening" });
+    sendVoice("listening");
+
+    const recorder = new VoiceRecorder({
+      input: cfg.voiceInput,
+      maxMs: cfg.voiceMaxMs,
+      silenceMs: cfg.voiceSilenceMs,
+      startTimeoutMs: cfg.voiceStartTimeoutMs,
+    });
+    const wav = await recorder.record({
+      signal: abort.signal,
+      onState: (st) => {
+        if (st === "speech") sendVoice("speech");
+        else if (st === "processing") sendVoice("transcribing");
+      },
+    });
+    if (abort.signal.aborted) return;
+    sendVoice("transcribing");
+    const asr = new NimTranscriber({ apiKey: cfg.nvidiaApiKey, baseURL: cfg.nvidiaBaseURL, model: cfg.voiceAsrModel });
+    const result = await asr.transcribe(wav, { signal: abort.signal });
+    if (abort.signal.aborted) return;
+
+    if (!result.text) {
+      sendOverlay({ type: "status", state: "idle" });
+      sendVoice("empty", { message: "I did not catch a command." });
+      setState("idle", "I did not catch a command.");
+      return;
+    }
+
+    sendBar({ type: "voice", state: "transcript", text: result.text, latencyMs: result.latencyMs });
+    sendOverlay({ type: "status", state: "idle" });
+    if (cfg.voiceAutoSubmit) {
+      voiceActive = false;
+      voiceAbort = null;
+      await startTask(result.text, false);
+      return;
+    }
+    sendVoice("idle");
+    setState("idle", `Heard: "${result.text}"`);
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === "AbortError";
+    sendOverlay({ type: "status", state: "idle" });
+    if (aborted || abort.signal.aborted) {
+      sendVoice("idle");
+      setState("idle");
+    } else {
+      const message = err instanceof Error ? err.message : String(err);
+      sendVoice("error", { message });
+      sendStateQuiet(message);
+    }
+  } finally {
+    if (voiceAbort === abort) {
+      voiceAbort = null;
+      voiceActive = false;
+    }
+  }
+}
+
+/** Set an error state without touching agent state that is not running. */
+function sendStateQuiet(message: string): void {
+  sendBar({ type: "state", state: "error", detail: message });
+  sendOverlay({ type: "status", state: "idle" });
+}
+
+async function toggleVoice(): Promise<void> {
+  if (voiceActive) {
+    voiceAbort?.abort();
+    return;
+  }
+  await startVoice();
+}
+
 function registerIpc(): void {
   ipcMain.handle("opendive:info", () => ({
     version: "0.1.0",
@@ -429,9 +636,12 @@ function registerIpc(): void {
     deepseekConfigured: cfg.deepseekConfigured,
     nvidiaConfigured: cfg.nvidiaConfigured,
     verifierModel: cfg.verifierModel,
+    voiceConfigured: cfg.voiceConfigured,
+    voiceAutoSubmit: cfg.voiceAutoSubmit,
+    voiceAsrModel: cfg.voiceAsrModel,
     virtualDefault: cfg.virtual,
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
-    shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape" },
+    shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape", voice: "Ctrl+Shift+M" },
   }));
 
   ipcMain.handle("opendive:start", (_evt, payload: { task?: string; virtual?: boolean } | string) => {
@@ -442,6 +652,11 @@ function registerIpc(): void {
   ipcMain.handle("opendive:stop", async () => {
     await stopActive("Stopped by user");
     return true;
+  });
+
+  ipcMain.handle("opendive:voice-toggle", () => {
+    void toggleVoice();
+    return { ok: true };
   });
 
   ipcMain.handle("opendive:quit", async () => {
@@ -468,7 +683,10 @@ function registerShortcuts(): void {
     const stopOk = globalShortcut.register("CommandOrControl+Shift+Escape", () => {
       void stopActive("Stopped by hotkey");
     });
-    sendBar({ type: "shortcuts", focus: focusOk, stop: stopOk });
+    const voiceOk = globalShortcut.register("CommandOrControl+Shift+M", () => {
+      void toggleVoice();
+    });
+    sendBar({ type: "shortcuts", focus: focusOk, stop: stopOk, voice: voiceOk });
   } catch {
     /* shortcuts are best-effort on Wayland */
   }
@@ -506,6 +724,7 @@ process.on("SIGTERM", () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  voiceAbort?.abort();
   activeAbort?.abort();
   cleanupPlatform();
   removePidFile();

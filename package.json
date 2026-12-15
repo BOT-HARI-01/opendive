@@ -6,12 +6,16 @@
   "license": "MIT",
   "main": "dist/src/electron/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && mkdir -p dist/src/electron && cp -r src/electron/renderer dist/src/electron/",
+    "build": "tsc -p tsconfig.json && node scripts/postbuild.mjs",
     "start": "npm run build --silent && ELECTRON_OZONE_PLATFORM_HINT=x11 electron --ozone-platform=x11 --no-sandbox dist/src/electron/main.js",
     "cli": "npm run build --silent && node dist/src/cli.js",
     "doctor": "npm run build --silent && node dist/src/cli.js doctor",
-    "test": "npm run build --silent && node --test dist/test/*.test.js",
-    "clean": "rm -rf dist"
+    "test": "npm run build --silent && node --test dist/test/core.test.js dist/test/model.test.js dist/test/voice.test.js",
+    "clean": "node scripts/clean.mjs",
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage tar.gz --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip --x64 --arm64 --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "engines": {
     "node": ">=20"
@@ -23,7 +27,73 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2"
+  },
+  "build": {
+    "appId": "io.github.bot-hari-01.opendive",
+    "productName": "Opendive",
+    "copyright": "Copyright 2026 BOT-HARI-01",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/src/**/*",
+      "package.json",
+      "!dist/test/**"
+    ],
+    "extraResources": [
+      {
+        "from": "native",
+        "to": "native"
+      }
+    ],
+    "artifactName": "Opendive-${os}-${version}-${arch}.${ext}",
+    "linux": {
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Utility",
+      "executableName": "opendive",
+      "icon": "build/icon.png",
+      "synopsis": "Skydive-style desktop agent for Linux",
+      "description": "Open-source real-time computer-use agent for GNOME Wayland with voice input and a human approval gate.",
+      "artifactName": "Opendive-Linux-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "artifactName": "Opendive-macOS-${version}-${arch}.${ext}",
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "Opendive sends mouse and keyboard events through System Events when you ask it to control the desktop.",
+        "NSMicrophoneUsageDescription": "Opendive records your voice while voice listening is active.",
+        "NSScreenCaptureUsageDescription": "Opendive captures your screen to plan desktop actions.",
+        "NSAccessibilityUsageDescription": "Opendive needs Accessibility access to click and type for you."
+      }
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Opendive-Windows-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Opendive-Setup-${version}-${arch}.${ext}",
+      "shortcutName": "Opendive"
+    }
   }
 }

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("opendive", {
   info: () => ipcRenderer.invoke("opendive:info"),
   start: (payload: { task: string; virtual?: boolean } | string) => ipcRenderer.invoke("opendive:start", payload),
   stop: () => ipcRenderer.invoke("opendive:stop"),
+  voiceToggle: () => ipcRenderer.invoke("opendive:voice-toggle"),
   quit: () => ipcRenderer.invoke("opendive:quit"),
   confirmRespond: (id: number, approved: boolean) => ipcRenderer.send("opendive:confirm-response", id, approved),
   onEvent: (cb: Listener) => {

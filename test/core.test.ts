@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { extractJpegs, FrameBus, GstPipeWireCapture } from "../src/platform/capture";
 import { PortalExecutor, VirtualExecutor, launchCommand } from "../src/platform/injector";
+import { nativeLaunchCommand, resolveNativePoint } from "../src/platform/native";
 import { charToKeysym, parseChord, textToKeysyms, KeyError } from "../src/platform/keys";
 import { parseLocalCommand, requiresConfirmation } from "../src/core/policy";
 import { AgentSession, type FrameProvider } from "../src/core/session";
@@ -138,6 +139,18 @@ test("injector: launch mapping + coordinate resolution", () => {
   assert.deepEqual(exec.resolve(2000, -50), { x: 1920, y: 0 });
 });
 
+test("native: coordinate mapping and cross-platform launch commands", () => {
+  assert.deepEqual(resolveNativePoint(500, 500, 1920, 1080), { x: 960, y: 540 });
+  assert.deepEqual(resolveNativePoint(2000, -50, 1920, 1080), { x: 1920, y: 0 });
+  assert.deepEqual(resolveNativePoint(Number.NaN, 10, 1000, 500), { x: 0, y: 5 });
+  assert.deepEqual(nativeLaunchCommand("darwin", "https://example.com"), { bin: "open", args: ["https://example.com"] });
+  assert.deepEqual(nativeLaunchCommand("darwin", "chrome"), { bin: "open", args: ["-a", "Google Chrome"] });
+  assert.deepEqual(nativeLaunchCommand("win32", "example.com"), { bin: "rundll32", args: ["url.dll,FileProtocolHandler", "https://example.com"] });
+  assert.deepEqual(nativeLaunchCommand("win32", "text editor"), { bin: "cmd", args: ["/c", "start", "", "notepad"] });
+  assert.throws(() => nativeLaunchCommand("win32", "rm -rf /"));
+  assert.throws(() => nativeLaunchCommand("freebsd", "chrome"));
+});
+
 test("policy: confirmation rules + local commands", () => {
   const typed: ActionRecord[] = [
     { action: { type: "launch", target: "https://mail.google.com" }, ok: true },
@@ -151,7 +164,7 @@ test("policy: confirmation rules + local commands", () => {
   assert.equal(requiresConfirmation({ type: "type", text: "hello" }, "anything", []), false);
 
   assert.deepEqual(parseLocalCommand("type Hello, world!")?.action, { type: "type", text: "Hello, world!" });
-  assert.deepEqual(parseLocalCommand("label Ship it")?.action, { type: "annotate", text: "Ship it", x: 500, y: 400, color: "#7dd3fc" });
+  assert.deepEqual(parseLocalCommand("label Ship it")?.action, { type: "annotate", text: "Ship it", x: 500, y: 400, color: "#c8ff4d" });
   assert.deepEqual(parseLocalCommand("open chrome")?.action, { type: "launch", target: "chrome" });
   assert.deepEqual(parseLocalCommand("open https://example.com")?.action, { type: "launch", target: "https://example.com" });
   assert.deepEqual(parseLocalCommand("open example.com")?.action, { type: "launch", target: "example.com" });

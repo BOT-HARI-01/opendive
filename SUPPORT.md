@@ -6,7 +6,6 @@ Opendive is maintained on a best-effort basis. Here is how to get help, roughly 
 
 - **[README.md](./README.md):** features, install, usage, commands, environment variables, architecture, and current status.
 - **[docs/PLAN.md](./docs/PLAN.md):** sprint scope, work split, and verification gates.
-- **[docs/REFERENCES.md](./docs/REFERENCES.md):** what Opendive adopted from opensky, freefall, opendyv, and openskydive.
 - **[SECURITY.md](./SECURITY.md)** and **[docs/security.md](./docs/security.md):** threat model, approval gate, portal permissions, and private reporting.
 - **`runs/<run>/events.jsonl`:** per-step timings and action records for your last run. Check it for private text before sharing.
 
@@ -33,6 +32,8 @@ Please include:
 For screen or input issues, also say whether you approved the GNOME screen sharing and remote control dialog, and whether the target app was Wayland native or XWayland.
 
 If you see `Remote control was not enabled in the portal dialog (granted devices=0)`, the GNOME dialog closed without **Allow Remote Interaction** turned on. That switch is off by default. Run the task again, click **Allow Remote Interaction** so it turns orange, then click **Share**. Delete `~/.config/opendive/portal-session.json` if you want to force a fresh dialog.
+
+If voice fails, include the output of `ffmpeg -version | head -n 1`, `pactl info | grep "Default Source"`, and `opendive doctor`. Common causes: missing `NVIDIA_API_KEY`, ffmpeg without PulseAudio input, the wrong source in `OPENDIVE_AUDIO_INPUT`, or a quiet microphone whose input stays below the RMS threshold of 500. Increase `OPENDIVE_VOICE_START_TIMEOUT_MS` or set the correct source name; `opendive listen --save clip.wav` captures a clip for inspection.
 
 ## 4. Security issues
 

@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Opendive | Tell your computer what to do</title>
+    <meta
+      name="description"
+      content="Opendive is an open-source, Skydive-style desktop agent for Linux. It sees your screen through GNOME Wayland portals, hears your voice through NVIDIA Nemotron, and moves the cursor and types with a human approval gate."
+    />
+    <meta name="theme-color" content="#05070c" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="canonical" href="https://bot-hari-01.github.io/opendive/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Opendive" />
+    <meta property="og:title" content="Opendive | Tell your computer what to do" />
+    <meta
+      property="og:description"
+      content="A Skydive-style desktop agent for Linux, built with TypeScript, Node, Electron, and GNOME Wayland portals."
+    />
+    <meta property="og:url" content="https://bot-hari-01.github.io/opendive/" />
+    <meta property="og:image" content="https://bot-hari-01.github.io/opendive/assets/og-card.svg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Opendive | Tell your computer what to do" />
+    <meta
+      name="twitter:description"
+      content="A Skydive-style desktop agent for Linux, built with TypeScript, Node, Electron, and GNOME Wayland portals."
+    />
+    <meta name="twitter:image" content="https://bot-hari-01.github.io/opendive/assets/og-card.svg" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Manrope:wght@500;600;700;800&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./assets/styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Opendive",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux (GNOME 46 Wayland)",
+        "description": "Open-source, Skydive-style real-time computer-use agent for Linux with voice input through NVIDIA NIM and a human approval gate.",
+        "license": "https://opensource.org/license/mit",
+        "codeRepository": "https://github.com/BOT-HARI-01/opendive",
+        "author": { "@type": "Organization", "name": "BOT-HARI-01" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+  </head>
+  <body id="top">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="page-bg" aria-hidden="true">
+      <div class="bg-grid"></div>
+    </div>
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+
+    <header class="site-header" id="site-header">
+      <div class="container nav-wrap">
+        <a class="brand" href="#top" aria-label="Opendive home">
+          <span class="brand-orb" aria-hidden="true"></span>
+          <span>Opendive</span>
+        </a>
+
+        <button
+          class="nav-toggle"
+          id="nav-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="nav-links"
+          aria-label="Toggle navigation"
+        >
+          <span></span><span></span><span></span>
+        </button>
+
+        <nav class="nav-links" id="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#voice">Voice</a>
+          <a href="#how">How it works</a>
+          <a href="#models">Models</a>
+          <a href="#safety">Safety</a>
+          <a href="#start">Quick start</a>
+          <a class="nav-download" href="#download">Download</a>
+        </nav>
+
+        <div class="nav-actions">
+          <span class="version-chip">v0.1</span>
+          <a
+            class="btn btn-ghost btn-sm"
+            href="https://github.com/BOT-HARI-01/opendive"
+            target="_blank"
+            rel="noopener"
+          >
+            GitHub
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 17 17 7M9 7h8v8" />
+            </svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Hero -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="container hero-center">
+          <p class="eyebrow reveal">
+            <span class="accent">Open source</span>
+            <span class="slash" aria-hidden="true">/</span>
+            GNOME Wayland
+            <span class="slash" aria-hidden="true">/</span>
+            MIT license
+          </p>
+
+          <h1 id="hero-title" class="reveal" style="--delay: 60ms">
+            Dive from the sky<br />
+            <span class="accent-text">into desktop magic.</span>
+          </h1>
+
+          <p class="hero-lead reveal" style="--delay: 120ms">
+            Opendive is an open-source, Skydive-style agent for your desktop. Speak or type, and watch it see your
+            screen, move the cursor, and finish the task while you stay in control.
+          </p>
+        </div>
+
+        <div class="dive-scene" aria-hidden="true">
+          <svg viewBox="0 0 1440 520" preserveAspectRatio="xMidYMax slice" role="presentation">
+            <g stroke="#333333" stroke-width="1.5" fill="none">
+              <path d="M170 96v14M163 103h14" />
+              <path d="M1230 86v14M1223 93h14" />
+              <path d="M1008 196v10M1003 201h10" />
+              <path d="M318 238v10M313 243h10" />
+            </g>
+            <g fill="#c8ff4d">
+              <path d="M642 300v12M636 306h12" />
+              <path d="M798 282v12M792 288h12" />
+              <path d="M752 226v9M747.5 230.5h9" />
+            </g>
+            <g fill="#4a4a4a">
+              <circle cx="256" cy="164" r="1.6" />
+              <circle cx="1100" cy="156" r="1.4" />
+              <circle cx="760" cy="70" r="1.5" />
+              <circle cx="520" cy="92" r="1.2" />
+              <circle cx="1320" cy="246" r="1.3" />
+              <circle cx="92" cy="276" r="1.5" />
+            </g>
+
+            <path d="M-40 40 C 300 120, 520 240, 720 372" fill="none" stroke="#2e2e2e" stroke-width="1.2" />
+            <path d="M1480 60 C 1180 130, 960 260, 720 372" fill="none" stroke="#262626" stroke-width="1.2" />
+            <path d="M-40 40 C 120 78, 270 140, 430 204" fill="none" stroke="#c8ff4d" stroke-width="1.5" stroke-dasharray="3 8" />
+
+            <circle cx="720" cy="372" r="150" fill="none" stroke="#2e2e2e" stroke-width="1.2" />
+            <circle cx="720" cy="372" r="112" fill="none" stroke="#c8ff4d" stroke-width="1.2" opacity="0.5" />
+            <circle cx="720" cy="372" r="76" fill="none" stroke="#c8ff4d" stroke-width="1.2" opacity="0.8" />
+            <circle cx="720" cy="372" r="42" fill="#c8ff4d" />
+
+            <g transform="translate(464 218) rotate(41)">
+              <path d="M-66 -14 L-94 -24M-66 14 L-94 24" stroke="#c8ff4d" stroke-width="2" stroke-linecap="round" />
+              <circle cx="30" cy="0" r="9" fill="#f2f2f2" />
+              <rect x="-24" y="-7" width="46" height="14" rx="7" fill="#f2f2f2" />
+              <path d="M6 0 L-22 -30M6 0 L-22 30" stroke="#f2f2f2" stroke-width="8" stroke-linecap="round" fill="none" />
+              <path d="M-22 0 L-56 -20M-22 0 L-56 20" stroke="#f2f2f2" stroke-width="9" stroke-linecap="round" fill="none" />
+            </g>
+
+            <path d="M0 400 L120 366 L230 388 L340 348 L470 394 L600 366 L720 366 L840 372 L960 338 L1080 384 L1200 354 L1320 392 L1440 362 L1440 520 L0 520 Z" fill="#111111" />
+            <path d="M0 436 L140 404 L280 430 L400 392 L560 426 L720 398 L880 428 L1040 390 L1180 426 L1320 402 L1440 430 L1440 520 L0 520 Z" fill="#151515" />
+            <path d="M0 470 L180 436 L340 460 L520 428 L700 450 L900 424 L1080 454 L1260 430 L1440 462 L1440 520 L0 520 Z" fill="#1a1a1a" />
+            <path d="M0 502 L240 474 L480 496 L720 472 L960 498 L1200 470 L1440 496 L1440 520 L0 520 Z" fill="#0d0d0d" />
+            <path d="M0 400 L120 366 L230 388 L340 348 L470 394" fill="none" stroke="#2a2a2a" stroke-width="1" />
+            <path d="M960 338 L1080 384 L1200 354 L1320 392 L1440 362" fill="none" stroke="#2a2a2a" stroke-width="1" />
+          </svg>
+        </div>
+      </section>
+
+      <div class="container hero-stats-wrap">
+        <dl class="stats reveal">
+          <div class="stat">
+            <dt>Live portal capture</dt>
+            <dd><span class="stat-num">4.3</span><span class="stat-unit">fps</span></dd>
+            <dd class="stat-note">1280x800 JPEG, measured with restore token</dd>
+          </div>
+          <div class="stat">
+            <dt>First frame latency</dt>
+            <dd><span class="stat-num">~80</span><span class="stat-unit">ms</span></dd>
+            <dd class="stat-note">from portal Start to first captured frame</dd>
+          </div>
+          <div class="stat">
+            <dt>NIM actor TTFT</dt>
+            <dd><span class="stat-num">3.6-6.4</span><span class="stat-unit">s</span></dd>
+            <dd class="stat-note">Nemotron 3 Nano Omni across live probes</dd>
+          </div>
+          <div class="stat">
+            <dt>Unit tests</dt>
+            <dd><span class="stat-num">36</span><span class="stat-unit">passing</span></dd>
+            <dd class="stat-note">core, platform, model, and voice suites</dd>
+          </div>
+        </dl>
+      </div>
+
+      <!-- Features -->
+      <section class="section" id="features" aria-labelledby="features-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Built for the Linux desktop</p>
+            <h2 id="features-title">Not a browser wrapper. <span class="muted-head">A real desktop agent.</span></h2>
+            <p class="lead">
+              Every layer is chosen for GNOME Wayland, auditability, and speed. No hidden daemons, no Python
+              bridge, and no root helper sitting between the model and your session.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card reveal">
+              <div class="feature-icon icon-cyan" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M3 12h4l2.2-6.5 4.2 13L15.8 12H21" /></svg>
+              </div>
+              <h3>Local reflexes first</h3>
+              <p>
+                Exact commands like <code>type hello</code>, <code>open chrome</code>, <code>scroll down 5</code>,
+                <code>press ctrl+l</code>, and <code>label Ship it</code> skip the model and execute in the local loop.
+              </p>
+              <span class="feature-tag">milliseconds, not seconds</span>
+            </article>
+
+            <article class="feature-card reveal" style="--delay: 60ms">
+              <div class="feature-icon icon-indigo" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="3" /><path d="M8 21h8M12 17v4" /><circle cx="12" cy="11" r="2.2" /></svg>
+              </div>
+              <h3>Eyes on Wayland</h3>
+              <p>
+                A combined XDG ScreenCast session feeds a GStreamer <code>pipewiresrc</code> pipeline. A latest-frame
+                ring keeps observations fresh while you work in any app.
+              </p>
+              <span class="feature-tag">ScreenCast v5 + PipeWire</span>
+            </article>
+
+            <article class="feature-card reveal" style="--delay: 120ms">
+              <div class="feature-icon icon-mint" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 4l14 7-6 1.8L10 19z" /><path d="M14 14l4.5 4.5" /></svg>
+              </div>
+              <h3>Hands via portals</h3>
+              <p>
+                Pointer motion, clicks, drags, wheel ticks, keysym typing, and key chords go through the
+                RemoteDesktop portal. No <code>/dev/uinput</code>, no <code>ydotool</code>, no <code>sudo</code>.
+              </p>
+              <span class="feature-tag">RemoteDesktop v2</span>
+            </article>
+
+            <article class="feature-card reveal" style="--delay: 180ms">
+              <div class="feature-icon icon-violet" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" /></svg>
+              </div>
+              <h3>Voice that acts</h3>
+              <p>
+                Click Mic or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>. ffmpeg captures your mic with
+                voice activity detection, NVIDIA NIM transcribes it, and the transcript becomes the task.
+              </p>
+              <span class="feature-tag">ffmpeg VAD + NIM ASR</span>
+            </article>
+
+            <article class="feature-card reveal" style="--delay: 240ms">
+              <div class="feature-icon icon-amber" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.1-2.8 7.2-7 9.5-4.2-2.3-7-5.4-7-9.5V6z" /><path d="M9 12l2.2 2.2L15 10" /></svg>
+              </div>
+              <h3>Approval by design</h3>
+              <p>
+                Send, submit, delete, and pay actions pause at an in-app approval card. The gate lives in the local
+                executor and UI, not in the prompt. Stop keys and held-input release are built in.
+              </p>
+              <span class="feature-tag">outside the model</span>
+            </article>
+
+            <article class="feature-card reveal" style="--delay: 300ms">
+              <div class="feature-icon icon-rose" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="6.5" cy="12" r="3" /><circle cx="17.5" cy="12" r="3" /><path d="M9.5 12h5" /><path d="M6.5 9V6M17.5 18v-3" /></svg>
+              </div>
+              <h3>Swap the actor, keep the loop</h3>
+              <p>
+                DeepSeek Flash and NVIDIA Nemotron share one OpenAI-compatible streaming gateway. Pick a provider
+                with one env var; tool validation, safety, and telemetry stay identical.
+              </p>
+              <span class="feature-tag">DeepSeek or NIM</span>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Voice -->
+      <section class="section section-alt" id="voice" aria-labelledby="voice-title">
+        <div class="container split-grid voice-grid">
+          <div class="split-copy reveal">
+            <p class="kicker">Voice control</p>
+            <h2 id="voice-title">Talk. It types, clicks, and takes direction.</h2>
+            <p class="lead">
+              Speech is a first-class input, not an afterthought. Opendive records only while you are talking,
+              transcribes through NVIDIA NIM Nemotron 3 Nano Omni, and can launch the task the moment the
+              transcript lands.
+            </p>
+
+            <ul class="check-list">
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Push-to-talk anywhere</strong>
+                  <span>Click <em>Mic</em> in the bar or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>. Press again to cancel while listening.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Speech-aware endpointing</strong>
+                  <span>Two loud frames start an utterance. 900 ms of silence ends it, with 200 ms of pre-roll so the first syllable is never cut off.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Nemotron transcribes, then the loop acts</strong>
+                  <span>The 16 kHz mono WAV travels as a data URL to NIM. The cleaned transcript fills the prompt and auto-starts the task; set <code>OPENDIVE_VOICE_AUTOSTART=0</code> to review first.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Interrupt with your voice</strong>
+                  <span>Speaking while a task is running stops the current task first, then listens for the correction. Your voice outranks the agent.</span>
+                </div>
+              </li>
+            </ul>
+
+            <div class="inline-actions">
+              <a class="btn btn-secondary btn-sm" href="https://github.com/BOT-HARI-01/opendive/blob/main/src/voice/recorder.ts" target="_blank" rel="noopener">Read the VAD source</a>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/BOT-HARI-01/opendive/blob/main/src/voice/asr.ts" target="_blank" rel="noopener">Read the ASR source</a>
+            </div>
+          </div>
+
+          <div class="voice-card reveal" style="--delay: 120ms" aria-label="Voice input illustration">
+            <div class="voice-card-top">
+              <span class="voice-pill"><span class="voice-pill-dot" aria-hidden="true"></span>Listening</span>
+              <span class="voice-keys"><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>M</kbd></span>
+            </div>
+
+            <div class="wave" id="wave" aria-hidden="true"></div>
+
+            <div class="voice-mic-row">
+              <div class="voice-mic-btn" aria-hidden="true">
+                <span class="vm-ring"></span>
+                <span class="vm-core"></span>
+              </div>
+              <div class="voice-mic-copy">
+                <strong>Opendive is listening</strong>
+                <span>Speak naturally. Silence ends the command.</span>
+              </div>
+            </div>
+
+            <div class="voice-transcript">
+              <span class="vt-label">Heard</span>
+              <p>&ldquo;Open Chrome and search for OpenDive.&rdquo;</p>
+              <span class="vt-meta">Nemotron 3 Nano Omni <span class="sep" aria-hidden="true"></span> 1.7 s in probe <span class="sep" aria-hidden="true"></span> 16 kHz mono WAV</span>
+            </div>
+
+            <div class="voice-pipeline">
+              <span>ffmpeg PCM</span>
+              <span>VAD</span>
+              <span>NIM Omni ASR</span>
+              <span>Prompt + auto-run</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- How it works -->
+      <section class="section" id="how" aria-labelledby="how-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Under the hood</p>
+            <h2 id="how-title">One clean loop: <span class="muted-head">see, decide, gate, act.</span></h2>
+            <p class="lead">
+              Opendive keeps capture free-running, asks the model for one short action per observation, checks
+              that action locally, and returns with a fresh frame. Every stage writes a timestamped event.
+            </p>
+          </div>
+
+          <div class="pipeline">
+            <article class="pipe-card reveal">
+              <span class="pipe-num">01</span>
+              <h3>See</h3>
+              <p>Xvfb-free, root-free desktop capture with a fresh-frame ring.</p>
+              <ul class="mono-list">
+                <li>ScreenCast portal v5</li>
+                <li>PipeWire node via GStreamer</li>
+                <li>JPEG 1280x800 at 4 fps</li>
+              </ul>
+            </article>
+
+            <article class="pipe-card reveal" style="--delay: 80ms">
+              <span class="pipe-num">02</span>
+              <h3>Decide</h3>
+              <p>A streaming tool call from the configured actor, validated before anything runs.</p>
+              <ul class="mono-list">
+                <li>computer_action schema</li>
+                <li>0..1 fractions normalized</li>
+                <li>TTFT and total time logged</li>
+              </ul>
+            </article>
+
+            <article class="pipe-card reveal" style="--delay: 160ms">
+              <span class="pipe-num">03</span>
+              <h3>Gate</h3>
+              <p>Risky context asks the human. The model cannot approve its own action.</p>
+              <ul class="mono-list">
+                <li>Deterministic policy in Node</li>
+                <li>Approve / Deny card in the bar</li>
+                <li>Stop button, hotkey, CLI signal</li>
+              </ul>
+            </article>
+
+            <article class="pipe-card reveal" style="--delay: 240ms">
+              <span class="pipe-num">04</span>
+              <h3>Act</h3>
+              <p>Portal input goes straight to the compositor, then the loop looks again.</p>
+              <ul class="mono-list">
+                <li>RemoteDesktop Notify* methods</li>
+                <li>Held keys released in finally</li>
+                <li>Post-action settle and fresh frame</li>
+              </ul>
+            </article>
+          </div>
+
+          <div class="underhood-grid">
+            <div class="underhood-copy reveal">
+              <p class="kicker kicker-small">Resilient by default</p>
+              <h3>Small models on NIM are not always tidy. The gateway handles it.</h3>
+              <p>
+                Live probes against NVIDIA NIM showed that Nemotron 3 Nano Omni often returns coordinates as
+                0..1 fractions, while Nemotron 3.5 Super VL 120B returned x and y without an <code>action</code>
+                field. Opendive normalizes fractions, infers the obvious action from the fields present, and only
+                then validates against the strict schema.
+              </p>
+              <p>
+                Transient 429, 408, 5xx, and network failures retry with bounded backoff. Validation failures and
+                other 4xx responses fail fast. API keys never appear in logs or error messages.
+              </p>
+              <div class="mini-stats">
+                <div><strong>2</strong><span>NIM actors live-tested</span></div>
+                <div><strong>3</strong><span>content parts in voice requests</span></div>
+                <div><strong>0</strong><span>secrets written to logs</span></div>
+              </div>
+            </div>
+
+            <div class="code-card reveal" style="--delay: 120ms">
+              <div class="code-top">
+                <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">NIM tool call, normalized</span>
+              </div>
+              <pre><code><span class="c"># Raw Nemotron 3 Nano Omni tool call</span>
+{"action":"click","x":0.2307,"y":0.1264}
+
+<span class="c"># After fraction normalization</span>
+{"action":"click","x":231,"y":126}
+
+<span class="c"># After schema validation and policy gate</span>
+{"type":"click","x":231,"y":126,"button":"left"}
+
+<span class="c"># Executed as portal coordinates</span>
+moveAbsolute(443.5, 136.3)  <span class="ok">ok</span>
+pointerButton(272, 1)      <span class="ok">ok</span>
+pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Models -->
+      <section class="section section-alt" id="models" aria-labelledby="models-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Bring your own actor</p>
+            <h2 id="models-title">Two brains. <span class="muted-head">One streaming contract.</span></h2>
+            <p class="lead">
+              Opendive picks DeepSeek Flash when a DeepSeek key is available, otherwise NVIDIA NIM Nemotron 3
+              Nano Omni. Set <code>OPENDIVE_PROVIDER=nim</code> to keep NIM primary even when both keys are stored.
+            </p>
+          </div>
+
+          <div class="model-grid">
+            <article class="model-card reveal">
+              <div class="model-head">
+                <div class="model-logo deepseek" aria-hidden="true">DS</div>
+                <div>
+                  <h3>DeepSeek Flash</h3>
+                  <p class="model-role">Auto-selected when <code>DEEPSEEK_API_KEY</code> is set</p>
+                </div>
+                <span class="status-badge">Native computer use</span>
+              </div>
+              <code class="model-id">deepseek-flash</code>
+              <p class="model-desc">
+                V4.1-Flash-1214 is trained for desktop tasks: it reads the screen and emits click, type, and scroll
+                tool calls while the client executes them. Vision, tools, and a 1M-token context.
+              </p>
+              <ul class="chip-list">
+                <li>Vision + text</li>
+                <li>Native computer use</li>
+                <li>SSE tool streaming</li>
+                <li>Retries on 429 and 5xx</li>
+              </ul>
+              <div class="model-foot">Endpoint: <code>https://api.deepseek.com</code></div>
+            </article>
+
+            <article class="model-card model-card-featured reveal" style="--delay: 100ms">
+              <div class="model-head">
+                <div class="model-logo nim" aria-hidden="true">NV</div>
+                <div>
+                  <h3>NVIDIA Nemotron 3 Nano Omni</h3>
+                  <p class="model-role">Default in the project <code>.env</code> with <code>OPENDIVE_PROVIDER=nim</code></p>
+                </div>
+                <span class="status-badge status-nim">NIM</span>
+              </div>
+              <code class="model-id">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning</code>
+              <p class="model-desc">
+                A 30B-A3B omni model that understands images, audio, and text. It acts as both the desktop actor
+                and the voice transcriber, so one NIM key covers seeing, hearing, and deciding.
+              </p>
+              <ul class="chip-list">
+                <li>Image + audio + text</li>
+                <li>Thinking off for speed</li>
+                <li>3.6-6.4 s TTFT measured</li>
+                <li>0..1 coordinate fix</li>
+              </ul>
+              <div class="model-foot">Endpoint: <code>https://integrate.api.nvidia.com/v1</code></div>
+            </article>
+          </div>
+
+          <div class="verifier-strip reveal" style="--delay: 160ms">
+            <span class="verifier-label">Also configured</span>
+            <div class="verifier-item">
+              <strong>Nemotron 3.5 Super VL 120B</strong>
+              <code>nvidia/nemotron-3.5-super-vl-120b-a12b</code>
+              <span>Verifier and tested alternate actor. Returned a valid README-tab click in about 4.1 s after missing-action inference.</span>
+            </div>
+            <div class="verifier-note">
+              Lightning returned an empty stream and Bolt reported a degraded function on our image-plus-tools probe,
+              so neither is used.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Safety -->
+      <section class="section" id="safety" aria-labelledby="safety-title">
+        <div class="container split-grid safety-grid">
+          <div class="split-copy reveal">
+            <p class="kicker">Safety</p>
+            <h2 id="safety-title">Speed should never mean <span class="muted-head">losing control.</span></h2>
+            <p class="lead">
+              Opendive runs as your normal user and asks for GNOME portal consent before it can see or touch
+              anything. Consequential actions are gated by local code and a visible approval card.
+            </p>
+
+            <ul class="check-list">
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Consent at the portal</strong>
+                  <span>GNOME's Remote Desktop dialog must have <em>Allow Remote Interaction</em> turned on. Screen-only grants are rejected, not saved.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Approval outside the model</strong>
+                  <span>Enter or clicking after typing in a risky context (<em>send</em>, <em>submit</em>, <em>delete</em>, <em>pay</em>, and similar) requires Approve. Three denials stop the task.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>Input always released</strong>
+                  <span>Buttons, drags, and modifiers are released in <code>finally</code> blocks. Abort is checked between typed characters, drag steps, and click repeats.</span>
+                </div>
+              </li>
+              <li>
+                <span class="tick" aria-hidden="true"></span>
+                <div>
+                  <strong>No shell from model output</strong>
+                  <span>Launch targets are a fixed app list, https URLs, domains, or simple desktop IDs passed to <code>gtk-launch</code> without a shell.</span>
+                </div>
+              </li>
+            </ul>
+
+            <p class="safety-caveat">
+              Honest boundary: like any unprivileged desktop agent, Opendive runs with your user privileges. Policy
+              is enforced by this process, not by an OS sandbox. Use a dedicated desktop user or VM for untrusted work.
+            </p>
+          </div>
+
+          <div class="safety-card reveal" style="--delay: 120ms" aria-label="Safety flow">
+            <div class="safety-card-head">
+              <span class="lock-dot" aria-hidden="true"></span>
+              <span>Safety kernel</span>
+              <span class="safety-tag">local to this process</span>
+            </div>
+            <ol class="safety-flow">
+              <li>
+                <span class="flow-index">01</span>
+                <div>
+                  <strong>Actor proposes an action</strong>
+                  <code>{"type":"key","keys":["enter"]}</code>
+                </div>
+              </li>
+              <li>
+                <span class="flow-index">02</span>
+                <div>
+                  <strong>Policy checks task and recent input</strong>
+                  <span class="flow-result result-warn">Risky context: "send the email"</span>
+                </div>
+              </li>
+              <li>
+                <span class="flow-index">03</span>
+                <div>
+                  <strong>Approval card takes over the bar</strong>
+                  <span class="flow-result result-pending">Waiting for you: Approve or Deny</span>
+                </div>
+              </li>
+              <li>
+                <span class="flow-index">04</span>
+                <div>
+                  <strong>Executor runs, logs, and releases held inputs</strong>
+                  <span class="flow-result result-ok">Allowed. Event written to JSONL.</span>
+                </div>
+              </li>
+            </ol>
+            <div class="safety-foot">
+              <span>Stop paths</span>
+              <div class="key-row"><kbd>Stop</kbd><kbd>Ctrl</kbd><span>+</span><kbd>Shift</kbd><span>+</span><kbd>Esc</kbd><kbd>opendive stop</kbd></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- Download -->
+      <section class="section section-alt" id="download" aria-labelledby="download-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Downloads</p>
+            <h2 id="download-title">Take the dive on <span class="muted-head">your desktop.</span></h2>
+            <p class="lead">
+              Builds are compiled automatically on every push to main for Linux, macOS (Intel and Apple Silicon),
+              and Windows. The buttons below resolve to the newest GitHub release assets.
+              <span class="release-label" data-release-label>Latest builds on GitHub Releases</span>
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <a
+              class="download-card reveal"
+              data-asset="linux-appimage"
+              href="https://github.com/BOT-HARI-01/opendive/releases/latest"
+              target="_blank"
+              rel="noopener"
+            >
+              <span class="dl-os">Linux</span>
+              <span class="dl-rec">Recommended</span>
+              <span class="dl-title">AppImage</span>
+              <span class="dl-format">x64 / single file</span>
+              <span class="dl-action">Download AppImage
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+              </span>
+              <span class="dl-size" data-size-for="linux-appimage">Resolving latest release...</span>
+            </a>
+
+            <a
+              class="download-card reveal"
+              style="--delay: 60ms"
+              data-asset="mac-arm64"
+              href="https://github.com/BOT-HARI-01/opendive/releases/latest"
+              target="_blank"
+              rel="noopener"
+            >
+              <span class="dl-os">macOS</span>
+              <span class="dl-rec">Recommended</span>
+              <span class="dl-title">Apple Silicon</span>
+              <span class="dl-format">arm64 / .dmg</span>
+              <span class="dl-action">Download .dmg
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+              </span>
+              <span class="dl-size" data-size-for="mac-arm64">Resolving latest release...</span>
+            </a>
+
+            <a
+              class="download-card reveal"
+              style="--delay: 120ms"
+              data-asset="mac-x64"
+              href="https://github.com/BOT-HARI-01/opendive/releases/latest"
+              target="_blank"
+              rel="noopener"
+            >
+              <span class="dl-os">macOS</span>
+              <span class="dl-rec">Recommended</span>
+              <span class="dl-title">Intel Mac</span>
+              <span class="dl-format">x64 / .dmg</span>
+              <span class="dl-action">Download .dmg
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+              </span>
+              <span class="dl-size" data-size-for="mac-x64">Resolving latest release...</span>
+            </a>
+
+            <a
+              class="download-card reveal"
+              style="--delay: 180ms"
+              data-asset="win-x64"
+              href="https://github.com/BOT-HARI-01/opendive/releases/latest"
+              target="_blank"
+              rel="noopener"
+            >
+              <span class="dl-os">Windows</span>
+              <span class="dl-rec">Recommended</span>
+              <span class="dl-title">Windows 10 / 11</span>
+              <span class="dl-format">x64 / setup .exe</span>
+              <span class="dl-action">Download installer
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
+              </span>
+              <span class="dl-size" data-size-for="win-x64">Resolving latest release...</span>
+            </a>
+          </div>
+
+          <div class="download-foot reveal">
+            <p>
+              macOS and Windows packages are automated builds and currently experimental; Linux GNOME Wayland is
+              the validated backend. Builds are unsigned: on macOS right-click the app and choose Open; on Windows
+              choose More info, then Run anyway. Linux tar.gz and macOS zip archives are available on the release page.
+            </p>
+            <a href="https://github.com/BOT-HARI-01/opendive/releases" target="_blank" rel="noopener">All releases
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick start -->
+      <section class="section" id="start" aria-labelledby="start-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Quick start</p>
+            <h2 id="start-title">From clone to first action <span class="muted-head">in about two minutes.</span></h2>
+            <p class="lead">
+              Built and tested on Ubuntu 24.04 with GNOME 46.2 on Wayland. Node 24, GStreamer with
+              <code>pipewiresrc</code>, Chrome, and either a DeepSeek or NVIDIA NIM key are required.
+            </p>
+          </div>
+
+          <div class="start-grid">
+            <div class="start-code reveal">
+              <div class="terminal">
+                <div class="terminal-top">
+                  <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="terminal-title">bash</span>
+                  <button class="copy-btn" type="button" data-copy-target="quickstart-code" aria-label="Copy quick start commands">Copy</button>
+                </div>
+                <pre><code id="quickstart-code"><span class="t-cmd">git clone</span> https://github.com/BOT-HARI-01/opendive.git
+<span class="t-cmd">cd</span> opendive
+<span class="t-cmd">npm install</span>
+<span class="t-cmd">cp</span> .env.example .env    <span class="t-comment"># add NVIDIA_API_KEY and/or DEEPSEEK_API_KEY</span>
+<span class="t-cmd">npm run doctor</span>
+<span class="t-cmd">npm start</span>               <span class="t-comment"># Electron bar + overlay</span></code></pre>
+              </div>
+
+              <div class="terminal terminal-small">
+                <div class="terminal-top">
+                  <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="terminal-title">CLI</span>
+                  <button class="copy-btn" type="button" data-copy-target="cli-code" aria-label="Copy CLI commands">Copy</button>
+                </div>
+                <pre><code id="cli-code"><span class="t-cmd">npm run cli --</span> run --task <span class="t-str">"type hello from opendive"</span> --virtual
+<span class="t-cmd">npm run cli --</span> transcribe --file voice.wav
+<span class="t-cmd">npm run cli --</span> listen --run</code></pre>
+              </div>
+            </div>
+
+            <aside class="req-card reveal" style="--delay: 120ms">
+              <h3>Before you start</h3>
+              <ul class="req-list">
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>Ubuntu 24.04 + GNOME 46 Wayland</strong><span>Other desktops and compositors are not validated yet.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>Node.js 20+ and npm 10+</strong><span>Developed on Node 24.18 with npm 11.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>GStreamer <code>pipewiresrc</code> and Chrome</strong><span>Used for portal capture and URL launches.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>ffmpeg</strong><span>Used for microphone PCM capture and voice activity detection.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>NVIDIA NIM key and/or DeepSeek key</strong><span>NIM powers Nemotron actors and voice transcription. Keep keys in <code>.env</code> mode 0600.</span></div></li>
+              </ul>
+              <div class="req-note">
+                <strong>First live run</strong>
+                <span>GNOME opens a Remote Desktop dialog. Pick the screen, flip <em>Allow Remote Interaction</em> on, then click <em>Share</em>. The switch is off by default.</span>
+              </div>
+              <div class="inline-actions">
+                <a class="btn btn-primary btn-sm" href="https://github.com/BOT-HARI-01/opendive#readme" target="_blank" rel="noopener">Read the README</a>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- Status -->
+      <section class="section section-alt" id="status" aria-labelledby="status-title">
+        <div class="container">
+          <div class="section-head reveal">
+            <p class="kicker">Honest status</p>
+            <h2 id="status-title">v0.1 is real. <span class="muted-head">Here is exactly what is green.</span></h2>
+          </div>
+
+          <div class="status-grid">
+            <article class="status-card reveal">
+              <div class="status-head">
+                <span class="status-pill status-pill-ok">Verified</span>
+                <h3>Working on this laptop today</h3>
+              </div>
+              <ul class="status-list">
+                <li><span class="tick" aria-hidden="true"></span>Strict TypeScript build and 36 unit tests pass</li>
+                <li><span class="tick" aria-hidden="true"></span>Live portal capture at about 4.3 fps, 1280x800 JPEG, first frame about 80 ms</li>
+                <li><span class="tick" aria-hidden="true"></span>Electron Simulate mode: bar, overlay, click halos, and mock loop</li>
+                <li><span class="tick" aria-hidden="true"></span>Nemotron 3 Nano Omni and Nemotron 3.5 Super VL 120B return validated click actions through NIM</li>
+                <li><span class="tick" aria-hidden="true"></span>Voice transcription through NIM Omni: synthetic speech transcribed accurately in about 1.7 s</li>
+                <li><span class="tick" aria-hidden="true"></span>Local commands, approval gate, stop controls, and JSONL timing logs</li>
+              </ul>
+            </article>
+
+            <article class="status-card reveal" style="--delay: 100ms">
+              <div class="status-head">
+                <span class="status-pill status-pill-next">Next</span>
+                <h3>In progress and on the roadmap</h3>
+              </div>
+              <ul class="status-list status-list-next">
+                <li><span class="arrow" aria-hidden="true"></span>Live pointer and keyboard injection after the GNOME dialog grants remote interaction</li>
+                <li><span class="arrow" aria-hidden="true"></span>Full live voice task through the bar with the NIM actor</li>
+                <li><span class="arrow" aria-hidden="true"></span>Streamed multi-action batches and line-streamed commands</li>
+                <li><span class="arrow" aria-hidden="true"></span>Change-gated frame upload and wait-for-stable behavior</li>
+                <li><span class="arrow" aria-hidden="true"></span>Pointer and typing takeover detection</li>
+                <li><span class="arrow" aria-hidden="true"></span>AT-SPI semantic action lane, KDE and wlroots adapters, AppImage packaging</li>
+              </ul>
+              <p class="status-foot">
+                No 17x or 26x claims. Opendive reports its own measured numbers and labels roadmap items clearly.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top" aria-label="Opendive home">
+            <span class="brand-orb" aria-hidden="true"></span>
+            <span>Opendive</span>
+          </a>
+          <p>
+            A Skydive-style real-time computer-use agent for Linux. Built in TypeScript with Node, Electron,
+            XDG portals, GStreamer, and NVIDIA NIM.
+          </p>
+          <span class="footer-license">MIT License <span class="sep" aria-hidden="true"></span> Copyright 2026 BOT-HARI-01</span>
+        </div>
+
+        <div class="footer-col">
+          <h4>Product</h4>
+          <a href="#features">Features</a>
+          <a href="#voice">Voice control</a>
+          <a href="#how">How it works</a>
+          <a href="#safety">Safety</a>
+          <a href="#download">Download</a>
+        </div>
+
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <a href="https://github.com/BOT-HARI-01/opendive" target="_blank" rel="noopener">GitHub repository</a>
+          <a href="https://github.com/BOT-HARI-01/opendive#readme" target="_blank" rel="noopener">README</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/docs/security.md" target="_blank" rel="noopener">Security notes</a>
+        </div>
+
+        <div class="footer-col">
+          <h4>Community</h4>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/CODE_OF_CONDUCT.md" target="_blank" rel="noopener">Code of Conduct</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/SECURITY.md" target="_blank" rel="noopener">Security policy</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/blob/main/SUPPORT.md" target="_blank" rel="noopener">Support</a>
+          <a href="https://github.com/BOT-HARI-01/opendive/issues" target="_blank" rel="noopener">Issues</a>
+        </div>
+      </div>
+
+      <div class="container footer-bottom">
+        <p>
+          Opendive is an independent open-source project and is not affiliated with, endorsed by, or sponsored by
+          OpenAI. Skydive is an OpenAI product. NVIDIA, Nemotron, and NIM are trademarks of NVIDIA Corporation.
+          DeepSeek is a trademark of its respective owner.
+        </p>
+        <a class="back-top" href="#top">
+          Back to top
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+        </a>
+      </div>
+    </footer>
+
+    <script src="./assets/main.js" defer></script>
+  </body>
+</html>

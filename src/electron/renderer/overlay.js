@@ -32,7 +32,7 @@
     if (!action || typeof action !== "object") return;
     const x = typeof action.x === "number" ? action.x : 500;
     const y = typeof action.y === "number" ? action.y : 400;
-    const color = typeof action.color === "string" && action.color.trim() ? action.color.trim() : "#7dd3fc";
+    const color = typeof action.color === "string" && action.color.trim() ? action.color.trim() : "#c8ff4d";
     const el = document.createElement("div");
     el.className = "annotation";
     el.style.left = (Math.min(1000, Math.max(0, x)) / 10) + "vw";

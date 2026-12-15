@@ -18,6 +18,7 @@ import { DeepSeekActor, MockActor } from "./model";
 import { GstPipeWireCapture, FrameBus } from "./platform/capture";
 import { PortalExecutor, VirtualExecutor } from "./platform/injector";
 import { PortalError, PortalSession, portalCapabilities } from "./platform/portal";
+import { NimTranscriber, VoiceError, VoiceRecorder } from "./voice";
 import type { Action, Actor, Frame } from "./types";
 
 const VERSION = "0.1.0";
@@ -100,10 +101,20 @@ async function cmdDoctor(): Promise<number> {
     cfg.nvidiaConfigured ? `key present, actor=${process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"}, verifier=${cfg.verifierModel}` : "NVIDIA_API_KEY missing (optional NIM actor/verifier disabled)",
   );
   line(cfg.deepseekConfigured ? "OK" : "WARN", "deepseek", cfg.deepseekConfigured ? "key present" : "DEEPSEEK_API_KEY missing (optional; auto falls back to NIM when NVIDIA_API_KEY exists)");
+  const ffmpeg = which("ffmpeg");
+  line(
+    cfg.voiceConfigured && ffmpeg ? "OK" : "WARN",
+    "voice",
+    cfg.voiceConfigured && ffmpeg
+      ? `NIM ASR ${cfg.voiceAsrModel}, auto-submit=${cfg.voiceAutoSubmit}, mic=${cfg.voiceInput}, silence=${cfg.voiceSilenceMs}ms`
+      : `${!cfg.nvidiaConfigured ? "NVIDIA_API_KEY missing" : "ffmpeg missing"} (NIM speech-to-text disabled)`,
+  );
 
   const gst = which("gst-launch-1.0");
   const gstInspect = which("gst-inspect-1.0");
-  if (gst && gstInspect) {
+  if (process.platform !== "linux") {
+    line("WARN", "gstreamer pipewiresrc", `not used on ${process.platform} (Electron desktopCapturer backend is experimental)`);
+  } else if (gst && gstInspect) {
     const r = await runCmd(gstInspect, ["pipewiresrc"]);
     line(r.ok && r.out.includes("PipeWire source") ? "OK" : "FAIL", "gstreamer pipewiresrc", r.ok ? gst! : r.out.split("\n")[0] || "missing element");
   } else {
@@ -114,12 +125,16 @@ async function cmdDoctor(): Promise<number> {
   line(chrome ? "OK" : "WARN", "chrome", chrome || "google-chrome not found in PATH");
   line(which("gdbus") ? "OK" : "WARN", "gdbus", which("gdbus") || "gdbus not found (only used diagnostics)");
 
-  try {
-    const caps = await portalCapabilities();
-    const ok = caps.screenCastVersion >= 4 && caps.remoteDesktopVersion >= 1;
-    line(ok ? "OK" : "FAIL", "xdg portals", `ScreenCast v${caps.screenCastVersion}, RemoteDesktop v${caps.remoteDesktopVersion}, sources=${caps.availableSourceTypes}, cursors=${caps.availableCursorModes}, devices=${caps.availableDeviceTypes}`);
-  } catch (err) {
-    line("FAIL", "xdg portals", err instanceof Error ? err.message : String(err));
+  if (process.platform === "linux") {
+    try {
+      const caps = await portalCapabilities();
+      const ok = caps.screenCastVersion >= 4 && caps.remoteDesktopVersion >= 1;
+      line(ok ? "OK" : "FAIL", "xdg portals", `ScreenCast v${caps.screenCastVersion}, RemoteDesktop v${caps.remoteDesktopVersion}, sources=${caps.availableSourceTypes}, cursors=${caps.availableCursorModes}, devices=${caps.availableDeviceTypes}`);
+    } catch (err) {
+      line("FAIL", "xdg portals", err instanceof Error ? err.message : String(err));
+    }
+  } else {
+    line("WARN", "native backend", `${process.platform} uses Electron desktopCapturer + native input bridge (experimental). Use npm start for live runs.`);
   }
 
   const saved = loadPortalState(cfg.configDir);
@@ -261,6 +276,10 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
     console.error("--image is only supported with --virtual (no live desktop injection)");
     return 2;
   }
+  if (!virtual && process.platform !== "linux") {
+    console.error(`Live CLI runs use the Linux GNOME portal backend. On ${process.platform}, launch the Electron app with "npm start" for live tasks, or use --virtual.`);
+    return 2;
+  }
 
   let portal: PortalSession | null = null;
   let capture: GstPipeWireCapture | null = null;
@@ -347,6 +366,66 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
   }
 }
 
+async function cmdTranscribe(flags: Record<string, string | boolean>): Promise<number> {
+  const cfg = loadConfig();
+  const file = typeof flags.file === "string" ? flags.file : "";
+  if (!file) {
+    console.error('usage: opendive transcribe --file voice.wav');
+    return 2;
+  }
+  if (!cfg.nvidiaConfigured) {
+    console.error("NVIDIA_API_KEY is required for NVIDIA NIM speech-to-text. Put it in .env or the environment.");
+    return 2;
+  }
+  try {
+    const wav = fs.readFileSync(file);
+    const asr = new NimTranscriber({ apiKey: cfg.nvidiaApiKey, baseURL: cfg.nvidiaBaseURL, model: cfg.voiceAsrModel });
+    const res = await asr.transcribe(wav);
+    console.log(JSON.stringify({ text: res.text, latencyMs: res.latencyMs, model: res.model }, null, 2));
+    return 0;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+}
+
+async function cmdListen(flags: Record<string, string | boolean>): Promise<number> {
+  const cfg = loadConfig();
+  if (!cfg.nvidiaConfigured) {
+    console.error("NVIDIA_API_KEY is required for NVIDIA NIM speech-to-text. Put it in .env or the environment.");
+    return 2;
+  }
+  try {
+    const maxMs = typeof flags["max-ms"] === "string" ? Math.max(1000, Number(flags["max-ms"]) || cfg.voiceMaxMs) : cfg.voiceMaxMs;
+    const recorder = new VoiceRecorder({
+      input: cfg.voiceInput,
+      maxMs,
+      silenceMs: cfg.voiceSilenceMs,
+      startTimeoutMs: cfg.voiceStartTimeoutMs,
+    });
+    console.error("Listening... speak your command.");
+    const wav = await recorder.record({
+      onState: (s) => console.error(`[voice] ${s}`),
+    });
+    if (typeof flags.save === "string") {
+      fs.writeFileSync(flags.save, wav);
+      console.error(`[voice] saved ${flags.save} (${wav.length} bytes WAV)`);
+    }
+    const asr = new NimTranscriber({ apiKey: cfg.nvidiaApiKey, baseURL: cfg.nvidiaBaseURL, model: cfg.voiceAsrModel });
+    const res = await asr.transcribe(wav);
+    console.log(JSON.stringify({ text: res.text, latencyMs: res.latencyMs, model: res.model }, null, 2));
+    if (flags.run === true && res.text) {
+      const { run: _run, ...taskFlags } = flags;
+      return await cmdRun({ ...taskFlags, task: res.text });
+    }
+    return 0;
+  } catch (err) {
+    if (err instanceof VoiceError || err instanceof Error) console.error(err.message);
+    else console.error(String(err));
+    return 1;
+  }
+}
+
 function cmdStop(): number {
   const cfg = loadConfig();
   const pidFile = path.join(cfg.configDir, "opendive.pid");
@@ -376,6 +455,8 @@ Usage:
       --no-local                          Disable instant local commands
       --steps N                           Max steps
   opendive portal-capture [--seconds 6]   Open portal + capture live frames (consent dialog)
+  opendive transcribe --file voice.wav    Transcribe a WAV with NIM Omni (voice ASR probe)
+  opendive listen [--max-ms N] [--run]    Record mic with VAD, transcribe via NIM, print transcript; --run starts the task
   opendive stop                           Ask running Electron app to stop
   opendive version
 `);
@@ -393,6 +474,12 @@ async function main(): Promise<void> {
       break;
     case "portal-capture":
       code = await cmdPortalCapture(flags);
+      break;
+    case "transcribe":
+      code = await cmdTranscribe(flags);
+      break;
+    case "listen":
+      code = await cmdListen(flags);
       break;
     case "stop":
       code = cmdStop();
