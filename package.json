@@ -1,8 +1,8 @@
 {
   "name": "opendive",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "A Skydive-style real-time computer-use agent for Linux — TypeScript/Node + Electron, GNOME Wayland portals, DeepSeek Flash actor.",
+  "description": "Real-time voice and screen desktop agent with Gemini Live, OpenAI Realtime, OpenRouter, local Whisper, and GNOME Wayland portals.",
   "license": "MIT",
   "main": "dist/src/electron/main.js",
   "scripts": {
@@ -23,6 +23,7 @@
   "dependencies": {
     "@types/ws": "^8.18.2",
     "dbus-next": "^0.10.2",
+    "electron-updater": "^6.8.11",
     "openai": "^7.74.1",
     "ws": "^8.23.2"
   },
@@ -50,9 +51,20 @@
       {
         "from": "native",
         "to": "native"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
       }
     ],
     "artifactName": "Opendive-${os}-${version}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "BOT-HARI-01",
+        "repo": "opendive"
+      }
+    ],
     "linux": {
       "target": [
         "AppImage",

@@ -43,6 +43,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set build version
+        run: npm version "0.2.${GITHUB_RUN_NUMBER}" --no-git-tag-version
+
       - name: Build and test
         run: npm test
 
@@ -77,6 +80,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set build version
+        run: npm version "0.2.${GITHUB_RUN_NUMBER}" --no-git-tag-version
 
       - uses: actions/download-artifact@v4
         with:

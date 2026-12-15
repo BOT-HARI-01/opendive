@@ -10,6 +10,7 @@
  * core/session.ts (observe -> decide -> gate -> execute).
  */
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } from "electron";
+import { autoUpdater } from "electron-updater";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
@@ -47,6 +48,21 @@ app.on("second-instance", () => {
 });
 
 const cfg = loadConfig();
+app.setName("Opendive");
+app.setAppUserModelId("io.github.bot-hari-01.opendive");
+
+function appVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cfg.repoRoot, "package.json"), "utf8"));
+    if (pkg && typeof pkg.version === "string" && pkg.version) return pkg.version;
+  } catch {
+    /* fall through */
+  }
+  return app.getVersion();
+}
+
+const APP_ICON_PATH = app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(cfg.repoRoot, "build", "icon.png");
+const APP_ICON = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
 let bar: BrowserWindow | null = null;
 let overlay: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
@@ -141,6 +157,13 @@ function liveHistoryPrompt(): string {
 
 let quitting = false;
 let confirmSeq = 0;
+type UpdateState = {
+  status: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error" | "unsupported";
+  version?: string;
+  percent?: number;
+  message?: string;
+};
+let updateState: UpdateState = { status: "idle", message: "Not checked yet." };
 
 const SETTINGS_FILE = path.join(cfg.configDir, "settings.json");
 const KEYS_FILE = path.join(cfg.configDir, "keys.json");
@@ -199,9 +222,42 @@ function applyStoredSettings(): void {
   }
   cfg.liveProvider = resolveLiveProvider(liveProviderPreference);
   cfg.liveConfigured = cfg.liveProvider !== "none";
-  cfg.actorConfigured = cfg.provider === "deepseek" ? cfg.deepseekApiKey.length > 0 : cfg.provider === "nim" ? cfg.nvidiaApiKey.length > 0 : cfg.actorConfigured;
-  if (cfg.provider === "deepseek" && cfg.deepseekApiKey) cfg.apiKey = cfg.deepseekApiKey;
-  if (cfg.provider === "nim" && cfg.nvidiaApiKey) cfg.apiKey = cfg.nvidiaApiKey;
+  refreshDerivedConfig();
+  voicePaused = !cfg.alwaysListen;
+}
+
+function refreshVoiceAsrProvider(): void {
+  const requested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
+  const whisperAvailable = Boolean(cfg.whisperServerBin && cfg.whisperModel);
+  if (requested === "whisper" || requested === "local") {
+    cfg.voiceAsrProvider = whisperAvailable ? "whisper" : "none";
+  } else if (requested === "deepseek") {
+    cfg.voiceAsrProvider = cfg.deepseekApiKey ? "deepseek" : "none";
+  } else if (requested === "nim" || requested === "nvidia") {
+    cfg.voiceAsrProvider = cfg.nvidiaApiKey ? "nim" : "none";
+  } else {
+    cfg.voiceAsrProvider = whisperAvailable
+      ? "whisper"
+      : cfg.deepseekApiKey
+        ? "deepseek"
+        : cfg.nvidiaApiKey
+          ? "nim"
+          : "none";
+  }
+  cfg.voiceConfigured = cfg.voiceAsrProvider !== "none";
+}
+
+function refreshDerivedConfig(): void {
+  refreshVoiceAsrProvider();
+  cfg.deepseekConfigured = cfg.deepseekApiKey.trim().length > 0;
+  cfg.nvidiaConfigured = cfg.nvidiaApiKey.trim().length > 0;
+  if (cfg.provider === "deepseek" && cfg.deepseekApiKey.trim()) {
+    cfg.apiKey = cfg.deepseekApiKey.trim();
+    cfg.actorConfigured = true;
+  } else if (cfg.provider === "nim" && cfg.nvidiaApiKey.trim()) {
+    cfg.apiKey = cfg.nvidiaApiKey.trim();
+    cfg.actorConfigured = true;
+  }
 }
 applyStoredSettings();
 const pendingConfirms = new Map<number, (approved: boolean) => void>();
@@ -374,6 +430,7 @@ function createWindows(): void {
     fullscreenable: false,
     hasShadow: false,
     show: false,
+    icon: APP_ICON,
     webPreferences: {
       preload,
       contextIsolation: true,
@@ -424,6 +481,7 @@ function createWindows(): void {
     hasShadow: false,
     show: false,
     title: "Opendive",
+    icon: APP_ICON,
     webPreferences: {
       preload,
       contextIsolation: true,
@@ -1548,9 +1606,57 @@ async function startLiveSession(): Promise<void> {
   }
 }
 
+function broadcastUpdateState(): void {
+  const data = { ...updateState, currentVersion: appVersion() };
+  sendBar({ type: "update", ...data });
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send("opendive:event", { type: "update", ...data });
+}
+
+function setUpdateState(next: Partial<UpdateState>): void {
+  updateState = { ...updateState, ...next };
+  broadcastUpdateState();
+}
+
+function setupUpdater(): void {
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("checking-for-update", () => setUpdateState({ status: "checking", message: "Checking for updates..." }));
+  autoUpdater.on("update-available", (info) =>
+    setUpdateState({ status: "available", version: info.version, message: `Version ${info.version} is available.` }),
+  );
+  autoUpdater.on("update-not-available", () =>
+    setUpdateState({ status: "not-available", message: "You are on the latest version." }),
+  );
+  autoUpdater.on("download-progress", (p) =>
+    setUpdateState({ status: "downloading", percent: Math.round(p.percent), message: `Downloading update ${Math.round(p.percent)}%` }),
+  );
+  autoUpdater.on("update-downloaded", (info) =>
+    setUpdateState({ status: "downloaded", version: info.version, percent: 100, message: "Update downloaded. Install and restart to apply." }),
+  );
+  autoUpdater.on("error", (err) =>
+    setUpdateState({ status: "error", message: `Update check failed: ${String((err as Error)?.message || err).slice(0, 200)}` }),
+  );
+}
+
+async function checkForUpdates(silent = false): Promise<void> {
+  if (!app.isPackaged) {
+    setUpdateState({ status: "unsupported", message: "Running from source. Packaged builds check GitHub Releases automatically." });
+    return;
+  }
+  if (updateState.status === "checking" || updateState.status === "downloading") return;
+  if (silent && updateState.status === "not-available") return;
+  try {
+    setUpdateState({ status: "checking", message: "Checking for updates..." });
+    await autoUpdater.checkForUpdates();
+  } catch (err) {
+    setUpdateState({ status: "error", message: `Update check failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
+  }
+}
+
 function settingsPayload(): Record<string, unknown> {
   return {
-    version: "0.1.0",
+    version: appVersion(),
+    update: { ...updateState, currentVersion: appVersion() },
     liveProvider: cfg.liveProvider,
     liveProviderPreference,
     liveConfigured: cfg.liveConfigured,
@@ -1581,6 +1687,7 @@ function createSettingsWindow(): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.show();
     settingsWin.focus();
+    broadcastUpdateState();
     return;
   }
   const display = screen.getPrimaryDisplay();
@@ -1605,6 +1712,7 @@ function createSettingsWindow(): void {
     hasShadow: false,
     show: false,
     title: "Opendive Settings",
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -1617,6 +1725,8 @@ function createSettingsWindow(): void {
   settingsWin.once("ready-to-show", () => {
     settingsWin?.show();
     settingsWin?.focus();
+    broadcastUpdateState();
+    if (app.isPackaged && updateState.status === "idle") void checkForUpdates(true);
   });
   settingsWin.on("closed", () => {
     settingsWin = null;
@@ -1627,7 +1737,7 @@ function createSettingsWindow(): void {
 function registerIpc(): void {
   loadLiveHistory();
   ipcMain.handle("opendive:info", () => ({
-    version: "0.1.0",
+    version: appVersion(),
     provider: cfg.provider,
     model: cfg.model,
     baseURL: cfg.baseURL,
@@ -1679,6 +1789,34 @@ function registerIpc(): void {
 
   ipcMain.handle("opendive:settings", () => settingsPayload());
 
+  ipcMain.handle("opendive:update-state", () => ({ ...updateState, currentVersion: appVersion() }));
+
+  ipcMain.handle("opendive:update-check", async () => {
+    await checkForUpdates(false);
+    return { ...updateState, currentVersion: appVersion() };
+  });
+
+  ipcMain.handle("opendive:update-download", async () => {
+    if (updateState.status !== "available") return { ...updateState, currentVersion: appVersion() };
+    try {
+      setUpdateState({ status: "downloading", percent: 0, message: "Starting download..." });
+      await autoUpdater.downloadUpdate();
+    } catch (err) {
+      setUpdateState({ status: "error", message: `Download failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
+    }
+    return { ...updateState, currentVersion: appVersion() };
+  });
+
+  ipcMain.handle("opendive:update-install", () => {
+    if (updateState.status !== "downloaded") return false;
+    setImmediate(() => {
+      quitting = true;
+      cleanupLive();
+      autoUpdater.quitAndInstall(false, true);
+    });
+    return true;
+  });
+
   ipcMain.handle("opendive:save-settings", async (_evt, patch: Record<string, unknown>) => {
     if (!patch || typeof patch !== "object") return { ok: false, error: "invalid settings" };
     const settings = readJsonFile(SETTINGS_FILE);
@@ -1717,16 +1855,12 @@ function registerIpc(): void {
     if (typeof patch.liveProvider === "string" && ["auto", "gemini", "openai", "openrouter", "none"].includes(patch.liveProvider)) {
       liveProviderPreference = patch.liveProvider;
       settings.liveProvider = patch.liveProvider;
-      const next = resolveLiveProvider(liveProviderPreference);
-      providerChanged = next !== cfg.liveProvider;
-      cfg.liveProvider = next;
-      cfg.liveConfigured = next !== "none";
-    } else if (typeof patch.geminiApiKey === "string" || typeof patch.openaiApiKey === "string" || typeof patch.openrouterApiKey === "string") {
-      const next = resolveLiveProvider(liveProviderPreference);
-      providerChanged = next !== cfg.liveProvider;
-      cfg.liveProvider = next;
-      cfg.liveConfigured = next !== "none";
     }
+    const nextLive = resolveLiveProvider(liveProviderPreference);
+    providerChanged = nextLive !== cfg.liveProvider;
+    cfg.liveProvider = nextLive;
+    cfg.liveConfigured = nextLive !== "none";
+    refreshDerivedConfig();
     if (typeof patch.glassLevel === "number" && Number.isFinite(patch.glassLevel)) {
       cfg.glassLevel = Math.max(0, Math.min(100, Math.round(patch.glassLevel)));
       settings.glassLevel = cfg.glassLevel;
@@ -1766,6 +1900,8 @@ function registerIpc(): void {
       if (cfg.liveConfigured) void startLiveSession();
       else if (cfg.voiceConfigured) startListening();
     }
+    // Keep the island and settings panel in sync with any changed fields.
+    sendBar({ type: "appearance", glassLevel: cfg.glassLevel });
     return { ok: true, settings: settingsPayload() };
   });
 
@@ -1841,8 +1977,10 @@ function registerShortcuts(): void {
 }
 
 app.whenReady().then(() => {
+  setupUpdater();
   registerIpc();
   createWindows();
+  if (app.isPackaged) setTimeout(() => void checkForUpdates(true), 4500);
   writePidFile();
   setState("idle");
   setTimeout(() => {

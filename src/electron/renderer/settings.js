@@ -28,6 +28,14 @@
     clearHistory: $("clearHistory"),
     shortcuts: $("shortcuts"),
     version: $("version"),
+    versionFooter: $("versionFooter"),
+    updateChip: $("updateChip"),
+    updateMessage: $("updateMessage"),
+    updateCheck: $("updateCheck"),
+    updateDownload: $("updateDownload"),
+    updateInstall: $("updateInstall"),
+    updateProgress: $("updateProgress"),
+    updateBar: $("updateBar"),
     saveNote: $("saveNote"),
     save: $("save"),
     close: $("close"),
@@ -35,6 +43,48 @@
 
   let alwaysListen = false;
   let saveNoteTimer = 0;
+  let saving = false;
+
+  const keyInputs = [
+    ["geminiApiKey", "geminiKey"],
+    ["openaiApiKey", "openaiKey"],
+    ["openrouterApiKey", "openrouterKey"],
+    ["deepseekApiKey", "deepseekKey"],
+  ];
+
+  function applyUpdateState(u) {
+    if (!u) return;
+    if (u.currentVersion) {
+      el.version.textContent = u.currentVersion;
+      if (el.versionFooter) el.versionFooter.textContent = u.currentVersion;
+    }
+    const status = u.status || "idle";
+    el.updateChip.textContent =
+      status === "available"
+        ? "Update available"
+        : status === "downloading"
+          ? `${u.percent || 0}%`
+          : status === "downloaded"
+            ? "Ready to install"
+            : status === "checking"
+              ? "Checking"
+              : status === "not-available"
+                ? "Up to date"
+                : status === "error"
+                  ? "Error"
+                  : status === "unsupported"
+                    ? "Source build"
+                    : "Idle";
+    el.updateChip.classList.toggle("off", !["available", "downloaded"].includes(status));
+    el.updateMessage.textContent = u.message || "Check for a newer release from GitHub.";
+    el.updateCheck.hidden = status === "downloading" || status === "downloaded";
+    el.updateCheck.disabled = status === "checking" || status === "downloading";
+    el.updateDownload.hidden = status !== "available";
+    el.updateInstall.hidden = status !== "downloaded";
+    const showProgress = status === "downloading" || status === "downloaded";
+    el.updateProgress.hidden = !showProgress;
+    el.updateBar.style.width = `${Math.max(0, Math.min(100, Number(u.percent) || 0))}%`;
+  }
 
   function glassWord(level) {
     if (level <= 8) return "Solid";
@@ -73,7 +123,9 @@
 
   function applyState(s) {
     if (!s) return;
-    el.version.textContent = s.version || "0.1.0";
+    el.version.textContent = s.version || "0.2.0";
+    if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.0";
+    if (s.update) applyUpdateState(s.update);
     el.liveProvider.value = s.liveProviderPreference || "auto";
     el.geminiModel.value = s.geminiLiveModel || "";
     el.openaiModel.value = s.openaiRealtimeModel || "";
@@ -149,7 +201,12 @@
     saveNoteTimer = setTimeout(() => el.saveNote.classList.remove("show"), 2200);
   }
 
+  function hasPendingKeys() {
+    return keyInputs.some(([, id]) => el[id].value.trim().length > 0);
+  }
+
   async function save() {
+    if (saving) return false;
     const patch = {
       liveProvider: el.liveProvider.value,
       geminiLiveModel: el.geminiModel.value.trim(),
@@ -159,30 +216,37 @@
       voiceInput: el.voiceInput.value.trim() || "default",
       glassLevel: Number(el.glassRange.value) || 0,
     };
-    const keyPairs = [
-      ["geminiApiKey", el.geminiKey],
-      ["openaiApiKey", el.openaiKey],
-      ["openrouterApiKey", el.openrouterKey],
-      ["deepseekApiKey", el.deepseekKey],
-    ];
-    for (const [field, input] of keyPairs) {
+    for (const [field, id] of keyInputs) {
+      const input = el[id];
       const value = input.value.trim();
       if (value) {
         patch[field] = value;
         input.value = "";
       }
     }
+    saving = true;
     el.save.disabled = true;
     try {
       const res = await window.opendive.saveSettings(patch);
       if (!res || res.ok === false) throw new Error(res?.error || "Could not save");
       applyState(res.settings);
       showNote("Saved");
+      return true;
     } catch (err) {
       showNote(err instanceof Error ? err.message : "Save failed");
+      return false;
     } finally {
+      saving = false;
       el.save.disabled = false;
     }
+  }
+
+  async function closePanel() {
+    if (hasPendingKeys()) {
+      const ok = await save();
+      if (!ok) return;
+    }
+    window.opendive.closeSettings();
   }
 
   el.glassRange.addEventListener("input", () => {
@@ -194,9 +258,47 @@
     window.opendive.saveSettings({ glassLevel: level }).catch(() => {});
   });
   window.opendive.onEvent((ev) => {
-    if (ev && ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
+    if (!ev) return;
+    if (ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
+    if (ev.type === "update") applyUpdateState(ev);
   });
   el.save.addEventListener("click", () => void save());
+  for (const [, id] of keyInputs) {
+    const input = el[id];
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void save();
+      }
+    });
+    input.addEventListener("paste", () => {
+      setTimeout(() => {
+        if (input.value.trim().length >= 8) void save();
+      }, 120);
+    });
+    input.addEventListener("change", () => {
+      if (input.value.trim()) void save();
+    });
+  }
+  el.updateCheck.addEventListener("click", async () => {
+    el.updateCheck.disabled = true;
+    try {
+      applyUpdateState(await window.opendive.checkForUpdates());
+    } catch (err) {
+      applyUpdateState({ status: "error", message: String(err instanceof Error ? err.message : err) });
+    }
+  });
+  el.updateDownload.addEventListener("click", async () => {
+    el.updateDownload.disabled = true;
+    try {
+      applyUpdateState(await window.opendive.downloadUpdate());
+    } finally {
+      el.updateDownload.disabled = false;
+    }
+  });
+  el.updateInstall.addEventListener("click", () => {
+    void window.opendive.installUpdate();
+  });
   el.alwaysListen.addEventListener("click", () => {
     alwaysListen = !alwaysListen;
     el.alwaysListen.setAttribute("aria-checked", alwaysListen ? "true" : "false");
@@ -210,9 +312,9 @@
       showNote("Could not clear");
     }
   });
-  el.close.addEventListener("click", () => window.opendive.closeSettings());
+  el.close.addEventListener("click", () => void closePanel());
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") window.opendive.closeSettings();
+    if (e.key === "Escape") void closePanel();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       void save();
@@ -227,4 +329,8 @@
     });
   }
   void refresh();
+  void window.opendive
+    .updateState()
+    .then((u) => applyUpdateState(u))
+    .catch(() => {});
 })();

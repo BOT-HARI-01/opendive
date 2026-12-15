@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld("opendive", {
   settings: () => ipcRenderer.invoke("opendive:settings"),
   saveSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke("opendive:save-settings", patch),
   clearHistory: () => ipcRenderer.invoke("opendive:clear-history"),
+  updateState: () => ipcRenderer.invoke("opendive:update-state"),
+  checkForUpdates: () => ipcRenderer.invoke("opendive:update-check"),
+  downloadUpdate: () => ipcRenderer.invoke("opendive:update-download"),
+  installUpdate: () => ipcRenderer.invoke("opendive:update-install"),
   closeSettings: () => ipcRenderer.send("opendive:settings-close"),
   confirmRespond: (id: number, approved: boolean) => ipcRenderer.send("opendive:confirm-response", id, approved),
   onEvent: (cb: Listener) => {

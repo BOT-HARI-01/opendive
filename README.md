@@ -4,7 +4,7 @@ A real-time voice and screen agent for the desktop, built with **TypeScript, Nod
 
 Opendive listens continuously, watches changed screen frames at native resolution, and acts through the XDG desktop portals. A compact dynamic-island control bar stays on top, a lime beacon cursor shows where actions happen, and a glass settings panel manages providers, keys, voice, capture, and the day session.
 
-- Publisher: `BOT-HARI-01` | Version: `0.1.0` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.2.0` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website and downloads: <https://bot-hari-01.github.io/opendive/>
 - Releases: <https://github.com/BOT-HARI-01/opendive/releases/latest>
