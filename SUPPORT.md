@@ -32,6 +32,8 @@ Please include:
 
 For screen or input issues, also say whether you approved the GNOME screen sharing and remote control dialog, and whether the target app was Wayland native or XWayland.
 
+If you see `Remote control was not enabled in the portal dialog (granted devices=0)`, the GNOME dialog closed without **Allow Remote Interaction** turned on. That switch is off by default. Run the task again, click **Allow Remote Interaction** so it turns orange, then click **Share**. Delete `~/.config/opendive/portal-session.json` if you want to force a fresh dialog.
+
 ## 4. Security issues
 
 Do **not** open a public issue for vulnerabilities. Follow [SECURITY.md](./SECURITY.md) and use GitHub private vulnerability reporting:

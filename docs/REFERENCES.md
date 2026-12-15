@@ -73,3 +73,11 @@ Adopted: deterministic gate + refusal feedback now; tier-2 guard optional later;
 4. **Takeover detection** - add best-effort pointer/typing takeover (opensky/freefall both treat it as a core safety feature). Our Stop button + hotkey + SIGUSR1 are in place; pointer watcher is next.
 5. **Publish measured latency** - add `bench` command with mock/local real timings before claiming speed.
 6. **Never claim X11/XTEST or generic Wayland** - our README states GNOME 46 Wayland and portal consent explicitly.
+
+## 7. NVIDIA NIM findings (2026-12-15 live probes)
+
+- `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` accepts image + text + the `computer_action` tool over NIM streaming. It returns `action` plus 0..1 fractional coordinates (`{"action":"click","x":0.2307,"y":0.1281}`), so the gateway scales fractions to 0..1000 before validation. TTFT measured 3.6 s to 6.4 s across runs with `chat_template_kwargs.enable_thinking=false`.
+- `nvidia/nemotron-3.5-super-vl-120b-a12b` returns a tool call that can omit the `action` field (`{"x":0.2302,"y":0.125}`). The gateway infers `click` from x/y and scales fractions; measured about 4.1 s TTFT in the real actor test.
+- `nvidia/nemotron-3.5-lightning-30b-a3b` returned an empty stream for the image+tools request; `nvidia/nemotron-3.5-bolt-e4b` returned HTTP 400 (degraded function). Neither is used.
+- NIM direct model IDs use one `nvidia/` prefix (`nvidia/nemotron-3.5-super-vl-120b-a12b`), unlike OpenCode's provider/model IDs.
+- GNOME's combined Remote Desktop dialog has a separate **Allow Remote Interaction** switch that is off by default. Turning it on is required before any `Notify*` portal call is accepted.
