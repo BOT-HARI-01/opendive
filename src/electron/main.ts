@@ -9,7 +9,7 @@
  * capture.ts (GStreamer/PipeWire frames), model/ (DeepSeek Flash actor) and
  * core/session.ts (observe -> decide -> gate -> execute).
  */
-import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } from "electron";
+import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, screen } from "electron";
 import { autoUpdater } from "electron-updater";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -17,7 +17,7 @@ import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
 import { AgentSession } from "../core/session";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
-import { parseLocalCommand } from "../core/policy";
+import { confirmationQuestion, parseLocalCommand, requiresConfirmation } from "../core/policy";
 import { parseLiveLines, type LiveLine } from "../core/liveCommands";
 import { createLiveBackend, resamplePcm16, type LiveBackend, type LiveEvent, type LiveTool } from "../live";
 import { DeepSeekActor, MockActor } from "../model";
@@ -26,7 +26,7 @@ import { LocalLaunchExecutor, PortalExecutor, VirtualExecutor, listInstalledApps
 import { NativeExecutor } from "../platform/native";
 import { PortalSession } from "../platform/portal";
 import { createTranscriber, ContinuousVoiceListener, RawMicStream, VoiceError } from "../voice";
-import type { Action, Actor, AgentUiState, ExecResult, Executor, Frame, UiHooks } from "../types";
+import type { Action, ActionRecord, Actor, AgentUiState, ExecResult, Executor, Frame, UiHooks } from "../types";
 
 // XWayland keeps transparent always-on-top overlays, positioning and
 // click-through predictable on GNOME Wayland.
@@ -66,6 +66,7 @@ const APP_ICON = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
 let bar: BrowserWindow | null = null;
 let overlay: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let liveProviderPreference = "auto";
 let running = false;
 let activeAbort: AbortController | null = null;
@@ -1201,11 +1202,13 @@ async function abortableLiveWait(ms: number, signal: AbortSignal): Promise<void>
   });
 }
 
-async function executeLiveLines(lines: unknown, signal: AbortSignal): Promise<string> {
+async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext = ""): Promise<string> {
   const executor = liveExecutor;
   if (!executor) return "No screen-control session is open.";
   const { commands, rejected } = parseLiveLines(lines);
   const notes: string[] = [];
+  const liveRecords: ActionRecord[] = [];
+  let expectedPointer: { x: number; y: number } | null = null;
   if (rejected.length) notes.push(`Rejected lines: ${rejected.join(" | ")}`);
   for (const cmd of commands) {
     if (signal.aborted || liveBackend === null) {
@@ -1231,6 +1234,29 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal): Promise<st
       continue;
     }
     const action = cmd.action;
+    // On Windows and macOS, restore focus to the previous app before input and
+    // pause if the user moves the pointer away while a batch is running.
+    if ((process.platform === "win32" || process.platform === "darwin") && bar && !bar.isDestroyed() && bar.isFocused()) {
+      bar.blur();
+      await abortableLiveWait(40, signal);
+    }
+    if ((process.platform === "win32" || process.platform === "darwin") && expectedPointer) {
+      const cur = screen.getCursorScreenPoint();
+      if (Math.hypot(cur.x - expectedPointer.x, cur.y - expectedPointer.y) > 36) {
+        notes.push("Paused: the user moved the pointer. Check the fresh screen before continuing.");
+        break;
+      }
+    }
+    if (cfg.confirm && requiresConfirmation(action, taskContext, liveRecords)) {
+      setState("waiting_for_user", "Approve this action in the island");
+      const approved = await requestConfirmation(confirmationQuestion(action, taskContext), signal);
+      setState(liveReady ? "listening" : "working");
+      if (!approved) {
+        notes.push(`Denied by user: ${cmd.raw}`);
+        liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
+        continue;
+      }
+    }
     const pointerX = action.x ?? action.from_x;
     const pointerY = action.y ?? action.from_y;
     if (
@@ -1300,6 +1326,12 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal): Promise<st
       sendOverlay({ type: "agent-pointer", x: action.to_x, y: action.to_y, click: false });
     }
     sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: Date.now() - started });
+    liveRecords.push({ action, ok: res.ok, error: res.error, startedAt: started, finishedAt: Date.now() });
+    if (pointerX != null && pointerY != null) {
+      const display = screen.getPrimaryDisplay();
+      const b = display.bounds;
+      expectedPointer = { x: b.x + (pointerX / 1000) * b.width, y: b.y + (pointerY / 1000) * b.height };
+    }
     notes.push(res.ok ? `${cmd.raw}: ok` : `${cmd.raw}: failed ${res.error || "error"}`);
     await abortableLiveWait(140, signal);
   }
@@ -1334,7 +1366,8 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         const frameBefore = liveBus?.latest()?.jpeg;
         const ac = new AbortController();
         liveActionAbort = ac;
-        output = await executeLiveLines(lines, ac.signal);
+        const taskContext = livePendingUser || "";
+        output = await executeLiveLines(lines, ac.signal, taskContext);
         if (liveActionAbort === ac) liveActionAbort = null;
         const frameAfter = await waitForFreshFrame(frameBefore, backend, 1200);
         freshFrame = frameAfter;
@@ -1882,6 +1915,7 @@ function registerIpc(): void {
 
   ipcMain.handle("opendive:update-install", () => {
     if (updateState.status !== "downloaded") return false;
+    if (running || liveBackend || liveStarting) return false;
     setImmediate(() => {
       quitting = true;
       cleanupLive();
@@ -2029,6 +2063,47 @@ function registerIpc(): void {
   });
 }
 
+function setupTray(): void {
+  if (tray || !APP_ICON) return;
+  try {
+    const image = nativeImage.createFromPath(APP_ICON);
+    if (image.isEmpty()) return;
+    tray = new Tray(image.resize({ width: 18, height: 18 }));
+    tray.setToolTip("Opendive");
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        {
+          label: "Show Opendive",
+          click: () => {
+            if (!bar || bar.isDestroyed()) return;
+            bar.show();
+            bar.setFocusable(true);
+            bar.focus();
+          },
+        },
+        { label: "Stop session", click: () => void stopActive("Stopped from tray") },
+        { label: "Check for updates", click: () => void checkForUpdates(false) },
+        { type: "separator" },
+        {
+          label: "Quit Opendive",
+          click: () => {
+            quitting = true;
+            void stopActive("Application quitting").finally(() => app.quit());
+          },
+        },
+      ]),
+    );
+    tray.on("click", () => {
+      if (!bar || bar.isDestroyed()) return;
+      bar.show();
+      bar.setFocusable(true);
+      bar.focus();
+    });
+  } catch {
+    /* tray is best effort on Linux desktop environments */
+  }
+}
+
 function registerShortcuts(): void {
   try {
     const focusOk = globalShortcut.register("CommandOrControl+Shift+Space", () => {
@@ -2053,6 +2128,7 @@ app.whenReady().then(() => {
   setupUpdater();
   registerIpc();
   createWindows();
+  setupTray();
   if (app.isPackaged) setTimeout(() => void checkForUpdates(true), 4500);
   writePidFile();
   setState("idle");
@@ -2102,6 +2178,14 @@ app.on("before-quit", () => {
     liveRestartTimer = null;
   }
   cleanupLive();
+  if (tray) {
+    try {
+      tray.destroy();
+    } catch {
+      /* ignore */
+    }
+    tray = null;
+  }
   if (voiceRestartTimer) {
     clearTimeout(voiceRestartTimer);
     voiceRestartTimer = null;

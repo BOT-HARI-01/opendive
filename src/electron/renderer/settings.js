@@ -300,8 +300,9 @@
       el.updateDownload.disabled = false;
     }
   });
-  el.updateInstall.addEventListener("click", () => {
-    void window.opendive.installUpdate();
+  el.updateInstall.addEventListener("click", async () => {
+    const ok = await window.opendive.installUpdate();
+    if (ok === false) showNote("Stop the live session before installing");
   });
   el.alwaysListen.addEventListener("click", () => {
     alwaysListen = !alwaysListen;

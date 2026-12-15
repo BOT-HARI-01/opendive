@@ -38,8 +38,24 @@
   let rendererMicStream = null;
   let rendererAudioCtx = null;
   let rendererProcessor = null;
+  let rendererWorkletNode = null;
   let rendererSource = null;
   let rendererGain = null;
+
+  function postResampled(buffer) {
+    const input = new Int16Array(buffer);
+    if (rendererAudioCtx && Math.abs(rendererAudioCtx.sampleRate - 16000) < 1) {
+      window.opendive.audioChunk(input.buffer);
+      return;
+    }
+    const ratio = (rendererAudioCtx ? rendererAudioCtx.sampleRate : 16000) / 16000;
+    const outLen = Math.max(1, Math.round(input.length / ratio));
+    const out = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i += 1) {
+      out[i] = input[Math.min(input.length - 1, Math.round(i * ratio))];
+    }
+    window.opendive.audioChunk(out.buffer);
+  }
 
   async function startRendererMic() {
     if (rendererAudioCtx || !navigator.mediaDevices?.getUserMedia) return;
@@ -54,33 +70,59 @@
         ctx = new AudioContext();
       }
       const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(1024, 1, 1);
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      const ratio = ctx.sampleRate / 16000;
-      processor.onaudioprocess = (event) => {
-        if (!rendererAudioCtx) return;
-        const input = event.inputBuffer.getChannelData(0);
-        const outLen = Math.max(1, Math.round(input.length / ratio));
-        const pcm = new Int16Array(outLen);
-        for (let i = 0; i < outLen; i += 1) {
-          const idx = Math.min(input.length - 1, Math.round(i * ratio));
-          const s = Math.max(-1, Math.min(1, input[idx]));
-          pcm[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+      let processor = null;
+      let workletNode = null;
+      let usedWorklet = false;
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+        try {
+          await ctx.audioWorklet.addModule("mic-worklet.js");
+          workletNode = new AudioWorkletNode(ctx, "opendive-mic");
+          workletNode.port.onmessage = (event) => {
+            if (rendererAudioCtx) postResampled(event.data);
+          };
+          source.connect(workletNode);
+          workletNode.connect(gain);
+          usedWorklet = true;
+        } catch {
+          usedWorklet = false;
         }
-        window.opendive.audioChunk(pcm.buffer);
-      };
-      source.connect(processor);
-      processor.connect(gain);
+      }
+      if (!usedWorklet) {
+        processor = ctx.createScriptProcessor(1024, 1, 1);
+        const ratio = ctx.sampleRate / 16000;
+        processor.onaudioprocess = (event) => {
+          if (!rendererAudioCtx) return;
+          const input = event.inputBuffer.getChannelData(0);
+          const outLen = Math.max(1, Math.round(input.length / ratio));
+          const pcm = new Int16Array(outLen);
+          for (let i = 0; i < outLen; i += 1) {
+            const idx = Math.min(input.length - 1, Math.round(i * ratio));
+            const s = Math.max(-1, Math.min(1, input[idx]));
+            pcm[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+          }
+          window.opendive.audioChunk(pcm.buffer);
+        };
+        source.connect(processor);
+        processor.connect(gain);
+      }
       gain.connect(ctx.destination);
       await ctx.resume();
       rendererMicStream = stream;
       rendererAudioCtx = ctx;
       rendererProcessor = processor;
+      rendererWorkletNode = workletNode;
       rendererSource = source;
       rendererGain = gain;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const name = err && typeof err === "object" && "name" in err ? String(err.name) : "";
+      const message =
+        name === "NotAllowedError" || name === "PermissionDeniedError" || name === "NotFoundError"
+          ? "Microphone permission denied or no microphone found. Allow microphone access in system privacy settings and restart Opendive."
+          : err instanceof Error
+            ? err.message
+            : String(err);
       console.error("[bar] mic", message);
       window.opendive.audioError?.(message);
     }
@@ -88,7 +130,9 @@
 
   function stopRendererMic() {
     try {
+      if (rendererWorkletNode) rendererWorkletNode.port.onmessage = null;
       rendererProcessor?.disconnect();
+      rendererWorkletNode?.disconnect();
       rendererSource?.disconnect();
       rendererGain?.disconnect();
       rendererAudioCtx?.close();
@@ -99,6 +143,7 @@
     rendererMicStream = null;
     rendererAudioCtx = null;
     rendererProcessor = null;
+    rendererWorkletNode = null;
     rendererSource = null;
     rendererGain = null;
   }

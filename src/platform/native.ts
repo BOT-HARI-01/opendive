@@ -8,7 +8,7 @@
  * Both need OS permissions: Accessibility on macOS and an interactive
  * desktop session on Windows. Linux uses PortalExecutor instead.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -96,8 +96,114 @@ export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): 
 
 export class NativeExecutor implements Executor {
   private readonly timeoutMs: number;
+  private winChild: ChildProcess | null = null;
+  private winBuffer = "";
+  private winSeq = 0;
+  private readonly winPending = new Map<string, (result: ExecResult) => void>();
   constructor(private readonly opts: NativeExecutorOptions) {
     this.timeoutMs = opts.timeoutMs ?? 12_000;
+  }
+
+  private killWindowsBridge(): void {
+    const child = this.winChild;
+    this.winChild = null;
+    this.winBuffer = "";
+    if (child) {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const [id, resolve] of this.winPending) {
+      this.winPending.delete(id);
+      resolve({ ok: false, error: "native input bridge stopped" });
+    }
+  }
+
+  private ensureWindowsBridge(): ChildProcess {
+    if (this.winChild && this.winChild.exitCode === null) return this.winChild;
+    const script = path.join(this.opts.helpersDir, "windows", "opendive-input.ps1");
+    const child = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-STA", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Stream"],
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+    );
+    this.winChild = child;
+    this.winBuffer = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      this.winBuffer += chunk.toString("utf8");
+      let nl = this.winBuffer.indexOf("\n");
+      while (nl >= 0) {
+        const line = this.winBuffer.slice(0, nl).trim();
+        this.winBuffer = this.winBuffer.slice(nl + 1);
+        nl = this.winBuffer.indexOf("\n");
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          const id = String(parsed.id || "");
+          const resolve = this.winPending.get(id);
+          if (!resolve) continue;
+          this.winPending.delete(id);
+          if (parsed.ok === false) resolve({ ok: false, error: String(parsed.error || "native input helper reported an error") });
+          else resolve({ ok: true, detail: `native ${String(parsed.cmd || "input")}` });
+        } catch {
+          /* ignore malformed line */
+        }
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-1200);
+    });
+    child.on("error", (err) => {
+      const msg = `native input helper failed: ${err.message}`;
+      const pending = Array.from(this.winPending.values());
+      this.winPending.clear();
+      this.winChild = null;
+      for (const resolve of pending) resolve({ ok: false, error: msg });
+    });
+    child.on("close", (code) => {
+      if (this.winChild === child) this.winChild = null;
+      const pending = Array.from(this.winPending.values());
+      this.winPending.clear();
+      const detail = (stderr.trim() || `powershell exited ${code ?? "?"}`).slice(-300);
+      for (const resolve of pending) resolve({ ok: false, error: detail });
+    });
+    return child;
+  }
+
+  private runWindowsBridge(cmd: Record<string, unknown>, signal?: AbortSignal): Promise<ExecResult> {
+    if (signal?.aborted) return Promise.resolve({ ok: false, error: "aborted" });
+    const child = this.ensureWindowsBridge();
+    const id = `c${++this.winSeq}`;
+    const line = `${id} ${Buffer.from(JSON.stringify(cmd), "utf8").toString("base64")}\n`;
+    return new Promise<ExecResult>((resolve) => {
+      let settled = false;
+      const finish = (result: ExecResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.winPending.delete(id);
+        resolve(result);
+      };
+      const timer = setTimeout(() => {
+        this.killWindowsBridge();
+        finish({ ok: false, error: `native input helper timed out: ${String(cmd.cmd)}` });
+      }, this.timeoutMs);
+      const onAbort = () => {
+        this.killWindowsBridge();
+        finish({ ok: false, error: "aborted" });
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.winPending.set(id, finish);
+      try {
+        child.stdin?.write(line);
+      } catch (err) {
+        finish({ ok: false, error: `native input helper write failed: ${err instanceof Error ? err.message : String(err)}` });
+      }
+    });
   }
 
   private point(nx: number, ny: number): { x: number; y: number } {
@@ -107,6 +213,7 @@ export class NativeExecutor implements Executor {
   private runBridge(cmd: Record<string, unknown>, signal?: AbortSignal): Promise<ExecResult> {
     if (signal?.aborted) return Promise.resolve({ ok: false, error: "aborted" });
     const platform = this.opts.platform;
+    if (platform === "win32") return this.runWindowsBridge(cmd, signal);
     let bin: string;
     let args: string[];
     if (platform === "darwin") {
@@ -116,19 +223,6 @@ export class NativeExecutor implements Executor {
         "JavaScript",
         path.join(this.opts.helpersDir, "macos", "opendive-input.js"),
         JSON.stringify(cmd),
-      ];
-    } else if (platform === "win32") {
-      bin = "powershell.exe";
-      args = [
-        "-NoProfile",
-        "-STA",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        path.join(this.opts.helpersDir, "windows", "opendive-input.ps1"),
-        "-Encoded",
-        Buffer.from(JSON.stringify(cmd), "utf8").toString("base64"),
       ];
     } else {
       return Promise.resolve({ ok: false, error: `native input bridge is not implemented for ${platform}` });

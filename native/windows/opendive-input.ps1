@@ -1,9 +1,8 @@
-# Opendive Windows input bridge. Experimental.
-# Invoked by the Electron main process with -Encoded <base64 JSON>.
-param([Parameter(Mandatory = $true)][string]$Encoded)
+# Opendive Windows input bridge.
+# Supports one-shot (-Encoded <base64 JSON>) and persistent stdin mode (-Stream).
+param([string]$Encoded = "", [switch]$Stream)
 
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type @"
 using System;
@@ -11,15 +10,56 @@ using System.Runtime.InteropServices;
 public class OpendiveNativeInput {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
+  [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public MOUSEINPUT mi; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+
+  static INPUT KeyInput(ushort scan, uint flags) {
+    INPUT input = new INPUT();
+    input.type = 1;
+    input.U.ki.wScan = scan;
+    input.U.ki.dwFlags = flags;
+    return input;
+  }
+
+  public static void TypeUnicode(string text) {
+    foreach (char ch in text) {
+      ushort code = (ushort)ch;
+      INPUT[] inputs = new INPUT[] {
+        KeyInput(code, 0x0004),
+        KeyInput(code, 0x0004 | 0x0002)
+      };
+      if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == 0)
+        throw new Exception("Windows blocked Unicode input.");
+    }
+  }
+
+  public static void KeyChord(ushort[] mods, ushort vk) {
+    INPUT[] inputs = new INPUT[mods.Length * 2 + 2];
+    int i = 0;
+    foreach (ushort m in mods) inputs[i++] = KeyInput(m, 0);
+    inputs[i++] = KeyInput(vk, 0);
+    inputs[i++] = KeyInput(vk, 0x0002);
+    for (int j = mods.Length - 1; j >= 0; j--) inputs[i++] = KeyInput(mods[j], 0x0002);
+    if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == 0)
+      throw new Exception("Windows blocked keyboard input.");
+  }
 }
 "@
+
+try { [OpendiveNativeInput]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } catch { try { [OpendiveNativeInput]::SetProcessDPIAware() | Out-Null } catch {} }
 
 function Decode-Command([string]$text) {
   return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($text))
 }
 
 function Move-Pointer([int]$x, [int]$y) {
-  [OpendiveNativeInput]::SetCursorPos($x, $y) | Out-Null
+  if (-not [OpendiveNativeInput]::SetCursorPos($x, $y)) { throw "Windows could not move the pointer." }
 }
 
 function Send-Mouse([uint32]$flags, [int]$dx = 0, [int]$dy = 0, [int]$data = 0) {
@@ -27,64 +67,61 @@ function Send-Mouse([uint32]$flags, [int]$dx = 0, [int]$dy = 0, [int]$data = 0) 
   [OpendiveNativeInput]::mouse_event($flags, [uint32]$dx, [uint32]$dy, $u, [UIntPtr]::Zero)
 }
 
-function Escape-SendKeys([string]$text) {
-  $out = ""
-  foreach ($ch in $text.ToCharArray()) {
-    $c = [string]$ch
-    if ($c -eq "`n" -or $c -eq "`r") { $out += "{ENTER}" }
-    elseif ($c -eq "`t") { $out += "{TAB}" }
-    elseif ("{}+^%~()[]".Contains($c)) { $out += "{" + $c + "}" }
-    else { $out += $c }
+function Key-Vk([string]$key) {
+  $k = $key.ToLower()
+  switch ($k) {
+    "enter" { return 0x0D }
+    "return" { return 0x0D }
+    "tab" { return 0x09 }
+    "space" { return 0x20 }
+    "backspace" { return 0x08 }
+    "delete" { return 0x2E }
+    "del" { return 0x2E }
+    "esc" { return 0x1B }
+    "escape" { return 0x1B }
+    "left" { return 0x25 }
+    "up" { return 0x26 }
+    "right" { return 0x27 }
+    "down" { return 0x28 }
+    "home" { return 0x24 }
+    "end" { return 0x23 }
+    "pageup" { return 0x21 }
+    "pagedown" { return 0x22 }
+    "insert" { return 0x2D }
+    "ctrl" { return 0x11 }
+    "control" { return 0x11 }
+    "primary" { return 0x11 }
+    "shift" { return 0x10 }
+    "alt" { return 0x12 }
+    "option" { return 0x12 }
+    "super" { return 0x5B }
+    "meta" { return 0x5B }
+    "win" { return 0x5B }
+    "cmd" { return 0x5B }
+    "-" { return 0xBD }
+    "=" { return 0xBB }
+    "," { return 0xBC }
+    "." { return 0xBE }
+    "/" { return 0xBF }
+    ";" { return 0xBA }
+    "'" { return 0xDE }
+    "[" { return 0xDB }
+    "]" { return 0xDD }
+    "\" { return 0xDC }
+    "grave" { return 0xC0 }
   }
-  return $out
+  if ($k.Length -eq 1) {
+    $c = [int][char]$k
+    if ($c -ge 97 -and $c -le 122) { return $c - 32 }
+    if ($c -ge 48 -and $c -le 57) { return $c }
+  }
+  if ($k -match '^f([1-9]|1[0-2])$') { return 0x70 + ([int]$Matches[1] - 1) }
+  throw "Unsupported key '$key' in Windows bridge"
 }
 
-function Key-Token([string]$key) {
-  switch ($key.ToLower()) {
-    "enter" { return "{ENTER}" }
-    "return" { return "{ENTER}" }
-    "tab" { return "{TAB}" }
-    "space" { return " " }
-    "backspace" { return "{BACKSPACE}" }
-    "delete" { return "{DELETE}" }
-    "del" { return "{DELETE}" }
-    "esc" { return "{ESC}" }
-    "escape" { return "{ESC}" }
-    "up" { return "{UP}" }
-    "down" { return "{DOWN}" }
-    "left" { return "{LEFT}" }
-    "right" { return "{RIGHT}" }
-    "home" { return "{HOME}" }
-    "end" { return "{END}" }
-    "pageup" { return "{PGUP}" }
-    "pagedown" { return "{PGDN}" }
-    "insert" { return "{INSERT}" }
-    "f1" { return "{F1}" }
-    "f2" { return "{F2}" }
-    "f3" { return "{F3}" }
-    "f4" { return "{F4}" }
-    "f5" { return "{F5}" }
-    "f6" { return "{F6}" }
-    "f7" { return "{F7}" }
-    "f8" { return "{F8}" }
-    "f9" { return "{F9}" }
-    "f10" { return "{F10}" }
-    "f11" { return "{F11}" }
-    "f12" { return "{F12}" }
-    default {
-      if ($key.Length -eq 1) { return $key.ToLower() }
-      throw "Unsupported key '$key' in Windows bridge"
-    }
-  }
-}
-
-try {
-  $json = Decode-Command $Encoded
-  $cmd = $json | ConvertFrom-Json
+function Invoke-CommandObject($cmd) {
   switch ($cmd.cmd) {
-    "move" {
-      Move-Pointer ([int]$cmd.x) ([int]$cmd.y)
-    }
+    "move" { Move-Pointer ([int]$cmd.x) ([int]$cmd.y) }
     "click" {
       $left = 0x0002; $leftUp = 0x0004
       $right = 0x0008; $rightUp = 0x0010
@@ -125,40 +162,59 @@ try {
       $dy = 0; $dx = 0
       if ($cmd.dy) { $dy = [int]$cmd.dy }
       if ($cmd.dx) { $dx = [int]$cmd.dx }
-      if ($dy -ne 0) {
-        Send-Mouse ([uint32]0x0800) 0 0 (-1 * $dy * 120)
-      }
-      if ($dx -ne 0) {
-        Send-Mouse ([uint32]0x01000) 0 0 ($dx * 120)
-      }
+      if ($dy -ne 0) { Send-Mouse ([uint32]0x0800) 0 0 (-1 * $dy * 120) }
+      if ($dx -ne 0) { Send-Mouse ([uint32]0x01000) 0 0 ($dx * 120) }
     }
     "type" {
-      if ($cmd.text) {
-        [System.Windows.Forms.SendKeys]::SendWait((Escape-SendKeys ([string]$cmd.text)))
-      }
+      if ($cmd.text) { [OpendiveNativeInput]::TypeUnicode([string]$cmd.text) }
     }
     "key" {
-      $mods = ""
+      $mods = New-Object System.Collections.Generic.List[uint16]
       $mains = @()
       foreach ($k in $cmd.keys) {
-        $lower = ([string]$k).ToLower()
-        if ($lower -eq "ctrl" -or $lower -eq "control") { $mods += "^" }
-        elseif ($lower -eq "shift") { $mods += "+" }
-        elseif ($lower -eq "alt" -or $lower -eq "option") { $mods += "%" }
-        else { $mains += $lower }
+        foreach ($part in (([string]$k) -split '\+')) {
+          $lower = $part.Trim().ToLower()
+          if ($lower -eq "") { continue }
+          $vk = [uint16](Key-Vk $lower)
+          if ($lower -in @("ctrl","control","primary","shift","alt","option","super","meta","win","cmd")) {
+            [void]$mods.Add($vk)
+          } else { $mains += $vk }
+        }
       }
       if ($mains.Count -eq 0) { throw "No main key in chord" }
-      $send = $mods
-      foreach ($m in $mains) { $send += (Key-Token $m) }
-      [System.Windows.Forms.SendKeys]::SendWait($send)
+      foreach ($main in $mains) {
+        [OpendiveNativeInput]::KeyChord($mods.ToArray(), [uint16]$main)
+      }
     }
-    default {
-      throw "Unknown command $($cmd.cmd)"
-    }
+    default { throw "Unknown command $($cmd.cmd)" }
   }
-  Write-Output (ConvertTo-Json -Compress @{ ok = $true })
 }
-catch {
-  Write-Output (ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message })
-  exit 1
+
+function Handle-Payload([string]$b64, [string]$id = "") {
+  try {
+    $json = Decode-Command $b64
+    $cmd = $json | ConvertFrom-Json
+    Invoke-CommandObject $cmd
+    if ($id -ne "") { return (ConvertTo-Json -Compress @{ id = $id; ok = $true }) }
+    return (ConvertTo-Json -Compress @{ ok = $true })
+  } catch {
+    if ($id -ne "") { return (ConvertTo-Json -Compress @{ id = $id; ok = $false; error = $_.Exception.Message }) }
+    return (ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message })
+  }
+}
+
+if ($Stream) {
+  while ($null -ne ($line = [Console]::In.ReadLine())) {
+    $trim = $line.Trim()
+    if ($trim -eq "") { continue }
+    $parts = $trim.Split(" ", 2)
+    $id = $parts[0]
+    $b64 = if ($parts.Length -gt 1) { $parts[1] } else { "" }
+    [Console]::Out.WriteLine((Handle-Payload $b64 $id))
+    [Console]::Out.Flush()
+  }
+} else {
+  $result = Handle-Payload $Encoded
+  Write-Output $result
+  if ($result -match '"ok":false') { exit 1 }
 }
