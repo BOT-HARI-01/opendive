@@ -1,12 +1,14 @@
-/* Opendive control bar renderer (no Node access; uses preload bridge). */
+/* Opendive dynamic-island control bar (no Node access; uses preload bridge). */
 (() => {
   const $ = (id) => document.getElementById(id);
+  const shell = $("shell");
+  const island = $("island");
   const prompt = $("prompt");
-  const simulate = $("simulate");
   const startBtn = $("start");
   const stopBtn = $("stop");
   const micBtn = $("mic");
   const quitBtn = $("quit");
+  const settingsBtn = $("settings");
   const statusEl = $("status");
   const metaEl = $("meta");
   const dot = $("dot");
@@ -16,20 +18,114 @@
   const approveBtn = $("approve");
   const denyBtn = $("deny");
   const toast = $("toast");
+  const historyPanel = $("historyPanel");
+  const historyList = $("historyList");
+  const historyEmpty = $("historyEmpty");
+
+  const COLLAPSED_WIDTH = 214;
+  const EXPANDED_WIDTH = 620;
+  const SHELL_PAD = 10;
 
   let running = false;
   let info = null;
   let confirmId = null;
   let toastTimer = null;
+  let layoutTimer = null;
+  let hovered = false;
+  let focusInside = false;
+  let collapseTimer = 0;
+  let resizeGuardUntil = 0;
 
   const STATE_TEXT = {
     idle: "Ready",
-    listening: "Listening...",
-    working: "Working...",
+    listening: "Listening",
+    working: "Working",
     waiting_for_user: "Waiting for you",
     stopped: "Stopped",
     error: "Error",
   };
+
+  function scheduleLayout() {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(() => {
+      const expanded = island.classList.contains("expanded");
+      const width = (expanded ? EXPANDED_WIDTH : COLLAPSED_WIDTH) + SHELL_PAD;
+      const height = Math.ceil(island.getBoundingClientRect().height) + SHELL_PAD;
+      resizeGuardUntil = Date.now() + 160;
+      window.opendive.resize(width, Math.max(48, Math.min(480, height)));
+    }, 20);
+  }
+
+  function scheduleCollapse() {
+    clearTimeout(collapseTimer);
+    collapseTimer = setTimeout(() => {
+      if (Date.now() < resizeGuardUntil) {
+        scheduleCollapse();
+        return;
+      }
+      if (shell.matches(":hover") || focusInside || confirmId !== null || document.activeElement === prompt) return;
+      hovered = false;
+      applyExpanded();
+    }, 220);
+  }
+
+  function expandedWanted() {
+    return hovered || focusInside || confirmId !== null || document.activeElement === prompt;
+  }
+
+  function applyExpanded() {
+    const want = expandedWanted();
+    island.classList.toggle("expanded", want);
+    if (want) void refreshHistory();
+    requestAnimationFrame(scheduleLayout);
+  }
+
+  function formatTime(ts) {
+    if (!ts) return "";
+    try {
+      return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "";
+    }
+  }
+
+  function renderHistory(entries) {
+    if (!historyList || !historyEmpty) return;
+    historyList.replaceChildren();
+    if (!entries || entries.length === 0) {
+      historyEmpty.hidden = false;
+      return;
+    }
+    historyEmpty.hidden = true;
+    for (const entry of entries.slice(-12)) {
+      const row = document.createElement("div");
+      row.className = "hist-item " + (entry.role || "action");
+      const who = document.createElement("span");
+      who.className = "hist-who";
+      who.textContent = entry.role === "user" ? "You" : entry.role === "agent" ? "Opendive" : "Action";
+      const text = document.createElement("span");
+      text.className = "hist-text";
+      text.textContent = String(entry.text || "").slice(0, 300);
+      const time = document.createElement("span");
+      time.className = "hist-time";
+      time.textContent = formatTime(entry.ts);
+      row.appendChild(who);
+      row.appendChild(text);
+      row.appendChild(time);
+      historyList.appendChild(row);
+    }
+    historyList.lastElementChild?.scrollIntoView({ block: "nearest" });
+  }
+
+  async function refreshHistory() {
+    try {
+      const entries = await window.opendive.history();
+      renderHistory(Array.isArray(entries) ? entries : []);
+      scheduleLayout();
+    } catch {
+      /* older preload or IPC unavailable */
+    }
+  }
 
   function showToast(text, ms = 4200) {
     if (!text) return;
@@ -38,7 +134,9 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.hidden = true;
+      scheduleLayout();
     }, ms);
+    scheduleLayout();
   }
 
   function setState(state, detail) {
@@ -56,22 +154,32 @@
 
   function resetMic() {
     micBtn.classList.remove("listening");
-    micBtn.textContent = "Mic";
+    micBtn.setAttribute("aria-pressed", "false");
+  }
+
+  function updateMicTitle() {
+    if (info?.liveConfigured) {
+      micBtn.title = `Live voice + screen: ${info.liveLabel || info.liveProvider} (${info.shortcuts?.voice || "Ctrl+Shift+M"} to pause or start)`;
+    } else if (info?.voiceConfigured) {
+      micBtn.title = `Voice: pause or start (${info.shortcuts?.voice || "Ctrl+Shift+M"})`;
+    } else {
+      micBtn.title = "Voice unavailable";
+    }
+    micBtn.setAttribute("aria-label", micBtn.title);
   }
 
   function setRunning(value) {
     running = value;
     prompt.disabled = value;
-    simulate.disabled = value;
     startBtn.hidden = value;
     stopBtn.hidden = !value;
     stopBtn.disabled = false;
     if (!value) {
       confirmBox.hidden = true;
       confirmId = null;
-      setState("idle");
-      prompt.focus();
+      applyExpanded();
     }
+    scheduleLayout();
   }
 
   function describe(a) {
@@ -89,8 +197,10 @@
     if (running) return;
     const task = prompt.value.trim();
     if (!task) {
+      hovered = true;
+      applyExpanded();
       prompt.focus();
-      showToast("Type a task first - e.g. "open https://example.com" or "type hello".");
+      showToast('Type a task first - e.g. "open https://example.com" or "type hello".');
       return;
     }
     running = true;
@@ -98,9 +208,8 @@
     setState("working", "Starting...");
     metaEl.textContent = "";
     confirmBox.hidden = true;
-    // Drop focus so portal-injected keystrokes reach the target app, not this bar.
     prompt.blur();
-    window.opendive.start({ task, virtual: simulate.checked }).then((res) => {
+    window.opendive.start({ task, virtual: false }).then((res) => {
       if (res && res.ok === false) {
         running = false;
         setRunning(false);
@@ -108,6 +217,37 @@
       }
     });
   }
+
+  window.addEventListener("mouseenter", () => {
+    clearTimeout(collapseTimer);
+    hovered = true;
+    applyExpanded();
+  });
+  shell.addEventListener("mouseenter", () => {
+    clearTimeout(collapseTimer);
+    hovered = true;
+    applyExpanded();
+  });
+  window.addEventListener("mouseleave", scheduleCollapse);
+  shell.addEventListener("mouseleave", scheduleCollapse);
+  window.addEventListener("mousemove", () => {
+    if (!hovered) {
+      hovered = true;
+      applyExpanded();
+    }
+    clearTimeout(collapseTimer);
+  });
+  shell.addEventListener("focusin", () => {
+    focusInside = true;
+    applyExpanded();
+  });
+  shell.addEventListener("focusout", () => {
+    setTimeout(() => {
+      focusInside = shell.contains(document.activeElement) && document.activeElement !== document.body;
+      if (focusInside) applyExpanded();
+      else scheduleCollapse();
+    }, 0);
+  });
 
   startBtn.addEventListener("click", startTask);
   prompt.addEventListener("keydown", (e) => {
@@ -123,18 +263,21 @@
   micBtn.addEventListener("click", () => {
     window.opendive.voiceToggle();
   });
+  settingsBtn.addEventListener("click", () => window.opendive.openSettings());
   quitBtn.addEventListener("click", () => window.opendive.quit());
   approveBtn.addEventListener("click", () => {
     if (confirmId === null) return;
     window.opendive.confirmRespond(confirmId, true);
     confirmBox.hidden = true;
     confirmId = null;
+    applyExpanded();
   });
   denyBtn.addEventListener("click", () => {
     if (confirmId === null) return;
     window.opendive.confirmRespond(confirmId, false);
     confirmBox.hidden = true;
     confirmId = null;
+    applyExpanded();
   });
 
   window.opendive.onEvent((ev) => {
@@ -143,15 +286,16 @@
       case "state":
         setState(ev.state, ev.detail);
         if (ev.state === "waiting_for_user" && ev.detail) metaEl.textContent = ev.detail;
+        scheduleLayout();
         break;
       case "session":
         if (ev.running) {
           running = true;
           prompt.disabled = true;
-          simulate.disabled = true;
           startBtn.hidden = true;
           stopBtn.hidden = false;
           stopBtn.disabled = false;
+          scheduleLayout();
         } else {
           running = false;
           setRunning(false);
@@ -160,6 +304,7 @@
       case "step": {
         const ttft = typeof ev.ttftMs === "number" ? `TTFT ${ev.ttftMs}ms` : "";
         metaEl.textContent = `Step ${ev.step} · ${describe(ev.action)}${ttft ? " · " + ttft : ""}`;
+        scheduleLayout();
         break;
       }
       case "exec": {
@@ -168,6 +313,7 @@
         if (typeof ev.execMs === "number") bits.push(`${ev.execMs}ms`);
         if (typeof ev.ttftMs === "number") bits.push(`TTFT ${ev.ttftMs}ms`);
         metaEl.textContent = bits.join(" · ");
+        if (island.classList.contains("expanded")) void refreshHistory();
         break;
       }
       case "local":
@@ -177,26 +323,24 @@
         const state = ev.state;
         if (state === "listening") {
           micBtn.classList.add("listening");
-          micBtn.textContent = "Stop";
+          micBtn.setAttribute("aria-pressed", "true");
           dot.className = "dot listening";
           orb.className = "orb listening";
-          statusEl.textContent = "Listening... speak your command";
+          statusEl.textContent = "Listening";
           statusEl.title = statusEl.textContent;
-          metaEl.textContent = "VAD on · auto-submit after NIM transcription";
+          metaEl.textContent = "Live voice + screen";
         } else if (state === "speech") {
-          statusEl.textContent = "Hearing you...";
+          statusEl.textContent = "Hearing you";
           statusEl.title = statusEl.textContent;
         } else if (state === "interrupting") {
           micBtn.classList.add("listening");
-          micBtn.textContent = "Wait";
-          statusEl.textContent = "Interrupting task for voice...";
+          statusEl.textContent = "Interrupting task";
           statusEl.title = statusEl.textContent;
         } else if (state === "transcribing") {
           micBtn.classList.add("listening");
-          micBtn.textContent = "Wait";
           dot.className = "dot working";
           orb.className = "orb working";
-          statusEl.textContent = "Transcribing with Nemotron...";
+          statusEl.textContent = "Transcribing";
           statusEl.title = statusEl.textContent;
         } else if (state === "transcript") {
           resetMic();
@@ -205,13 +349,24 @@
           prompt.value = ev.text || "";
           statusEl.textContent = `Heard: "${ev.text}"`;
           statusEl.title = statusEl.textContent;
-          metaEl.textContent = `NIM ASR ${typeof ev.latencyMs === "number" ? ev.latencyMs + "ms" : ""}`;
-          showToast(`Heard: "${ev.text}"${typeof ev.latencyMs === "number" ? " (" + ev.latencyMs + "ms)" : ""}`);
+          const asrName =
+            ev.model === "deepseek-asr"
+              ? "DeepSeek ASR"
+              : String(ev.model || "ASR").includes("-live")
+                ? "Live audio"
+                : String(ev.model || "ASR").startsWith("whisper-")
+                  ? "Whisper local"
+                  : ev.model
+                    ? String(ev.model)
+                    : "ASR";
+          metaEl.textContent = `${asrName} ${typeof ev.latencyMs === "number" && ev.latencyMs > 0 ? ev.latencyMs + "ms" : ""}`;
+          showToast(`Heard: "${ev.text}"${typeof ev.latencyMs === "number" && ev.latencyMs > 0 ? " (" + ev.latencyMs + "ms)" : ""}`);
+          if (island.classList.contains("expanded")) void refreshHistory();
         } else if (state === "empty") {
           resetMic();
           dot.className = "dot idle";
           orb.className = "orb idle";
-          statusEl.textContent = ev.message || "I did not catch a command.";
+          statusEl.textContent = ev.message || "Did not catch a command.";
           statusEl.title = statusEl.textContent;
           showToast(statusEl.textContent);
         } else if (state === "error") {
@@ -222,6 +377,7 @@
           resetMic();
           if (!running) setState("idle");
         }
+        scheduleLayout();
         break;
       }
       case "done":
@@ -232,16 +388,20 @@
         }
         confirmBox.hidden = true;
         confirmId = null;
+        applyExpanded();
+        if (island.classList.contains("expanded")) void refreshHistory();
         break;
       case "confirm":
         confirmId = ev.id;
         confirmQ.textContent = ev.question || "Approve this action?";
         confirmBox.hidden = false;
+        applyExpanded();
         break;
       case "confirm-clear":
         if (confirmId === ev.id || ev.id === undefined) {
           confirmBox.hidden = true;
           confirmId = null;
+          applyExpanded();
         }
         break;
       case "error":
@@ -262,7 +422,7 @@
         break;
       case "shortcuts":
         if (!ev.focus || !ev.stop) {
-          showToast("Some global shortcuts are unavailable here - use the bar buttons or `opendive stop`.", 5000);
+          showToast("Some global shortcuts are unavailable here - use the island buttons.", 5000);
         }
         break;
       case "stage":
@@ -278,21 +438,24 @@
     try {
       info = await window.opendive.info();
       if (info) {
-        if (!info.voiceConfigured) {
+        updateMicTitle();
+        if (!info.voiceConfigured && !info.liveConfigured) {
           micBtn.disabled = true;
-          micBtn.title = "Voice needs NVIDIA_API_KEY for NIM speech-to-text";
-        } else {
-          micBtn.title = `Voice input (${info.shortcuts.voice || "Ctrl+Shift+M"}) - NVIDIA NIM speech-to-text`;
         }
-        if (!info.actorConfigured) {
-          setState("idle", "Dry run ready: add DEEPSEEK_API_KEY or NVIDIA_API_KEY in .env for live tasks");
+        if (info.liveConfigured) {
+          setState("idle", `Live ready - ${info.liveLabel}`);
+        } else if (!info.voiceConfigured) {
+          micBtn.disabled = true;
+          setState("idle", info.actorConfigured ? `Ready - ${info.provider}:${info.model}` : "Add GEMINI_API_KEY for live voice + screen");
         } else {
-          setState("idle", `Ready - ${info.provider}:${info.model}`);
+          setState("idle", info.actorConfigured ? `Ready - ${info.provider}:${info.model}` : "Add GEMINI_API_KEY for live voice + screen");
         }
-        prompt.title = `Actor: ${info.provider}:${info.model} | capture ${info.capture.width}x${info.capture.height}@${info.capture.fps}fps | Voice: ${info.voiceConfigured ? "NIM Omni" : "off"} | Stop: ${info.shortcuts.stop}`;
+        prompt.title = `Live: ${info.liveConfigured ? info.liveLabel : "off"} | capture ${info.capture.width}x${info.capture.height}@${info.capture.fps}fps | Stop: ${info.shortcuts.stop}`;
+        startBtn.title = "Run task (Enter)";
       }
     } catch {
       setState("idle", "Ready");
     }
+    scheduleLayout();
   })();
 })();

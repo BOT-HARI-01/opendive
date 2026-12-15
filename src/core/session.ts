@@ -128,9 +128,16 @@ export class AgentSession {
         if (local) {
           this.log("local.matched", { action: local.action });
           const result = await this.runSingleAction(local.action, task, confirmEnabled, signal, 1);
-          if (result === "stopped") {
+          if (result.status === "stopped") {
             this.setStatus("stopped");
             return { ok: false, reason: "stopped", steps: 1, history: this.history, decision: "stopped" };
+          }
+          if (result.status === "error") {
+            this.setStatus("error");
+            const reason = result.error || "local command failed";
+            this.opts.ui?.done?.(`Could not complete local command: ${reason}`);
+            this.log("session.finished", { ok: false, reason, steps: 1 });
+            return { ok: false, reason, steps: 1, history: this.history, decision: "error" };
           }
           this.setStatus("idle");
           this.opts.ui?.done?.(local.summary);
@@ -141,6 +148,8 @@ export class AgentSession {
 
       let lastFrameId: number | null = null;
       let denials = 0;
+      let lastClickKey = "";
+      let clickRepeats = 0;
       for (let step = 1; step <= maxSteps; step += 1) {
         if (signal.aborted) return this.finishStopped(step - 1);
 
@@ -219,6 +228,28 @@ export class AgentSession {
           this.log("action.wait", { step, ms });
           if (signal.aborted) return this.finishStopped(step);
           continue;
+        }
+
+        // ---------- stuck-loop guard: stop three identical clicks in a row ----------
+        const isClickLike = action.type === "click" || action.type === "double_click" || action.type === "right_click";
+        if (isClickLike) {
+          const key = JSON.stringify([action.type, action.x, action.y, action.button]);
+          if (key === lastClickKey) clickRepeats += 1;
+          else {
+            lastClickKey = key;
+            clickRepeats = 1;
+          }
+          if (clickRepeats >= 3) {
+            this.log("loop.stuck", { step, action, repeats: clickRepeats });
+            this.setStatus("error");
+            const summary = "Stopped: the same click was repeated with no visible progress.";
+            this.opts.ui?.done?.(summary);
+            this.log("session.finished", { ok: false, reason: "repeated", steps: step });
+            return { ok: false, reason: "repeated action without progress", steps: step, history: this.history, decision: "error" };
+          }
+        } else if (action.type !== "move") {
+          lastClickKey = "";
+          clickRepeats = 0;
         }
 
         // ---------- safety gate ----------
@@ -304,30 +335,32 @@ export class AgentSession {
     confirmEnabled: boolean,
     signal: AbortSignal,
     step: number,
-  ): Promise<"ok" | "stopped"> {
+  ): Promise<{ status: "ok" | "stopped" | "error"; error?: string }> {
     if (confirmEnabled && requiresConfirmation(action, task, this.history)) {
       const question = confirmationQuestion(action, task);
       this.setStatus("waiting_for_user", question);
       const approved = (await this.opts.ui?.confirm?.(question, signal)) === true;
-      if (signal.aborted) return "stopped";
+      if (signal.aborted) return { status: "stopped" };
       if (!approved) {
         this.history.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
         this.setStatus("stopped");
-        return "stopped";
+        return { status: "stopped" };
       }
       this.setStatus("working");
     }
     if (action.type === "annotate") {
       this.opts.ui?.annotate?.(action);
       this.history.push({ action, ok: true, startedAt: Date.now(), finishedAt: Date.now() });
-      return "ok";
+      return { status: "ok" };
     }
     const startedAt = Date.now();
     const result = await this.execute(action, signal);
     const finishedAt = Date.now();
     this.history.push({ action, ok: result.ok, error: result.error, startedAt, finishedAt });
     this.log("action.executed", { step, action, ok: result.ok, error: result.error, detail: result.detail, execMs: finishedAt - startedAt, local: true });
-    return signal.aborted || result.error === "aborted" ? "stopped" : "ok";
+    if (signal.aborted || result.error === "aborted") return { status: "stopped" };
+    if (!result.ok) return { status: "error", error: result.error || "action failed" };
+    return { status: "ok" };
   }
 
   private async execute(action: Action, signal: AbortSignal): Promise<ExecResult> {

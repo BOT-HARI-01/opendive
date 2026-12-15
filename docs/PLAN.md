@@ -1,45 +1,58 @@
-# Opendive build plan (TS/Node, GNOME 46 Wayland)
+# Opendive build plan and current architecture
 
-Derived from the project research plan and refined for GNOME Wayland, TypeScript, and NVIDIA NIM.
+Opendive is a TypeScript, Node.js, and Electron voice-and-screen desktop agent. GNOME 46 Wayland on Ubuntu 24.04 is the validated backend. macOS and Windows packages build from the same codebase with experimental native bridges.
 
-## Scope of v0.1 (this sprint)
+## Current architecture
 
-1. **Electron shell** - always-on-top bar (task input, Simulate, Start/Stop, status, approval panel) + transparent fullscreen click-through overlay (activity pill, click halos, ring/label annotations).
-2. **Wayland eyes** - combined XDG ScreenCast v5 + RemoteDesktop v2 portal session (`dbus-next`), GStreamer `pipewiresrc` → JPEG → `FrameBus` latest-frame ring. 4 fps, 1280×800, quality 75 defaults; restore token stored mode 0600.
-3. **Wayland hands** - `PortalExecutor`: normalized 0-1000 coords → logical stream coords, pointer absolute motion, evdev buttons, double click, interpolated drag, discrete wheel, keysym typing/key chords, whitelisted app/URL launch. All held inputs released in `finally`.
-4. **Brain** - one OpenAI-compatible actor gateway: DeepSeek Flash (`deepseek-flash`) when `DEEPSEEK_API_KEY` is set, otherwise NVIDIA NIM Nemotron 3 Nano Omni (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`). `OPENDIVE_PROVIDER=nim` keeps NIM primary even when a DeepSeek key is stored. One `computer_action` tool call per step, JPEG data URL, SSE streaming, strict schema validation, 0..1 fraction normalization, retries on 429/5xx/408, no retry on 4xx, measured TTFT/total. Nemotron 3.5 Super VL 120B (`nvidia/nemotron-3.5-super-vl-120b-a12b`) is the configured verifier and a tested alternate actor.
-5. **Loop** - `AgentSession`: local instant commands (`type`, `open https://...`, `open chrome`, `scroll down`, `press ctrl+l`, `label ...`) skip the model; otherwise observe latest frame → decide → deterministic safety gate → execute → settle → fresh frame. Abortable at every step and inside typed/drag sequences.
-6. **Safety** - confirmation gate for Enter/click-after-typing in risky context + destructive shell commands; denials fed back to model, 3 denials stop; Stop button, `Ctrl+Shift+Escape`, `opendive stop` (SIGUSR1); JSONL event + timing log; no secrets logged.
-7. **Voice input** - ffmpeg microphone capture with pure TypeScript VAD, WAV encoding, NVIDIA NIM Nemotron 3 Nano Omni speech-to-text, transcript cleanup, bar **Mic** button and `Ctrl+Shift+M`, auto-submit via `OPENDIVE_VOICE_AUTOSTART`, and barge-in that interrupts a running task before listening.
-8. **Landing page** - dependency-free `site/` page with a centered dive-themed hero, monochrome plus single lime accent, no gradients, clean centered hero, voice walkthrough, download cards resolved from the latest GitHub release, quick start, and status; published to `gh-pages` by the Pages workflow.
-9. **Cross-platform distribution** - electron-builder targets for Linux, macOS x64 and arm64, and Windows x64; release workflow rebuilds and overwrites the rolling GitHub Release on pushes to main; experimental Electron `desktopCapturer` plus JXA and PowerShell native input bridges for macOS and Windows.
-10. **Tooling** - `doctor` (portals, GStreamer, Chrome, keys, voice), `run` (live or `--virtual`, `--model mock|auto|deepseek|nim`, `--image`), `portal-capture`, `transcribe`, `listen`, `stop`; unit tests for model schema/prompts/streaming/retry, keysyms, capture parser, FrameBus, policy, session, native mapping, VAD, WAV, and NIM ASR.
+1. **Electron shell**
+   - Compact dynamic-island bar (`214x62` collapsed): status orb, microphone icon, play icon, stop icon while running.
+   - Hover or focus expands to show task input, status, metadata, today's session history, confirmation card, and toasts.
+   - Always-on-top reassertion across workspaces and fullscreen windows.
+   - Transparent full-screen click-through overlay with a lime companion cursor (animated buddy head plus pointer wedge), trail dots, click pulses, and annotations.
+   - Compact glass settings panel (`430x620`): live provider, model IDs, write-only API keys, always-listen toggle, microphone source, speech/capture status, session clear, shortcuts.
+   - Settings and keys persist under `~/.config/opendive/` with mode `0600`.
 
-## Work split (parallel)
+2. **Realtime live session (`src/live.ts`)**
+   - Gemini Live (`GEMINI_API_KEY`, default `gemini-4-live`), OpenAI Realtime (`OPENAI_API_KEY`, default `gpt-realtime-2.1`), and OpenRouter realtime (`OPENROUTER_API_KEY`, default `google/gemini-3.8-live`).
+   - One persistent WebSocket per session sends continuous 16 kHz PCM16 microphone audio and changed screen JPEG frames.
+   - Gemini audio rate is 16 kHz; OpenAI/OpenRouter audio is resampled to 24 kHz.
+   - Server VAD, speech activity events, transcripts, barge-in cancellation, and tool calls.
+   - Tools: `act(lines)`, `say(text)`, `apps(query)`.
+   - A fresh frame is pushed before each tool result. Duplicate identical `act` batches are skipped. Unchanged-screen feedback is appended when a click/type batch produces no frame change.
+   - A rolling 24-hour / 40-entry history file (`live-history.json`) is appended with user speech, assistant replies, and action summaries, injected into the prompt on reconnect/restart, and included in tool results for continuity.
 
-| Owner | Files |
-|---|---|
-| Lead (DeepSeek Flash) | `src/types.ts`, `src/platform/*`, `src/core/*`, `src/config.ts`, `src/cli.ts`, `src/electron/*`, `test/core.test.ts`, docs, repo setup |
-| Step 5 Preview | `src/model/{schema,prompts,deepseek,mock,index}.ts`, `test/model.test.ts` |
+3. **Live line grammar (`src/core/liveCommands.ts`)**
+   - Commands: `click`, `double`, `rightclick`, `move`, `drag`, `scroll`, `type`, `press`, `open`, `wait`, `say`, `done`, `note`.
+   - Coordinates use a 0 to 1000 grid over the exact desktop frame.
+   - Lenient parser for bullets, numbering, quotes, and casing; invalid lines are rejected with reasons.
 
-## Verification gates
+4. **Desktop capture and input**
+   - Combined XDG ScreenCast v5 and RemoteDesktop v2 portal session over `dbus-next`.
+   - GStreamer `pipewiresrc` pipeline captures at the exact logical desktop resolution (`1920x1080` on the validated laptop, no scaling or aspect distortion), 4 fps default, JPEG quality 75.
+   - `PortalExecutor` maps coordinates, glides the pointer in interpolated steps, clicks, drags, scrolls, types keysyms, presses chords, and launches targets.
+   - Clicks landing on the Opendive bar are rejected.
+   - Dynamic Linux app resolution scans installed `.desktop` entries (Name, GenericName, Keywords, desktop id, executable metadata). Multiple matches return an ambiguity error; the `apps(query)` tool lets the model inspect installed entries and ask the user. URLs and domains use the system default handler via `xdg-open`.
 
-- G0: TypeScript strict build passes. PASS.
-- G1: all unit tests pass (36 tests across core, platform, model, and voice suites). PASS.
-- G2: `doctor` green (portal v5/v2, pipewiresrc, Chrome, NIM provider). PASS.
-- G3: portal-capture produces frames from the live GNOME stream (restore token). PASS (about 4.3 fps, first frame about 80 ms).
-- G4: Electron simulate mode: bar starts mock task, overlay shows halos/steps, result returns; windows visible under XWayland. PASS.
-- G5a: real NVIDIA NIM actor calls: Omni and Super VL 120B return validated click actions after fraction normalization; virtual CLI loop works. PASS.
-- G5b: live input injection: click inside Chrome test page and type. PENDING: GNOME dialog must have Allow Remote Interaction turned on; every attempt so far returned devices=0 (screen-only).
-- G6: live end-to-end task through the Electron bar with NIM actor. PENDING G5b.
-- G7: benchmark: capture fps, TTFT p50/p95, action-to-effect; write numbers honestly. Partial (capture and single-call TTFT measured).
-- G8: cross-platform builds: CI matrix produces Linux AppImage and tar.gz, macOS dmg and zip for x64 and arm64, and a Windows NSIS installer, then updates the rolling release. Pending first CI run after push.
-- G9: landing page: `site/` published to `gh-pages`; download cards resolve the latest release assets. Pending first Pages workflow run.
+5. **Speech**
+   - Local whisper.cpp `whisper-server` on loopback port 8178, auto-started on demand and reused. `tiny.en` is preferred (about 0.45 s warm), `base.en` fallback (about 1.0 s warm).
+   - Fallback order: local Whisper, DeepSeek ASR, NVIDIA NIM Omni.
+   - Continuous ffmpeg 16 kHz mono PCM16 capture with adaptive noise-floor VAD (3 loud frames start, 400 ms silence ends, 15 s max) for the non-live path.
+   - Microphone volume is never modified automatically.
 
-## Next after v0.1
+6. **Legacy planner loop**
+   - `AgentSession` remains for CLI runs, dry runs, and environments without a realtime key.
+   - One `computer_action` tool call per step through DeepSeek/NIM gateways, deterministic confirmation rules, instant local commands, JSONL logs under `runs/`.
 
-- Streamed multi-action batches and JSONL command streaming to amortise model latency.
-- Change-gated frame skipping + wait-for-stable when screen is static.
-- Best-effort pointer and typing takeover detection.
-- AT-SPI semantic lane; planner/verifier roles (off hot path); voice via chunked ASR/omni; tier-2 NIM guard.
-- Compositor adapters (KDE/wlroots) and packaged AppImage.
+7. **Builds and site**
+   - electron-builder targets: Linux AppImage/tar.gz x64, macOS dmg/zip x64+arm64, Windows NSIS x64.
+   - Dependency-free `site/` landing page published to `gh-pages` by workflow.
+   - Unit tests cover schema, prompts, streaming mock, retries, abort, keysyms, capture parser, FrameBus, launch resolution, policy, session loop, VAD, WAV, transcript cleanup, DeepSeek ASR, transcriber selection, and renderer syntax.
+
+## Next work
+
+- Add local risk classification/confirmation to live `act` batches.
+- Linux AT-SPI target discovery as a complement to visual coordinates.
+- Dynamic installed-app discovery on macOS and Windows matching the Linux resolver.
+- Reconnect/resume handle persistence for Gemini Live sessions.
+- Streaming planner fallback for environments without a realtime key.
+- Spoken agent replies (TTS) and additional realtime provider tests.

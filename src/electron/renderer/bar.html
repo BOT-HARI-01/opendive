@@ -8,43 +8,74 @@
   </head>
   <body>
     <div id="shell" class="shell">
-      <section class="bar" aria-label="Opendive control bar">
-        <div class="row main-row">
+      <section id="island" class="island" aria-label="Opendive">
+        <div class="compact-row">
           <div class="orb" id="orb" aria-hidden="true"><span></span></div>
-          <input
-            id="prompt"
-            type="text"
-            dir="auto"
-            placeholder="Tell Opendive what to do..."
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Task"
-          />
-          <label class="sim" title="Dry run: mock actor, no portal consent, no desktop input">
-            <input type="checkbox" id="simulate" />
-            <span>Simulate</span>
-          </label>
-          <button id="mic" class="btn mic" type="button" title="Voice input (Ctrl+Shift+M)">Mic</button>
-          <button id="start" class="btn primary" title="Start (Enter)">Start</button>
-          <button id="stop" class="btn danger" hidden title="Stop (Ctrl+Shift+Esc)">Stop</button>
-          <button id="quit" class="btn ghost" title="Quit Opendive" aria-label="Quit">×</button>
-        </div>
-
-        <div class="row status-row">
-          <span class="dot idle" id="dot"></span>
-          <span id="status" class="status-text">Starting...</span>
-          <span id="meta" class="meta"></span>
-        </div>
-
-        <div id="confirm" class="confirm" hidden>
-          <div class="confirm-text" id="confirmQ"></div>
-          <div class="confirm-actions">
-            <button id="deny" class="btn subtle">Deny</button>
-            <button id="approve" class="btn approve">Approve</button>
+          <div class="compact-actions">
+            <button id="mic" class="icon-btn mic" type="button" title="Voice: start or pause" aria-label="Voice">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+                <path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7V21M8.6 21h6.8" />
+              </svg>
+            </button>
+            <button id="start" class="icon-btn primary" type="button" title="Run task (Enter)" aria-label="Run task">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 5.5 L19 12 L8 18.5 Z" />
+              </svg>
+            </button>
+            <button id="stop" class="icon-btn danger" type="button" hidden title="Stop task (Ctrl+Shift+Esc)" aria-label="Stop">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6.5" y="6.5" width="11" height="11" rx="1.6" />
+              </svg>
+            </button>
           </div>
         </div>
 
-        <div id="toast" class="toast" hidden></div>
+        <div class="expanded-panel">
+          <div class="prompt-row">
+            <input
+              id="prompt"
+              type="text"
+              dir="auto"
+              placeholder="Tell Opendive what to do..."
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Task"
+            />
+            <button id="settings" class="icon-btn ghost" type="button" title="Settings" aria-label="Settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="3.1" />
+                <path d="M19.2 13.4a7.7 7.7 0 0 0 .05-2.8l2-1.5-1.9-3.3-2.4.8a7.8 7.8 0 0 0-2.3-1.4L14.2 3h-4.4l-.5 2.2a7.8 7.8 0 0 0-2.3 1.4l-2.4-.8-1.9 3.3 2 1.5a7.7 7.7 0 0 0 .05 2.8l-2.05 1.5 1.9 3.3 2.5-.85a7.8 7.8 0 0 0 2.2 1.35l.5 2.2h4.4l.5-2.2a7.8 7.8 0 0 0 2.2-1.35l2.5.85 1.9-3.3-2.05-1.5Z" />
+              </svg>
+            </button>
+            <button id="quit" class="icon-btn ghost" type="button" title="Quit Opendive" aria-label="Quit">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6 L18 18 M18 6 L6 18" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="status-row">
+            <span class="dot idle" id="dot"></span>
+            <span id="status" class="status-text">Starting...</span>
+            <span id="meta" class="meta"></span>
+          </div>
+
+          <div id="historyPanel" class="history-panel" aria-label="Today's session">
+            <div class="history-empty" id="historyEmpty">Today's session is empty.</div>
+            <div id="historyList" class="history-list"></div>
+          </div>
+
+          <div id="confirm" class="confirm" hidden>
+            <div class="confirm-text" id="confirmQ"></div>
+            <div class="confirm-actions">
+              <button id="deny" class="btn subtle" type="button">Deny</button>
+              <button id="approve" class="btn approve" type="button">Approve</button>
+            </div>
+          </div>
+
+          <div id="toast" class="toast" hidden></div>
+        </div>
       </section>
     </div>
     <script src="bar.js"></script>

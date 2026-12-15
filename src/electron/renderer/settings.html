@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <title>Opendive Settings</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <main class="glass" id="glass">
+      <header class="head">
+        <div class="brand">
+          <span class="orb" aria-hidden="true"><span></span></span>
+          <div>
+            <h1>Settings</h1>
+            <p id="activeLine" class="sub">Loading...</p>
+          </div>
+        </div>
+        <button id="close" class="close" type="button" title="Close (Esc)" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6 L18 18 M18 6 L6 18" /></svg>
+        </button>
+      </header>
+
+      <div class="scroll">
+        <section class="card" style="--i: 0">
+          <div class="card-head">
+            <h2>Live session</h2>
+            <span class="chip" id="liveChip">...</span>
+          </div>
+          <label class="field">
+            <span>Provider</span>
+            <select id="liveProvider">
+              <option value="auto">Auto (best available key)</option>
+              <option value="gemini">Gemini Live</option>
+              <option value="openai">OpenAI Realtime</option>
+              <option value="openrouter">OpenRouter realtime</option>
+              <option value="none">Off</option>
+            </select>
+          </label>
+          <div class="grid2">
+            <label class="field">
+              <span>Gemini Live model</span>
+              <input id="geminiModel" type="text" spellcheck="false" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>OpenAI Realtime model</span>
+              <input id="openaiModel" type="text" spellcheck="false" autocomplete="off" />
+            </label>
+          </div>
+          <label class="field">
+            <span>OpenRouter realtime model</span>
+            <input id="openrouterModel" type="text" spellcheck="false" autocomplete="off" />
+          </label>
+        </section>
+
+        <section class="card" style="--i: 1">
+          <div class="card-head">
+            <h2>API keys</h2>
+            <span class="hint">stored locally, never shown again</span>
+          </div>
+          <label class="field">
+            <span>Gemini <em id="geminiState" class="state">not set</em></span>
+            <input id="geminiKey" type="password" placeholder="Paste a new key to replace" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>OpenAI <em id="openaiState" class="state">not set</em></span>
+            <input id="openaiKey" type="password" placeholder="Paste a new key to replace" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>OpenRouter <em id="openrouterState" class="state">not set</em></span>
+            <input id="openrouterKey" type="password" placeholder="Paste a new key to replace" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>DeepSeek <em id="deepseekState" class="state">not set</em></span>
+            <input id="deepseekKey" type="password" placeholder="Optional fallback key" autocomplete="off" spellcheck="false" />
+          </label>
+          <p class="note">Keys are written to <code>~/.config/opendive/keys.json</code> with mode 0600. Values already present in <code>.env</code> stay active until replaced here.</p>
+        </section>
+
+        <section class="card" style="--i: 2">
+          <div class="card-head">
+            <h2>Voice and capture</h2>
+            <span class="chip" id="voiceChip">...</span>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Always listen on launch</div>
+              <div class="toggle-sub">Start the live session automatically when Opendive opens.</div>
+            </div>
+            <button id="alwaysListen" class="toggle" type="button" role="switch" aria-checked="false" title="Always listen">
+              <span class="knob"></span>
+            </button>
+          </div>
+          <div class="grid2">
+            <label class="field">
+              <span>Microphone source</span>
+              <input id="voiceInput" type="text" spellcheck="false" autocomplete="off" />
+            </label>
+            <div class="field">
+              <span>Speech-to-text</span>
+              <div class="readonly" id="voiceAsr">...</div>
+            </div>
+          </div>
+          <div class="field">
+            <span>Capture</span>
+            <div class="readonly" id="captureInfo">...</div>
+          </div>
+        </section>
+
+        <section class="card" style="--i: 3">
+          <div class="card-head">
+            <h2>Today's session</h2>
+            <span class="hint" id="sessionMeta"></span>
+          </div>
+          <div class="session-row">
+            <span id="historyCount">0 entries</span>
+            <button id="clearHistory" class="btn subtle" type="button">Clear session</button>
+          </div>
+          <div class="shortcuts" id="shortcuts"></div>
+        </section>
+
+        <div class="footer-note">
+          <span>Opendive <span id="version">0.1.0</span></span>
+          <span>Keys never leave this machine except to their provider.</span>
+        </div>
+      </div>
+
+      <footer class="actions">
+        <span id="saveNote" class="save-note">Changes saved.</span>
+        <button id="save" class="btn primary" type="button">Save changes</button>
+      </footer>
+    </main>
+    <script src="settings.js"></script>
+  </body>
+</html>

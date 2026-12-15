@@ -8,6 +8,13 @@ contextBridge.exposeInMainWorld("opendive", {
   stop: () => ipcRenderer.invoke("opendive:stop"),
   voiceToggle: () => ipcRenderer.invoke("opendive:voice-toggle"),
   quit: () => ipcRenderer.invoke("opendive:quit"),
+  resize: (width: number, height: number) => ipcRenderer.send("opendive:resize", { width, height }),
+  history: () => ipcRenderer.invoke("opendive:history"),
+  openSettings: () => ipcRenderer.invoke("opendive:settings-open"),
+  settings: () => ipcRenderer.invoke("opendive:settings"),
+  saveSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke("opendive:save-settings", patch),
+  clearHistory: () => ipcRenderer.invoke("opendive:clear-history"),
+  closeSettings: () => ipcRenderer.send("opendive:settings-close"),
   confirmRespond: (id: number, approved: boolean) => ipcRenderer.send("opendive:confirm-response", id, approved),
   onEvent: (cb: Listener) => {
     const listener = (_evt: unknown, event: any) => cb(event);

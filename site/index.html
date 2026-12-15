@@ -6,7 +6,7 @@
     <title>Opendive | Tell your computer what to do</title>
     <meta
       name="description"
-      content="Opendive is an open-source, Skydive-style desktop agent for Linux. It sees your screen through GNOME Wayland portals, hears your voice through NVIDIA Nemotron, and moves the cursor and types with a human approval gate."
+      content="Opendive is an open-source real-time voice and screen agent for Linux. It streams audio and native-resolution frames to Gemini Live, OpenAI Realtime, or OpenRouter, speaks locally with Whisper, and acts through GNOME Wayland portals with a visible cursor."
     />
     <meta name="theme-color" content="#05070c" />
     <meta name="color-scheme" content="dark" />
@@ -18,7 +18,7 @@
     <meta property="og:title" content="Opendive | Tell your computer what to do" />
     <meta
       property="og:description"
-      content="A Skydive-style desktop agent for Linux, built with TypeScript, Node, Electron, and GNOME Wayland portals."
+      content="A real-time voice and screen desktop agent built with TypeScript, Node, Electron, and GNOME Wayland portals."
     />
     <meta property="og:url" content="https://bot-hari-01.github.io/opendive/" />
     <meta property="og:image" content="https://bot-hari-01.github.io/opendive/assets/og-card.svg" />
@@ -44,7 +44,7 @@
         "name": "Opendive",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux (GNOME 46 Wayland)",
-        "description": "Open-source, Skydive-style real-time computer-use agent for Linux with voice input through NVIDIA NIM and a human approval gate.",
+        "description": "Open-source real-time voice and screen desktop agent for Linux with Gemini Live, OpenAI Realtime, OpenRouter, local Whisper, and GNOME Wayland portals.",
         "license": "https://opensource.org/license/mit",
         "codeRepository": "https://github.com/BOT-HARI-01/opendive",
         "author": { "@type": "Organization", "name": "BOT-HARI-01" },
@@ -122,8 +122,7 @@
           </h1>
 
           <p class="hero-lead reveal" style="--delay: 120ms">
-            Opendive is an open-source, Skydive-style agent for your desktop. Speak or type, and watch it see your
-            screen, move the cursor, and finish the task while you stay in control.
+            Opendive is an open-source voice and screen agent for your desktop. Speak naturally, watch the lime companion cursor glide across the screen, and stay in control with a compact dynamic island.
           </p>
         </div>
 
@@ -179,24 +178,24 @@
       <div class="container hero-stats-wrap">
         <dl class="stats reveal">
           <div class="stat">
-            <dt>Live portal capture</dt>
-            <dd><span class="stat-num">4.3</span><span class="stat-unit">fps</span></dd>
-            <dd class="stat-note">1280x800 JPEG, measured with restore token</dd>
+            <dt>Native capture</dt>
+            <dd><span class="stat-num">1920x1080</span><span class="stat-unit">exact</span></dd>
+            <dd class="stat-note">4 fps portal frames, no stretching</dd>
           </div>
           <div class="stat">
-            <dt>First frame latency</dt>
-            <dd><span class="stat-num">~80</span><span class="stat-unit">ms</span></dd>
-            <dd class="stat-note">from portal Start to first captured frame</dd>
+            <dt>Local Whisper</dt>
+            <dd><span class="stat-num">~0.45</span><span class="stat-unit">s</span></dd>
+            <dd class="stat-note">tiny.en warm transcription on CPU</dd>
           </div>
           <div class="stat">
-            <dt>NIM actor TTFT</dt>
-            <dd><span class="stat-num">3.6-6.4</span><span class="stat-unit">s</span></dd>
-            <dd class="stat-note">Nemotron 3 Nano Omni across live probes</dd>
+            <dt>Realtime live providers</dt>
+            <dd><span class="stat-num">3</span><span class="stat-unit">ready</span></dd>
+            <dd class="stat-note">Gemini Live, OpenAI Realtime, OpenRouter</dd>
           </div>
           <div class="stat">
             <dt>Unit tests</dt>
-            <dd><span class="stat-num">36</span><span class="stat-unit">passing</span></dd>
-            <dd class="stat-note">core, platform, model, and voice suites</dd>
+            <dd><span class="stat-num">41</span><span class="stat-unit">passing</span></dd>
+            <dd class="stat-note">core, platform, model, voice, and renderer suites</dd>
           </div>
         </dl>
       </div>
@@ -218,12 +217,11 @@
               <div class="feature-icon icon-cyan" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M3 12h4l2.2-6.5 4.2 13L15.8 12H21" /></svg>
               </div>
-              <h3>Local reflexes first</h3>
+              <h3>Local reflexes and app discovery</h3>
               <p>
-                Exact commands like <code>type hello</code>, <code>open chrome</code>, <code>scroll down 5</code>,
-                <code>press ctrl+l</code>, and <code>label Ship it</code> skip the model and execute in the local loop.
+                Exact commands and URLs skip the model. App names resolve from installed desktop entries at runtime; multiple matches ask the user instead of guessing, and URLs use the system default browser.
               </p>
-              <span class="feature-tag">milliseconds, not seconds</span>
+              <span class="feature-tag">no hardcoded app table</span>
             </article>
 
             <article class="feature-card reveal" style="--delay: 60ms">
@@ -232,8 +230,7 @@
               </div>
               <h3>Eyes on Wayland</h3>
               <p>
-                A combined XDG ScreenCast session feeds a GStreamer <code>pipewiresrc</code> pipeline. A latest-frame
-                ring keeps observations fresh while you work in any app.
+                Combined XDG ScreenCast capture feeds a GStreamer <code>pipewiresrc</code> ring at the exact logical desktop size, 1920x1080 on the validated laptop, with no scaling or aspect distortion.
               </p>
               <span class="feature-tag">ScreenCast v5 + PipeWire</span>
             </article>
@@ -244,8 +241,7 @@
               </div>
               <h3>Hands via portals</h3>
               <p>
-                Pointer motion, clicks, drags, wheel ticks, keysym typing, and key chords go through the
-                RemoteDesktop portal. No <code>/dev/uinput</code>, no <code>ydotool</code>, no <code>sudo</code>.
+                Clicks, drags, wheel ticks, keysym typing, and key chords go through the RemoteDesktop portal. The pointer glides in visible steps and a lime companion cursor shows movement, trail dots, and click pulses.
               </p>
               <span class="feature-tag">RemoteDesktop v2</span>
             </article>
@@ -254,12 +250,11 @@
               <div class="feature-icon icon-violet" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4" /></svg>
               </div>
-              <h3>Voice that acts</h3>
+              <h3>Live voice and screen</h3>
               <p>
-                Click Mic or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>. ffmpeg captures your mic with
-                voice activity detection, NVIDIA NIM transcribes it, and the transcript becomes the task.
+                Continuous microphone PCM and changed desktop frames stream to Gemini Live, OpenAI Realtime, or OpenRouter. New speech interrupts running actions. Local Whisper handles fallback transcription in about 0.45 s.
               </p>
-              <span class="feature-tag">ffmpeg VAD + NIM ASR</span>
+              <span class="feature-tag">live WebSocket + whisper.cpp</span>
             </article>
 
             <article class="feature-card reveal" style="--delay: 240ms">
@@ -278,12 +273,11 @@
               <div class="feature-icon icon-rose" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><circle cx="6.5" cy="12" r="3" /><circle cx="17.5" cy="12" r="3" /><path d="M9.5 12h5" /><path d="M6.5 9V6M17.5 18v-3" /></svg>
               </div>
-              <h3>Swap the actor, keep the loop</h3>
+              <h3>Dynamic island and glass settings</h3>
               <p>
-                DeepSeek Flash and NVIDIA Nemotron share one OpenAI-compatible streaming gateway. Pick a provider
-                with one env var; tool validation, safety, and telemetry stay identical.
+                The bar collapses to an icon-only pill and expands on hover to show input, status, and today's session. Settings is a compact blurred glass panel for providers, write-only keys, voice, and capture.
               </p>
-              <span class="feature-tag">DeepSeek or NIM</span>
+              <span class="feature-tag">compact and always on top</span>
             </article>
           </div>
         </div>
@@ -296,38 +290,36 @@
             <p class="kicker">Voice control</p>
             <h2 id="voice-title">Talk. It types, clicks, and takes direction.</h2>
             <p class="lead">
-              Speech is a first-class input, not an afterthought. Opendive records only while you are talking,
-              transcribes through NVIDIA NIM Nemotron 3 Nano Omni, and can launch the task the moment the
-              transcript lands.
+              Live voice is not push-to-talk. Opendive streams microphone PCM and changed screen frames continuously to the selected realtime provider, and local Whisper covers the offline fallback path.
             </p>
 
             <ul class="check-list">
               <li>
                 <span class="tick" aria-hidden="true"></span>
                 <div>
-                  <strong>Push-to-talk anywhere</strong>
-                  <span>Click <em>Mic</em> in the bar or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>. Press again to cancel while listening.</span>
+                  <strong>Always listening live session</strong>
+                  <span>Microphone audio and screen updates share one persistent WebSocket. Pause or resume with the mic icon or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>.</span>
                 </div>
               </li>
               <li>
                 <span class="tick" aria-hidden="true"></span>
                 <div>
-                  <strong>Speech-aware endpointing</strong>
-                  <span>Two loud frames start an utterance. 900 ms of silence ends it, with 200 ms of pre-roll so the first syllable is never cut off.</span>
+                  <strong>Barge-in</strong>
+                  <span>New speech cancels the running act batch and becomes the next request. The bar orb and hover panel show live state.</span>
                 </div>
               </li>
               <li>
                 <span class="tick" aria-hidden="true"></span>
                 <div>
-                  <strong>Nemotron transcribes, then the loop acts</strong>
-                  <span>The 16 kHz mono WAV travels as a data URL to NIM. The cleaned transcript fills the prompt and auto-starts the task; set <code>OPENDIVE_VOICE_AUTOSTART=0</code> to review first.</span>
+                  <strong>Local Whisper fallback</strong>
+                  <span>A loopback whisper.cpp server with tiny.en transcribes warm clips in about 0.45 s. DeepSeek ASR and NIM Omni remain optional fallbacks.</span>
                 </div>
               </li>
               <li>
                 <span class="tick" aria-hidden="true"></span>
                 <div>
-                  <strong>Interrupt with your voice</strong>
-                  <span>Speaking while a task is running stops the current task first, then listens for the correction. Your voice outranks the agent.</span>
+                  <strong>Rolling day session</strong>
+                  <span>User speech, short replies, and action summaries persist for 24 hours in a local history file and are re-injected after reconnects.</span>
                 </div>
               </li>
             </ul>
@@ -360,14 +352,14 @@
             <div class="voice-transcript">
               <span class="vt-label">Heard</span>
               <p>&ldquo;Open Chrome and search for OpenDive.&rdquo;</p>
-              <span class="vt-meta">Nemotron 3 Nano Omni <span class="sep" aria-hidden="true"></span> 1.7 s in probe <span class="sep" aria-hidden="true"></span> 16 kHz mono WAV</span>
+              <span class="vt-meta">Gemini Live <span class="sep" aria-hidden="true"></span> 16 kHz PCM <span class="sep" aria-hidden="true"></span> exact 1920x1080 frames</span>
             </div>
 
             <div class="voice-pipeline">
               <span>ffmpeg PCM</span>
-              <span>VAD</span>
-              <span>NIM Omni ASR</span>
-              <span>Prompt + auto-run</span>
+              <span>WebSocket live</span>
+              <span>act(lines) tools</span>
+              <span>Portal + cursor</span>
             </div>
           </div>
         </div>
@@ -378,10 +370,9 @@
         <div class="container">
           <div class="section-head reveal">
             <p class="kicker">Under the hood</p>
-            <h2 id="how-title">One clean loop: <span class="muted-head">see, decide, gate, act.</span></h2>
+            <h2 id="how-title">One live session. <span class="muted-head">Lines in, actions out.</span></h2>
             <p class="lead">
-              Opendive keeps capture free-running, asks the model for one short action per observation, checks
-              that action locally, and returns with a fresh frame. Every stage writes a timestamped event.
+              The model hears continuous audio and sees changed frames. It returns short command lines through act(lines); the executor runs them, settles briefly, and pushes a fresh frame back before the tool result.
             </p>
           </div>
 
@@ -393,7 +384,7 @@
               <ul class="mono-list">
                 <li>ScreenCast portal v5</li>
                 <li>PipeWire node via GStreamer</li>
-                <li>JPEG 1280x800 at 4 fps</li>
+                <li>Native 1920x1080 at 4 fps</li>
               </ul>
             </article>
 
@@ -402,9 +393,9 @@
               <h3>Decide</h3>
               <p>A streaming tool call from the configured actor, validated before anything runs.</p>
               <ul class="mono-list">
-                <li>computer_action schema</li>
-                <li>0..1 fractions normalized</li>
-                <li>TTFT and total time logged</li>
+                <li>act(lines) command grammar</li>
+                <li>0 to 1000 coordinate grid</li>
+                <li>say and apps tools</li>
               </ul>
             </article>
 
@@ -424,9 +415,9 @@
               <h3>Act</h3>
               <p>Portal input goes straight to the compositor, then the loop looks again.</p>
               <ul class="mono-list">
-                <li>RemoteDesktop Notify* methods</li>
-                <li>Held keys released in finally</li>
-                <li>Post-action settle and fresh frame</li>
+                <li>RemoteDesktop Notify* input</li>
+                <li>Visible cursor glide and pulses</li>
+                <li>Fresh frame pushed before result</li>
               </ul>
             </article>
           </div>
@@ -434,20 +425,16 @@
           <div class="underhood-grid">
             <div class="underhood-copy reveal">
               <p class="kicker kicker-small">Resilient by default</p>
-              <h3>Small models on NIM are not always tidy. The gateway handles it.</h3>
+              <h3>No hardcoded app list. No hidden Python bridge.</h3>
               <p>
-                Live probes against NVIDIA NIM showed that Nemotron 3 Nano Omni often returns coordinates as
-                0..1 fractions, while Nemotron 3.5 Super VL 120B returned x and y without an <code>action</code>
-                field. Opendive normalizes fractions, infers the obvious action from the fields present, and only
-                then validates against the strict schema.
+                Linux launches resolve at runtime from installed <code>.desktop</code> entries using names, keywords, desktop ids, and executables. Multiple matches return candidates so the model asks which app or browser the user means. URLs use <code>xdg-open</code>.
               </p>
               <p>
-                Transient 429, 408, 5xx, and network failures retry with bounded backoff. Validation failures and
-                other 4xx responses fail fast. API keys never appear in logs or error messages.
+                Settings stores provider models, write-only keys, speech mode, and capture settings in mode-0600 files under <code>~/.config/opendive/</code>. Keys never appear in logs or renderer state.
               </p>
               <div class="mini-stats">
-                <div><strong>2</strong><span>NIM actors live-tested</span></div>
-                <div><strong>3</strong><span>content parts in voice requests</span></div>
+                <div><strong>3</strong><span>realtime providers supported</span></div>
+                <div><strong>0.45</strong><span>seconds local Whisper tiny.en</span></div>
                 <div><strong>0</strong><span>secrets written to logs</span></div>
               </div>
             </div>
@@ -455,21 +442,17 @@
             <div class="code-card reveal" style="--delay: 120ms">
               <div class="code-top">
                 <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="code-title">NIM tool call, normalized</span>
+                <span class="code-title">Live act(lines) tool call</span>
               </div>
-              <pre><code><span class="c"># Raw Nemotron 3 Nano Omni tool call</span>
-{"action":"click","x":0.2307,"y":0.1264}
+              <pre><code><span class="c"># Model tool call</span>
+{"name":"act","args":{"lines":[
+  "click 412 238",
+  "type \"hello\"",
+  "press Return"
+]}}
 
-<span class="c"># After fraction normalization</span>
-{"action":"click","x":231,"y":126}
-
-<span class="c"># After schema validation and policy gate</span>
-{"type":"click","x":231,"y":126,"button":"left"}
-
-<span class="c"># Executed as portal coordinates</span>
-moveAbsolute(443.5, 136.3)  <span class="ok">ok</span>
-pointerButton(272, 1)      <span class="ok">ok</span>
-pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
+<span class="c"># Local result returned with a fresh frame</span>
+click 412 238: ok; type "hello": ok; press Return: ok</code></pre>
             </div>
           </div>
         </div>
@@ -479,59 +462,41 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
       <section class="section section-alt" id="models" aria-labelledby="models-title">
         <div class="container">
           <div class="section-head reveal">
-            <p class="kicker">Bring your own actor</p>
-            <h2 id="models-title">Two brains. <span class="muted-head">One streaming contract.</span></h2>
+            <p class="kicker">Bring your own live provider</p>
+            <h2 id="models-title">Gemini Live. <span class="muted-head">OpenAI Realtime. OpenRouter.</span></h2>
             <p class="lead">
-              Opendive picks DeepSeek Flash when a DeepSeek key is available, otherwise NVIDIA NIM Nemotron 3
-              Nano Omni. Set <code>OPENDIVE_PROVIDER=nim</code> to keep NIM primary even when both keys are stored.
+              One provider key turns on the live session. <code>auto</code> prefers Gemini when present, then OpenRouter, then OpenAI. Models and keys can be changed inside the glass settings panel.
             </p>
           </div>
 
           <div class="model-grid">
-            <article class="model-card reveal">
+            <article class="model-card model-card-featured reveal">
               <div class="model-head">
-                <div class="model-logo deepseek" aria-hidden="true">DS</div>
+                <div class="model-logo nim" aria-hidden="true">GL</div>
                 <div>
-                  <h3>DeepSeek Flash</h3>
-                  <p class="model-role">Auto-selected when <code>DEEPSEEK_API_KEY</code> is set</p>
+                  <h3>Gemini Live</h3>
+                  <p class="model-role">Default with <code>GEMINI_API_KEY</code></p>
                 </div>
-                <span class="status-badge">Native computer use</span>
+                <span class="status-badge status-nim">Realtime</span>
               </div>
-              <code class="model-id">deepseek-flash</code>
-              <p class="model-desc">
-                V4.1-Flash-1214 is trained for desktop tasks: it reads the screen and emits click, type, and scroll
-                tool calls while the client executes them. Vision, tools, and a 1M-token context.
-              </p>
-              <ul class="chip-list">
-                <li>Vision + text</li>
-                <li>Native computer use</li>
-                <li>SSE tool streaming</li>
-                <li>Retries on 429 and 5xx</li>
-              </ul>
-              <div class="model-foot">Endpoint: <code>https://api.deepseek.com</code></div>
+              <code class="model-id">gemini-4-live</code>
+              <p class="model-desc">Continuous audio and screen updates over BidiGenerateContent with server VAD, barge-in, and non-blocking tool calls driving the line-command executor.</p>
+              <ul class="chip-list"><li>Audio + screen stream</li><li>Server VAD</li><li>Tool calls</li></ul>
+              <div class="model-foot">Endpoint: Google AI Studio live WebSocket</div>
             </article>
-
-            <article class="model-card model-card-featured reveal" style="--delay: 100ms">
+            <article class="model-card reveal" style="--delay: 100ms">
               <div class="model-head">
-                <div class="model-logo nim" aria-hidden="true">NV</div>
+                <div class="model-logo deepseek" aria-hidden="true">OA</div>
                 <div>
-                  <h3>NVIDIA Nemotron 3 Nano Omni</h3>
-                  <p class="model-role">Default in the project <code>.env</code> with <code>OPENDIVE_PROVIDER=nim</code></p>
+                  <h3>OpenAI Realtime</h3>
+                  <p class="model-role">Enabled with <code>OPENAI_API_KEY</code></p>
                 </div>
-                <span class="status-badge status-nim">NIM</span>
+                <span class="status-badge">Realtime</span>
               </div>
-              <code class="model-id">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning</code>
-              <p class="model-desc">
-                A 30B-A3B omni model that understands images, audio, and text. It acts as both the desktop actor
-                and the voice transcriber, so one NIM key covers seeing, hearing, and deciding.
-              </p>
-              <ul class="chip-list">
-                <li>Image + audio + text</li>
-                <li>Thinking off for speed</li>
-                <li>3.6-6.4 s TTFT measured</li>
-                <li>0..1 coordinate fix</li>
-              </ul>
-              <div class="model-foot">Endpoint: <code>https://integrate.api.nvidia.com/v1</code></div>
+              <code class="model-id">gpt-realtime-2.1</code>
+              <p class="model-desc">Streams microphone PCM at 24 kHz and screen images through the OpenAI Realtime WebSocket with server VAD and function tool calls.</p>
+              <ul class="chip-list"><li>24 kHz PCM</li><li>Function tools</li><li>Server VAD</li></ul>
+              <div class="model-foot">Endpoint: <code>wss://api.openai.com/v1/realtime</code></div>
             </article>
           </div>
 
@@ -587,7 +552,7 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
                 <span class="tick" aria-hidden="true"></span>
                 <div>
                   <strong>No shell from model output</strong>
-                  <span>Launch targets are a fixed app list, https URLs, domains, or simple desktop IDs passed to <code>gtk-launch</code> without a shell.</span>
+                  <span>Apps resolve from installed desktop entries at runtime; URLs use the system default handler. Ambiguous names ask the user, and no shell is used.</span>
                 </div>
               </li>
             </ul>
@@ -749,8 +714,7 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
             <p class="kicker">Quick start</p>
             <h2 id="start-title">From clone to first action <span class="muted-head">in about two minutes.</span></h2>
             <p class="lead">
-              Built and tested on Ubuntu 24.04 with GNOME 46.2 on Wayland. Node 24, GStreamer with
-              <code>pipewiresrc</code>, Chrome, and either a DeepSeek or NVIDIA NIM key are required.
+              Built and tested on Ubuntu 24.04 with GNOME 46.2 on Wayland. Node 24, GStreamer with <code>pipewiresrc</code>, ffmpeg, and a Gemini Live, OpenAI Realtime, or OpenRouter key are required.
             </p>
           </div>
 
@@ -765,7 +729,7 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
                 <pre><code id="quickstart-code"><span class="t-cmd">git clone</span> https://github.com/BOT-HARI-01/opendive.git
 <span class="t-cmd">cd</span> opendive
 <span class="t-cmd">npm install</span>
-<span class="t-cmd">cp</span> .env.example .env    <span class="t-comment"># add NVIDIA_API_KEY and/or DEEPSEEK_API_KEY</span>
+<span class="t-cmd">cp</span> .env.example .env    <span class="t-comment"># add GEMINI_API_KEY (or OPENAI/OPENROUTER)</span>
 <span class="t-cmd">npm run doctor</span>
 <span class="t-cmd">npm start</span>               <span class="t-comment"># Electron bar + overlay</span></code></pre>
               </div>
@@ -787,9 +751,9 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
               <ul class="req-list">
                 <li><span class="req-dot" aria-hidden="true"></span><div><strong>Ubuntu 24.04 + GNOME 46 Wayland</strong><span>Other desktops and compositors are not validated yet.</span></div></li>
                 <li><span class="req-dot" aria-hidden="true"></span><div><strong>Node.js 20+ and npm 10+</strong><span>Developed on Node 24.18 with npm 11.</span></div></li>
-                <li><span class="req-dot" aria-hidden="true"></span><div><strong>GStreamer <code>pipewiresrc</code> and Chrome</strong><span>Used for portal capture and URL launches.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>GStreamer <code>pipewiresrc</code></strong><span>Used for exact-resolution portal capture.</span></div></li>
                 <li><span class="req-dot" aria-hidden="true"></span><div><strong>ffmpeg</strong><span>Used for microphone PCM capture and voice activity detection.</span></div></li>
-                <li><span class="req-dot" aria-hidden="true"></span><div><strong>NVIDIA NIM key and/or DeepSeek key</strong><span>NIM powers Nemotron actors and voice transcription. Keep keys in <code>.env</code> mode 0600.</span></div></li>
+                <li><span class="req-dot" aria-hidden="true"></span><div><strong>A live provider key</strong><span>Add <code>GEMINI_API_KEY</code>, <code>OPENAI_API_KEY</code>, or <code>OPENROUTER_API_KEY</code>. Local Whisper is optional and preferred for speech.</span></div></li>
               </ul>
               <div class="req-note">
                 <strong>First live run</strong>
@@ -808,7 +772,7 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
         <div class="container">
           <div class="section-head reveal">
             <p class="kicker">Honest status</p>
-            <h2 id="status-title">v0.1 is real. <span class="muted-head">Here is exactly what is green.</span></h2>
+            <h2 id="status-title">The live agent is real. <span class="muted-head">Here is what is verified.</span></h2>
           </div>
 
           <div class="status-grid">
@@ -818,12 +782,12 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
                 <h3>Working on this laptop today</h3>
               </div>
               <ul class="status-list">
-                <li><span class="tick" aria-hidden="true"></span>Strict TypeScript build and 36 unit tests pass</li>
-                <li><span class="tick" aria-hidden="true"></span>Live portal capture at about 4.3 fps, 1280x800 JPEG, first frame about 80 ms</li>
-                <li><span class="tick" aria-hidden="true"></span>Electron Simulate mode: bar, overlay, click halos, and mock loop</li>
-                <li><span class="tick" aria-hidden="true"></span>Nemotron 3 Nano Omni and Nemotron 3.5 Super VL 120B return validated click actions through NIM</li>
-                <li><span class="tick" aria-hidden="true"></span>Voice transcription through NIM Omni: synthetic speech transcribed accurately in about 1.7 s</li>
-                <li><span class="tick" aria-hidden="true"></span>Local commands, approval gate, stop controls, and JSONL timing logs</li>
+                <li><span class="tick" aria-hidden="true"></span>Strict TypeScript build and 41 unit tests pass</li>
+                <li><span class="tick" aria-hidden="true"></span>Gemini Live handshake and live voice plus screen session verified with gemini-4-live</li>
+                <li><span class="tick" aria-hidden="true"></span>Exact 1920x1080 portal capture at 4 fps, no scaling or stretching</li>
+                <li><span class="tick" aria-hidden="true"></span>Live act(lines) tool calls execute clicks, typing, keys, launches, and waits</li>
+                <li><span class="tick" aria-hidden="true"></span>Local Whisper server: tiny.en warm transcription about 0.44 to 0.49 s</li>
+                <li><span class="tick" aria-hidden="true"></span>Dynamic island, companion cursor, glass settings, daily history, dynamic app resolution</li>
               </ul>
             </article>
 
@@ -833,12 +797,12 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
                 <h3>In progress and on the roadmap</h3>
               </div>
               <ul class="status-list status-list-next">
-                <li><span class="arrow" aria-hidden="true"></span>Live pointer and keyboard injection after the GNOME dialog grants remote interaction</li>
-                <li><span class="arrow" aria-hidden="true"></span>Full live voice task through the bar with the NIM actor</li>
-                <li><span class="arrow" aria-hidden="true"></span>Streamed multi-action batches and line-streamed commands</li>
-                <li><span class="arrow" aria-hidden="true"></span>Change-gated frame upload and wait-for-stable behavior</li>
-                <li><span class="arrow" aria-hidden="true"></span>Pointer and typing takeover detection</li>
-                <li><span class="arrow" aria-hidden="true"></span>AT-SPI semantic action lane, KDE and wlroots adapters, AppImage packaging</li>
+                <li><span class="arrow" aria-hidden="true"></span>Risk classification and approval card for live act batches</li>
+                <li><span class="arrow" aria-hidden="true"></span>Dynamic installed-app discovery on macOS and Windows</li>
+                <li><span class="arrow" aria-hidden="true"></span>Persistent live session resumption handles across reconnects</li>
+                <li><span class="arrow" aria-hidden="true"></span>Streaming line planner for environments without a realtime key</li>
+                <li><span class="arrow" aria-hidden="true"></span>AT-SPI semantic target lane and KDE or wlroots adapters</li>
+                <li><span class="arrow" aria-hidden="true"></span>Spoken agent replies and pointer/typing takeover detection</li>
               </ul>
               <p class="status-foot">
                 No 17x or 26x claims. Opendive reports its own measured numbers and labels roadmap items clearly.
@@ -857,8 +821,7 @@ pointerButton(272, 0)      <span class="ok">ok</span></code></pre>
             <span>Opendive</span>
           </a>
           <p>
-            A Skydive-style real-time computer-use agent for Linux. Built in TypeScript with Node, Electron,
-            XDG portals, GStreamer, and NVIDIA NIM.
+            A real-time voice and screen agent for Linux. Built in TypeScript with Node, Electron, XDG portals, GStreamer, local Whisper, and Gemini Live or OpenAI Realtime.
           </p>
           <span class="footer-license">MIT License <span class="sep" aria-hidden="true"></span> Copyright 2026 BOT-HARI-01</span>
         </div>

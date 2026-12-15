@@ -2,7 +2,7 @@
   "name": "opendive",
   "version": "0.1.0",
   "private": true,
-  "description": "A Skydive-style real-time computer-use agent for Linux \u2014 TypeScript/Node + Electron, GNOME Wayland portals, DeepSeek Flash actor.",
+  "description": "A Skydive-style real-time computer-use agent for Linux — TypeScript/Node + Electron, GNOME Wayland portals, DeepSeek Flash actor.",
   "license": "MIT",
   "main": "dist/src/electron/main.js",
   "scripts": {
@@ -21,8 +21,10 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@types/ws": "^8.18.2",
     "dbus-next": "^0.10.2",
-    "openai": "^7.74.1"
+    "openai": "^7.74.1",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

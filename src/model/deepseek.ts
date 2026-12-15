@@ -39,6 +39,7 @@ export const COORDINATE_FORMAT_HINT = [
   "For scroll, include the pointer anchor x and y plus dx, dy wheel ticks.",
   "For annotate, include x and y (and optional text and color).",
   "Always include the action field in every computer_action call.",
+  "The Opendive control bar is hidden while you work, so never target the top-center edge unless an app control is visibly there. If your previous click did not change the screen, do not repeat the same click; choose a different target or finish.",
 ].join(" ");
 
 function scalePair(a: unknown, b: unknown): [unknown, unknown] {

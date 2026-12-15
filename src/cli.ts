@@ -16,9 +16,10 @@ import { StaticFrameProvider, syntheticFrame } from "./core/frames";
 import { AgentSession, type FrameProvider } from "./core/session";
 import { DeepSeekActor, MockActor } from "./model";
 import { GstPipeWireCapture, FrameBus } from "./platform/capture";
-import { PortalExecutor, VirtualExecutor } from "./platform/injector";
+import { LocalLaunchExecutor, PortalExecutor, VirtualExecutor } from "./platform/injector";
 import { PortalError, PortalSession, portalCapabilities } from "./platform/portal";
-import { NimTranscriber, VoiceError, VoiceRecorder } from "./voice";
+import { createTranscriber, VoiceError, VoiceRecorder } from "./voice";
+import { parseLocalCommand } from "./core/policy";
 import type { Action, Actor, Frame } from "./types";
 
 const VERSION = "0.1.0";
@@ -102,12 +103,20 @@ async function cmdDoctor(): Promise<number> {
   );
   line(cfg.deepseekConfigured ? "OK" : "WARN", "deepseek", cfg.deepseekConfigured ? "key present" : "DEEPSEEK_API_KEY missing (optional; auto falls back to NIM when NVIDIA_API_KEY exists)");
   const ffmpeg = which("ffmpeg");
+  const asrLabel =
+    cfg.voiceAsrProvider === "whisper"
+      ? `Whisper local (${path.basename(cfg.whisperModel)})`
+      : cfg.voiceAsrProvider === "deepseek"
+        ? "DeepSeek ASR"
+        : cfg.voiceAsrProvider === "nim"
+          ? `NIM ASR ${cfg.voiceAsrModel}`
+          : "no ASR key";
   line(
     cfg.voiceConfigured && ffmpeg ? "OK" : "WARN",
     "voice",
     cfg.voiceConfigured && ffmpeg
-      ? `NIM ASR ${cfg.voiceAsrModel}, auto-submit=${cfg.voiceAutoSubmit}, mic=${cfg.voiceInput}, silence=${cfg.voiceSilenceMs}ms`
-      : `${!cfg.nvidiaConfigured ? "NVIDIA_API_KEY missing" : "ffmpeg missing"} (NIM speech-to-text disabled)`,
+      ? `${asrLabel}, auto-submit=${cfg.voiceAutoSubmit}, auto-listen=${cfg.alwaysListen}, mic=${cfg.voiceInput}, silence=${cfg.voiceSilenceMs}ms`
+      : `${!cfg.voiceConfigured ? "DEEPSEEK_API_KEY and NVIDIA_API_KEY missing" : "ffmpeg missing"} (voice input disabled)`,
   );
 
   const gst = which("gst-launch-1.0");
@@ -174,15 +183,17 @@ async function cmdPortalCapture(flags: Record<string, string | boolean>): Promis
     portal = await openLivePortal(cfg, { requireInput: false });
     console.log(`portal ready: node=${portal.stream.nodeId} logical=${portal.stream.width}x${portal.stream.height} pos=${portal.stream.positionX},${portal.stream.positionY} devices=${portal.devices} (${(portal.devices & 3) === 3 ? "pointer+keyboard granted" : "screen only, remote control not enabled"}) restoreToken=${portal.restoreToken ? "yes" : "no"}`);
     const bus = new FrameBus(3);
+    const logicalWidth = portal.stream.width || cfg.captureWidth;
+    const logicalHeight = portal.stream.height || cfg.captureHeight;
     capture = new GstPipeWireCapture({
       nodeId: portal.stream.nodeId,
       bus,
-      width: cfg.captureWidth,
-      height: cfg.captureHeight,
+      width: logicalWidth,
+      height: logicalHeight,
       fps: cfg.captureFps,
       jpegQuality: cfg.jpegQuality,
-      logicalWidth: portal.stream.width || cfg.captureWidth,
-      logicalHeight: portal.stream.height || cfg.captureHeight,
+      logicalWidth,
+      logicalHeight,
       onLog: (l) => console.error(`[gst] ${l}`),
       onExit: (code, tail) => console.error(`[gst] exit code=${code} tail=${tail.slice(-400)}`),
     });
@@ -231,6 +242,35 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
   const maxSteps = typeof flags.steps === "string" ? Math.max(1, Number(flags.steps) || cfg.maxSteps) : cfg.maxSteps;
   const confirm = flags["no-confirm"] === true ? false : cfg.confirm;
   const localCommands = flags["no-local"] !== true;
+
+  // Instant local launch commands (for example "open whatsapp") never touch
+  // the model or the desktop portal, so they work without any API key.
+  const localFast = localCommands ? parseLocalCommand(task) : null;
+  if (!virtual && localFast && localFast.action.type === "launch") {
+    const logger = new EventLogger("cli");
+    const session = new AgentSession({
+      actor: new MockActor(),
+      executor: new LocalLaunchExecutor(),
+      frames: new StaticFrameProvider(syntheticFrame(cfg.captureWidth, cfg.captureHeight)),
+      logger,
+      maxSteps: 1,
+      settleMs: 0,
+      confirm: false,
+      localCommands: true,
+      ui: {
+        status: (state) => console.log(`[status] ${state}`),
+        done: (summary) => console.log(`[done] ${summary}`),
+      },
+      onEvent: (type, data) => {
+        if (type === "local.matched") console.log(`[local] ${JSON.stringify(data.action)}`);
+        if (type === "action.executed" && data.error) console.log(`[exec] failed: ${data.error}`);
+      },
+    });
+    const result = await session.run(task);
+    console.log(`\nResult: ${result.decision} - ${result.reason} (steps=${result.steps}, local)`);
+    console.log(`Events: ${logger.file}`);
+    return result.ok ? 0 : 1;
+  }
 
   let actor: Actor;
   let actorLabel = "mock";
@@ -303,15 +343,17 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
       portal = await openLivePortal(cfg);
       console.log(`[portal] stream node=${portal.stream.nodeId} logical=${portal.stream.width}x${portal.stream.height} devices=${portal.devices}`);
       const bus = new FrameBus(3);
+      const liveLogicalWidth = portal.stream.width || cfg.captureWidth;
+      const liveLogicalHeight = portal.stream.height || cfg.captureHeight;
       capture = new GstPipeWireCapture({
         nodeId: portal.stream.nodeId,
         bus,
-        width: cfg.captureWidth,
-        height: cfg.captureHeight,
+        width: liveLogicalWidth,
+        height: liveLogicalHeight,
         fps: cfg.captureFps,
         jpegQuality: cfg.jpegQuality,
-        logicalWidth: portal.stream.width || cfg.captureWidth,
-        logicalHeight: portal.stream.height || cfg.captureHeight,
+        logicalWidth: liveLogicalWidth,
+        logicalHeight: liveLogicalHeight,
         onLog: (l) => console.error(`[gst] ${l}`),
       });
       capture.start();
@@ -373,13 +415,23 @@ async function cmdTranscribe(flags: Record<string, string | boolean>): Promise<n
     console.error('usage: opendive transcribe --file voice.wav');
     return 2;
   }
-  if (!cfg.nvidiaConfigured) {
-    console.error("NVIDIA_API_KEY is required for NVIDIA NIM speech-to-text. Put it in .env or the environment.");
+  if (!cfg.voiceConfigured) {
+    console.error("Speech-to-text needs local Whisper, DEEPSEEK_API_KEY, or NVIDIA_API_KEY.");
     return 2;
   }
   try {
     const wav = fs.readFileSync(file);
-    const asr = new NimTranscriber({ apiKey: cfg.nvidiaApiKey, baseURL: cfg.nvidiaBaseURL, model: cfg.voiceAsrModel });
+    const asr = createTranscriber({
+      provider: cfg.voiceAsrProvider,
+      deepseekApiKey: cfg.deepseekApiKey,
+      deepseekBaseURL: cfg.deepseekBaseURL,
+      nvidiaApiKey: cfg.nvidiaApiKey,
+      nvidiaBaseURL: cfg.nvidiaBaseURL,
+      nvidiaModel: cfg.voiceAsrModel,
+      whisperServerBin: cfg.whisperServerBin,
+      whisperModel: cfg.whisperModel,
+      whisperPort: cfg.whisperPort,
+    });
     const res = await asr.transcribe(wav);
     console.log(JSON.stringify({ text: res.text, latencyMs: res.latencyMs, model: res.model }, null, 2));
     return 0;
@@ -391,8 +443,8 @@ async function cmdTranscribe(flags: Record<string, string | boolean>): Promise<n
 
 async function cmdListen(flags: Record<string, string | boolean>): Promise<number> {
   const cfg = loadConfig();
-  if (!cfg.nvidiaConfigured) {
-    console.error("NVIDIA_API_KEY is required for NVIDIA NIM speech-to-text. Put it in .env or the environment.");
+  if (!cfg.voiceConfigured) {
+    console.error("Speech-to-text needs local Whisper, DEEPSEEK_API_KEY, or NVIDIA_API_KEY.");
     return 2;
   }
   try {
@@ -411,7 +463,17 @@ async function cmdListen(flags: Record<string, string | boolean>): Promise<numbe
       fs.writeFileSync(flags.save, wav);
       console.error(`[voice] saved ${flags.save} (${wav.length} bytes WAV)`);
     }
-    const asr = new NimTranscriber({ apiKey: cfg.nvidiaApiKey, baseURL: cfg.nvidiaBaseURL, model: cfg.voiceAsrModel });
+    const asr = createTranscriber({
+      provider: cfg.voiceAsrProvider,
+      deepseekApiKey: cfg.deepseekApiKey,
+      deepseekBaseURL: cfg.deepseekBaseURL,
+      nvidiaApiKey: cfg.nvidiaApiKey,
+      nvidiaBaseURL: cfg.nvidiaBaseURL,
+      nvidiaModel: cfg.voiceAsrModel,
+      whisperServerBin: cfg.whisperServerBin,
+      whisperModel: cfg.whisperModel,
+      whisperPort: cfg.whisperPort,
+    });
     const res = await asr.transcribe(wav);
     console.log(JSON.stringify({ text: res.text, latencyMs: res.latencyMs, model: res.model }, null, 2));
     if (flags.run === true && res.text) {
@@ -455,8 +517,8 @@ Usage:
       --no-local                          Disable instant local commands
       --steps N                           Max steps
   opendive portal-capture [--seconds 6]   Open portal + capture live frames (consent dialog)
-  opendive transcribe --file voice.wav    Transcribe a WAV with NIM Omni (voice ASR probe)
-  opendive listen [--max-ms N] [--run]    Record mic with VAD, transcribe via NIM, print transcript; --run starts the task
+  opendive transcribe --file voice.wav    Transcribe a WAV with DeepSeek ASR (or NIM fallback)
+  opendive listen [--max-ms N] [--run]    Record mic with VAD, transcribe, print transcript; --run starts the task
   opendive stop                           Ask running Electron app to stop
   opendive version
 `);

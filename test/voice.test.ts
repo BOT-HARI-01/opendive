@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  DeepSeekTranscriber,
   NimTranscriber,
   TRANSCRIBE_PROMPT,
   VoiceActivityCollector,
   VoiceError,
   VoiceRecorder,
   cleanTranscript,
+  clippingRatio,
+  createTranscriber,
   encodeWav,
   rms16le,
 } from "../src/voice";
@@ -51,6 +54,16 @@ test("voice: encodeWav header and rms16le", () => {
   assert.equal(rms16le(silenceFrame()), 0);
   assert.ok(Math.abs(rms16le(pcm) - 1000) < 1e-6);
   assert.equal(rms16le(Buffer.alloc(0)), 0);
+});
+
+test("voice: clippingRatio reports saturated audio only", () => {
+  assert.equal(clippingRatio(silenceFrame()), 0);
+  assert.equal(clippingRatio(toneFrame(3000)), 0);
+  const clipped = Buffer.alloc(FRAME_SAMPLES * 2);
+  for (let i = 0; i < FRAME_SAMPLES; i += 1) clipped.writeInt16LE(i % 2 === 0 ? 32767 : -32768, i * 2);
+  assert.equal(clippingRatio(clipped), 1);
+  const half = Buffer.concat([clipped.subarray(0, FRAME_SAMPLES * 2), silenceFrame()]);
+  assert.ok(Math.abs(clippingRatio(half) - 0.5) < 1e-9);
 });
 
 test("voice VAD: pre-roll, speech start, silence stop, chunk splits", () => {
@@ -234,6 +247,60 @@ test("voice ASR: EMPTY maps to empty, HTTP error is typed, key is not leaked, mi
   } finally {
     await srv.close();
   }
+});
+
+test("voice ASR: DeepSeekTranscriber uploads multipart WAV and cleans transcript", async () => {
+  const captured: { url: string; auth: string; contentType: string; raw: Buffer }[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(Buffer.from(c)));
+    req.on("end", () => {
+      captured.push({
+        url: req.url || "",
+        auth: String(req.headers.authorization || ""),
+        contentType: String(req.headers["content-type"] || ""),
+        raw: Buffer.concat(chunks),
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ text: " Open WhatsApp. " }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const wav = encodeWav(toneFrame(1000, 160), 16000, 1);
+    const asr = new DeepSeekTranscriber({ apiKey: "ds-test-key", baseURL: `http://127.0.0.1:${port}/v1` });
+    const out = await asr.transcribe(wav);
+    assert.equal(out.text, "Open WhatsApp.");
+    assert.equal(out.model, "deepseek-asr");
+    assert.equal(captured.length, 1);
+    const req = captured[0];
+    assert.equal(req.url, "/v1/tools/asr");
+    assert.equal(req.auth, "Bearer ds-test-key");
+    assert.match(req.contentType, /^multipart\/form-data/);
+    assert.ok(req.raw.includes(Buffer.from("RIFF")));
+    assert.ok(req.raw.includes(Buffer.from("voice.wav")));
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("voice ASR: createTranscriber prefers DeepSeek when a key exists and honors explicit choices", () => {
+  const ds = createTranscriber({ provider: "auto", deepseekApiKey: "d", nvidiaApiKey: "n" });
+  assert.equal((ds as DeepSeekTranscriber).model, "deepseek-asr");
+  const nim = createTranscriber({ provider: "auto", nvidiaApiKey: "n" });
+  assert.ok(nim instanceof NimTranscriber);
+  const forcedNim = createTranscriber({ provider: "nim", deepseekApiKey: "d", nvidiaApiKey: "n" });
+  assert.ok(forcedNim instanceof NimTranscriber);
+  assert.throws(
+    () => createTranscriber({ provider: "deepseek", nvidiaApiKey: "n" }),
+    (err: unknown) => err instanceof VoiceError && err.code === "missing_key",
+  );
+  assert.throws(
+    () => createTranscriber({ provider: "auto" }),
+    (err: unknown) => err instanceof VoiceError && err.code === "missing_key",
+  );
 });
 
 test("voice ASR: abort rejects with AbortError without a request", async () => {

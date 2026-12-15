@@ -2,6 +2,7 @@ node_modules/
 dist/
 runs/
 coverage/
+marketing/
 *.log
 .env
 .env.local

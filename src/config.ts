@@ -55,10 +55,30 @@ export interface AppConfig {
   verifierModel: string;
   nvidiaApiKey: string;
   nvidiaBaseURL: string;
-  /** Voice input via ffmpeg + NVIDIA NIM speech-to-text. */
+  /** Raw DeepSeek key and endpoint, also used for DeepSeek speech-to-text. */
+  deepseekApiKey: string;
+  deepseekBaseURL: string;
+  /** Voice input via ffmpeg + speech-to-text (DeepSeek ASR fast path, NIM fallback). */
   voiceConfigured: boolean;
   voiceAutoSubmit: boolean;
+  /** Effective ASR provider: local whisper server, deepseek, or nim. */
+  voiceAsrProvider: "whisper" | "deepseek" | "nim" | "none";
   voiceAsrModel: string;
+  /** Local whisper.cpp server binary/model when installed. */
+  whisperServerBin: string;
+  whisperModel: string;
+  whisperPort: number;
+  /** Realtime live voice+screen providers. */
+  geminiApiKey: string;
+  geminiLiveModel: string;
+  openaiApiKey: string;
+  openaiRealtimeModel: string;
+  openrouterApiKey: string;
+  openrouterLiveModel: string;
+  liveProvider: "gemini" | "openai" | "openrouter" | "none";
+  liveConfigured: boolean;
+  /** Keep the microphone listening when the app is open and between tasks. */
+  alwaysListen: boolean;
   voiceInput: string;
   voiceMaxMs: number;
   voiceSilenceMs: number;
@@ -124,6 +144,56 @@ export function loadConfig(): AppConfig {
     model = nimModel;
   }
 
+  // Local whisper.cpp (server keeps the model loaded so clips take ~0.3-0.5 s).
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  const whisperDir = path.join(dataHome, "opendive", "whisper");
+  const existsFile = (p: string) => {
+    try {
+      return fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const whisperServerCandidates = [
+    process.env.OPENDIVE_WHISPER_SERVER || "",
+    path.join(whisperDir, "whisper-server"),
+    path.join(repoRoot, "whisper", "whisper-server"),
+  ].filter(Boolean);
+  const whisperModelCandidates = [
+    process.env.OPENDIVE_WHISPER_MODEL || "",
+    // tiny.en transcribes short commands in ~0.45 s on CPU vs ~1.0 s for base.en.
+    path.join(whisperDir, "ggml-tiny.en.bin"),
+    path.join(whisperDir, "ggml-base.en.bin"),
+    path.join(repoRoot, "whisper", "ggml-tiny.en.bin"),
+    path.join(repoRoot, "whisper", "ggml-base.en.bin"),
+  ].filter(Boolean);
+  const whisperServerBin = whisperServerCandidates.find(existsFile) || "";
+  const whisperModel = whisperServerBin ? whisperModelCandidates.find(existsFile) || "" : "";
+  const whisperPort = numberEnv("OPENDIVE_WHISPER_PORT", 8178, 1024, 65535);
+  const whisperAvailable = Boolean(whisperServerBin && whisperModel);
+
+  // Realtime live providers. Gemini Live is preferred, then OpenRouter, then
+  // OpenAI Realtime. Keys are optional; without one we use the local Whisper +
+  // planner loop path.
+  const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  const openaiApiKey = (process.env.OPENAI_API_KEY || "").trim();
+  const openrouterApiKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  const liveRequested = (process.env.OPENDIVE_LIVE_PROVIDER || "auto").trim().toLowerCase();
+  let liveProvider: "gemini" | "openai" | "openrouter" | "none" = "none";
+  if (liveRequested === "gemini") liveProvider = geminiApiKey ? "gemini" : "none";
+  else if (liveRequested === "openai") liveProvider = openaiApiKey ? "openai" : "none";
+  else if (liveRequested === "openrouter") liveProvider = openrouterApiKey ? "openrouter" : "none";
+  else liveProvider = geminiApiKey ? "gemini" : openrouterApiKey ? "openrouter" : openaiApiKey ? "openai" : "none";
+
+  // Speech-to-text selection: auto prefers local Whisper when installed, then
+  // DeepSeek ASR, then NVIDIA NIM Omni. OPENDIVE_VOICE_ASR_PROVIDER forces one.
+  const asrRequested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
+  let voiceAsrProvider: "whisper" | "deepseek" | "nim" | "none" = "none";
+  if (asrRequested === "whisper" || asrRequested === "local") voiceAsrProvider = whisperAvailable ? "whisper" : "none";
+  else if (asrRequested === "deepseek") voiceAsrProvider = deepseekKey ? "deepseek" : "none";
+  else if (asrRequested === "nim" || asrRequested === "nvidia") voiceAsrProvider = nvidiaKey ? "nim" : "none";
+  else voiceAsrProvider = whisperAvailable ? "whisper" : deepseekKey ? "deepseek" : nvidiaKey ? "nim" : "none";
+
   return {
     repoRoot,
     configDir,
@@ -135,16 +205,32 @@ export function loadConfig(): AppConfig {
     verifierModel: (process.env.NVIDIA_VERIFIER_MODEL || "nvidia/nemotron-3.5-super-vl-120b-a12b").trim(),
     nvidiaApiKey: nvidiaKey,
     nvidiaBaseURL: nimBaseURL,
-    voiceConfigured: nvidiaKey.length > 0,
+    deepseekApiKey: deepseekKey,
+    deepseekBaseURL: deepseekBaseURL,
+    voiceConfigured: voiceAsrProvider !== "none",
     voiceAutoSubmit: boolEnv("OPENDIVE_VOICE_AUTOSTART", true),
+    voiceAsrProvider,
     voiceAsrModel: (process.env.OPENDIVE_VOICE_ASR_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim(),
+    whisperServerBin,
+    whisperModel,
+    whisperPort,
+    geminiApiKey,
+    geminiLiveModel: (process.env.OPENDIVE_GEMINI_LIVE_MODEL || "gemini-4-live").trim(),
+    openaiApiKey,
+    openaiRealtimeModel: (process.env.OPENDIVE_OPENAI_REALTIME_MODEL || "gpt-realtime-2.1").trim(),
+    openrouterApiKey,
+    openrouterLiveModel: (process.env.OPENDIVE_OPENROUTER_LIVE_MODEL || "google/gemini-3.8-live").trim(),
+    liveProvider,
+    liveConfigured: liveProvider !== "none",
+    alwaysListen: boolEnv("OPENDIVE_ALWAYS_LISTEN", true),
     voiceInput: (process.env.OPENDIVE_AUDIO_INPUT || "default").trim(),
     voiceMaxMs: numberEnv("OPENDIVE_VOICE_MAX_MS", 15000, 1000, 60000),
-    voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 900, 200, 5000),
+    voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 400, 200, 5000),
     voiceStartTimeoutMs: numberEnv("OPENDIVE_VOICE_START_TIMEOUT_MS", 8000, 1000, 30000),
     captureFps: numberEnv("OPENDIVE_CAPTURE_FPS", 4, 1, 15),
-    captureWidth: numberEnv("OPENDIVE_CAPTURE_WIDTH", 1280, 640, 2560),
-    captureHeight: numberEnv("OPENDIVE_CAPTURE_HEIGHT", 800, 400, 1600),
+    // Default to native 1080p frames so model coordinates map 1:1 with the screen.
+    captureWidth: numberEnv("OPENDIVE_CAPTURE_WIDTH", 1920, 640, 2560),
+    captureHeight: numberEnv("OPENDIVE_CAPTURE_HEIGHT", 1080, 480, 1600),
     jpegQuality: numberEnv("OPENDIVE_JPEG_QUALITY", 75, 30, 95),
     maxSteps: numberEnv("OPENDIVE_MAX_STEPS", 25, 1, 100),
     settleMs: numberEnv("OPENDIVE_SETTLE_MS", 250, 0, 5000),

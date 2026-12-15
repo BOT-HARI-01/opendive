@@ -3,26 +3,14 @@
  * tests/dry-runs that never touches the desktop.
  */
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { Action, ExecResult, Executor, MouseButton } from "../types";
 import { charToKeysym, parseChord } from "./keys";
 import type { PortalSession } from "./portal";
 
 const BUTTON_CODE: Record<MouseButton, number> = { left: 272, right: 273, middle: 274 };
-
-const APP_COMMANDS: Record<string, { cmd: string; args: string[] }> = {
-  chrome: { cmd: "google-chrome", args: [] },
-  "google-chrome": { cmd: "google-chrome", args: [] },
-  chromium: { cmd: "google-chrome", args: [] },
-  browser: { cmd: "google-chrome", args: [] },
-  terminal: { cmd: "gnome-terminal", args: [] },
-  files: { cmd: "nautilus", args: [] },
-  nautilus: { cmd: "nautilus", args: [] },
-  "text editor": { cmd: "gnome-text-editor", args: [] },
-  texteditor: { cmd: "gnome-text-editor", args: [] },
-  "gnome-text-editor": { cmd: "gnome-text-editor", args: [] },
-  calculator: { cmd: "gnome-calculator", args: [] },
-  settings: { cmd: "gnome-control-center", args: [] },
-};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -50,18 +38,176 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+function parseExecLine(line: string): string[] {
+  const tokens: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) tokens.push(m[1] ?? m[2] ?? m[3]);
+  return tokens.filter((t) => !/^%[a-zA-Z]$/.test(t));
+}
+
+interface DesktopEntry {
+  id: string;
+  name: string;
+  genericName: string;
+  keywords: string[];
+  exec: { cmd: string; args: string[] };
+  metaTokens: string[];
+}
+
+let desktopCache: { at: number; entries: DesktopEntry[] } | null = null;
+
+function appTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * Index installed desktop applications (including Chromium web-app PWAs) so
+ * "open <app>" resolves against the real app list instead of a hardcoded
+ * key-value table. User-local entries shadow system ones with the same id.
+ */
+function loadDesktopEntries(): DesktopEntry[] {
+  const now = Date.now();
+  if (desktopCache && now - desktopCache.at < 5000) return desktopCache.entries;
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  const dirs = [
+    path.join(dataHome, "applications"),
+    ...(process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share")
+      .split(":")
+      .filter(Boolean)
+      .map((d) => path.join(d, "applications")),
+    "/var/lib/snapd/desktop/applications",
+    "/var/lib/flatpak/exports/share/applications",
+    path.join(dataHome, "flatpak", "exports", "share", "applications"),
+  ];
+  const entries: DesktopEntry[] = [];
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith(".desktop")).sort();
+    } catch {
+      continue;
+    }
+    for (const file of names) {
+      const id = file.replace(/\.desktop$/, "");
+      if (seen.has(id)) continue;
+      let text = "";
+      try {
+        text = fs.readFileSync(path.join(dir, file), "utf8");
+      } catch {
+        continue;
+      }
+      if (!/^Type=Application$/m.test(text)) continue;
+      if (/^(?:NoDisplay|Hidden)=true$/m.test(text)) continue;
+      const name = /^Name=(.+)$/m.exec(text)?.[1]?.trim() || id;
+      const genericName = /^GenericName=(.+)$/m.exec(text)?.[1]?.trim() || "";
+      const keywordsRaw = /^Keywords=(.+)$/m.exec(text)?.[1]?.trim() || "";
+      const keywords = keywordsRaw.split(";").map((k) => k.trim()).filter(Boolean);
+      const execRaw = /^Exec=(.+)$/m.exec(text)?.[1]?.trim();
+      if (!execRaw) continue;
+      const tokens = parseExecLine(execRaw);
+      if (tokens.length === 0) continue;
+      seen.add(id);
+      // Include desktop id and executable metadata so phrases like
+      // "<app> in <browser>" can disambiguate multiple web-app entries.
+      const meta = appTokens([id, genericName, ...keywords, tokens[0], path.basename(tokens[0]), ...tokens.slice(1)].join(" "));
+      entries.push({
+        id,
+        name,
+        genericName,
+        keywords,
+        exec: { cmd: tokens[0], args: tokens.slice(1) },
+        metaTokens: Array.from(new Set(meta)),
+      });
+    }
+  }
+  desktopCache = { at: now, entries };
+  return entries;
+}
+
+function desktopMatches(target: string): { entry: DesktopEntry; score: number }[] {
+  const tokens = appTokens(target);
+  if (tokens.length === 0) return [];
+  const wanted = tokens.join(" ");
+  const matches: { entry: DesktopEntry; score: number }[] = [];
+  for (const entry of loadDesktopEntries()) {
+    let score = -1;
+    const names = [entry.name, entry.genericName, ...entry.keywords].map(appTokens).filter((c) => c.length > 0);
+    for (const cand of names) {
+      const candText = cand.join(" ");
+      if (candText === wanted) score = Math.max(score, 100);
+      else {
+        const set = new Set(cand);
+        if (tokens.every((t) => set.has(t))) score = Math.max(score, 60 - Math.max(0, cand.length - tokens.length));
+      }
+    }
+    // Exact desktop id (for example from an ambiguity error or list_apps).
+    if (entry.id.toLowerCase() === wanted) score = Math.max(score, 110);
+    // Disambiguating metadata match: target tokens all appear in name/id/
+    // executable metadata. This lets "app in browser" choose the right entry.
+    if (score < 0) {
+      const meta = new Set([...appTokens(entry.name), ...entry.metaTokens]);
+      if (tokens.every((t) => meta.has(t))) score = 30;
+    }
+    if (score >= 0) matches.push({ entry, score });
+  }
+  return matches;
+}
+
+function resolveDesktopEntry(target: string): { cmd: string; args: string[] } | null {
+  const matches = desktopMatches(target);
+  if (matches.length === 0) return null;
+  const top = Math.max(...matches.map((m) => m.score));
+  const best = matches.filter((m) => m.score === top);
+  if (best.length > 1) {
+    const names = best.map((m) => `${m.entry.name} (${m.entry.id})`).slice(0, 8).join("; ");
+    throw new Error(
+      `Ambiguous app ${JSON.stringify(target)} matches multiple installed apps: ${names}. Ask the user which one, or say which app/browser to use.`,
+    );
+  }
+  return best[0].entry.exec;
+}
+
+/** List installed applications (for the live model to disambiguate by environment). */
+export function listInstalledApps(query = ""): { name: string; id: string; genericName: string; exec: string }[] {
+  const entries = loadDesktopEntries();
+  const qTokens = appTokens(query);
+  const filtered =
+    qTokens.length === 0
+      ? entries
+      : entries.filter((e) => {
+          const meta = new Set([...appTokens(e.name), ...appTokens(e.genericName), ...e.metaTokens]);
+          return qTokens.every((t) => meta.has(t));
+        });
+  return filtered.slice(0, 40).map((e) => ({
+    name: e.name,
+    id: e.id,
+    genericName: e.genericName,
+    exec: [e.exec.cmd, ...e.exec.args].join(" "),
+  }));
+}
+
 export function launchCommand(target: string): { cmd: string; args: string[] } {
   const trimmed = target.trim();
   if (!trimmed) throw new Error("launch target is empty");
   const key = trimmed.toLowerCase();
-  if (APP_COMMANDS[key]) return APP_COMMANDS[key];
-  if (/^https?:\/\//i.test(trimmed)) {
-    return { cmd: "google-chrome", args: ["--new-window", trimmed] };
+  const isUrl = /^https?:\/\//i.test(trimmed);
+  const isDomain = /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(trimmed);
+  if (isUrl || isDomain) {
+    const url = isUrl ? trimmed : `https://${trimmed}`;
+    // Use the desktop's default browser instead of assuming a specific one.
+    return { cmd: "xdg-open", args: [url] };
   }
-  if (/^[\w-]+(\.[\w-]+)+(\/[^\s]*)?$/.test(trimmed)) {
-    return { cmd: "google-chrome", args: ["--new-window", `https://${trimmed}`] };
-  }
-  if (/^[a-z0-9][a-z0-9._-]{0,60}$/i.test(trimmed)) {
+  const installed = resolveDesktopEntry(key);
+  if (installed) return installed;
+  if (/^[a-z0-9][a-z0-9._-]{0,80}$/i.test(trimmed)) {
     return { cmd: "gtk-launch", args: [trimmed] };
   }
   throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
@@ -77,6 +223,10 @@ export interface PortalExecutorOptions {
   doubleClickGapMs?: number;
   /** Number of interpolation steps for drags. */
   dragSteps?: number;
+  /** Visible cursor travel steps for move/click (set 1 to teleport). */
+  moveSteps?: number;
+  /** Delay between cursor travel steps in ms. */
+  moveStepMs?: number;
 }
 
 export class PortalExecutor implements Executor {
@@ -85,6 +235,9 @@ export class PortalExecutor implements Executor {
   private readonly clickHoldMs: number;
   private readonly doubleClickGapMs: number;
   private readonly dragSteps: number;
+  private readonly moveSteps: number;
+  private readonly moveStepMs: number;
+  private lastPointer: { x: number; y: number };
 
   constructor(private readonly portal: PortalSession, opts: PortalExecutorOptions = {}) {
     this.width = opts.logicalWidth || portal.stream.width || 1920;
@@ -92,6 +245,29 @@ export class PortalExecutor implements Executor {
     this.clickHoldMs = opts.clickHoldMs ?? 30;
     this.doubleClickGapMs = opts.doubleClickGapMs ?? 70;
     this.dragSteps = Math.max(2, opts.dragSteps ?? 8);
+    this.moveSteps = Math.max(1, opts.moveSteps ?? 9);
+    this.moveStepMs = Math.max(1, opts.moveStepMs ?? 14);
+    // Start from screen center so the first cursor travel is also visible.
+    this.lastPointer = { x: Math.round(this.width / 2), y: Math.round(this.height / 2) };
+  }
+
+  /** Move the visible cursor along a short interpolated path. */
+  private async glideTo(x: number, y: number, signal?: AbortSignal): Promise<boolean> {
+    const from = this.lastPointer;
+    const dx = x - from.x;
+    const dy = y - from.y;
+    const dist = Math.hypot(dx, dy);
+    const steps = this.moveSteps <= 1 || dist < 3 ? 1 : Math.min(this.moveSteps, Math.max(2, Math.ceil(dist / 55)));
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      const px = Math.round(from.x + dx * t);
+      const py = Math.round(from.y + dy * t);
+      await this.portal.moveAbsolute(px, py);
+      this.lastPointer = { x: px, y: py };
+      if (i < steps && this.moveStepMs > 0) await abortableSleep(this.moveStepMs, signal);
+      if (signal?.aborted) return false;
+    }
+    return true;
   }
 
   /** Map normalized 0..1000 action coordinates to portal logical coordinates. */
@@ -107,7 +283,7 @@ export class PortalExecutor implements Executor {
     if (stop) return stop;
     try {
       const p = this.resolve(nx, ny);
-      await this.portal.moveAbsolute(p.x, p.y);
+      if (!(await this.glideTo(p.x, p.y, signal))) return { ok: false, error: "aborted" };
       return { ok: true, detail: `move -> ${Math.round(p.x)},${Math.round(p.y)}` };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -127,8 +303,8 @@ export class PortalExecutor implements Executor {
     const p = this.resolve(nx, ny);
     let pressed = false;
     try {
-      await this.portal.moveAbsolute(p.x, p.y);
-      await abortableSleep(20, signal);
+      if (!(await this.glideTo(p.x, p.y, signal))) return { ok: false, error: "aborted" };
+      await abortableSleep(35, signal);
       if (signal?.aborted) return { ok: false, error: "aborted" };
       for (let i = 0; i < Math.max(1, count); i += 1) {
         await this.portal.pointerButton(code, 1);
@@ -162,14 +338,17 @@ export class PortalExecutor implements Executor {
     const b = this.resolve(toX, toY);
     let pressed = false;
     try {
-      await this.portal.moveAbsolute(a.x, a.y);
-      await abortableSleep(15, signal);
+      if (!(await this.glideTo(a.x, a.y, signal))) return { ok: false, error: "aborted" };
+      await abortableSleep(30, signal);
       await this.portal.pointerButton(BUTTON_CODE.left, 1);
       pressed = true;
       for (let i = 1; i <= this.dragSteps; i += 1) {
         if (signal?.aborted) return { ok: false, error: "aborted" };
         const t = i / this.dragSteps;
-        await this.portal.moveAbsolute(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        const px = Math.round(a.x + (b.x - a.x) * t);
+        const py = Math.round(a.y + (b.y - a.y) * t);
+        await this.portal.moveAbsolute(px, py);
+        this.lastPointer = { x: px, y: py };
         await abortableSleep(12, signal);
       }
       await this.portal.pointerButton(BUTTON_CODE.left, 0);
@@ -196,8 +375,8 @@ export class PortalExecutor implements Executor {
     try {
       if (nx !== undefined && ny !== undefined) {
         const p = this.resolve(nx, ny);
-        await this.portal.moveAbsolute(p.x, p.y);
-        await abortableSleep(15, signal);
+        if (!(await this.glideTo(p.x, p.y, signal))) return { ok: false, error: "aborted" };
+        await abortableSleep(20, signal);
       }
       if (signal?.aborted) return { ok: false, error: "aborted" };
       // Schema ticks are roughly wheel clicks; GNOME's discrete axis uses the
@@ -259,20 +438,56 @@ export class PortalExecutor implements Executor {
   }
 
   async launch(target: string): Promise<ExecResult> {
-    try {
-      const { cmd, args } = launchCommand(target);
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-        child.once("error", (err) => reject(new Error(`could not launch ${cmd}: ${err.message}`)));
-        child.once("spawn", () => {
-          child.unref();
-          resolve();
-        });
+    return spawnLaunch(target);
+  }
+}
+
+/** Spawn an app/URL without involving the model or desktop portal. */
+export async function spawnLaunch(target: string): Promise<ExecResult> {
+  try {
+    const { cmd, args } = launchCommand(target);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+      child.once("error", (err) => reject(new Error(`could not launch ${cmd}: ${err.message}`)));
+      child.once("spawn", () => {
+        child.unref();
+        resolve();
       });
-      return { ok: true, detail: `launched ${target}` };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
+    });
+    return { ok: true, detail: `launched ${target}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Minimal executor for instant local commands that do not need the desktop
+ * portal. It launches apps/URLs directly and rejects everything else.
+ */
+export class LocalLaunchExecutor implements Executor {
+  async launch(target: string): Promise<ExecResult> {
+    return spawnLaunch(target);
+  }
+  private unsupported(action: string): Promise<ExecResult> {
+    return Promise.resolve({ ok: false, error: `${action} needs desktop control` });
+  }
+  move() {
+    return this.unsupported("move");
+  }
+  click() {
+    return this.unsupported("click");
+  }
+  drag() {
+    return this.unsupported("drag");
+  }
+  scroll() {
+    return this.unsupported("scroll");
+  }
+  type() {
+    return this.unsupported("type");
+  }
+  key() {
+    return this.unsupported("key");
   }
 }
 

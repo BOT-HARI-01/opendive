@@ -1,9 +1,80 @@
 /* Full-screen transparent overlay: activity pill, click halos, model annotations. */
 (() => {
   const layer = document.getElementById("layer");
+  const agentCursor = document.getElementById("agentCursor");
   const pill = document.getElementById("pill");
   const pillDot = document.getElementById("pillDot");
   const pillText = document.getElementById("pillText");
+
+  // Smooth "beacon" agent cursor: an orbit ring with a center dot, an eased
+  // flight path, fading trail dots, and a label that only appears while moving.
+  let curX = 0;
+  let curY = 0;
+  let targetX = 0;
+  let targetY = 0;
+  let cursorShown = false;
+  let rafId = 0;
+  let activeTimer = 0;
+  let lastTrail = 0;
+
+  function setCursorTarget(xNorm, yNorm) {
+    if (!agentCursor) return;
+    targetX = (Math.min(1000, Math.max(0, xNorm)) / 1000) * window.innerWidth;
+    targetY = (Math.min(1000, Math.max(0, yNorm)) / 1000) * window.innerHeight;
+    if (!cursorShown) {
+      cursorShown = true;
+      curX = targetX;
+      curY = targetY;
+      agentCursor.hidden = false;
+      agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
+    }
+    agentCursor.classList.add("active");
+    clearTimeout(activeTimer);
+    activeTimer = setTimeout(() => agentCursor.classList.remove("active"), 1200);
+    if (!rafId) rafId = requestAnimationFrame(tickCursor);
+  }
+
+  function tickCursor(now) {
+    if (!agentCursor || !cursorShown) {
+      rafId = 0;
+      return;
+    }
+    const dx = targetX - curX;
+    const dy = targetY - curY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.4) {
+      curX += dx * 0.24;
+      curY += dy * 0.24;
+      agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
+      if (dist > 18 && now - lastTrail > 42) {
+        lastTrail = now;
+        const dot = document.createElement("div");
+        dot.className = "cursor-trail";
+        dot.style.left = curX + "px";
+        dot.style.top = curY + "px";
+        layer.appendChild(dot);
+        setTimeout(() => dot.remove(), 620);
+      }
+      rafId = requestAnimationFrame(tickCursor);
+      return;
+    }
+    curX = targetX;
+    curY = targetY;
+    agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
+    rafId = 0;
+  }
+
+  function hideAgentCursor() {
+    cursorShown = false;
+    if (agentCursor) {
+      agentCursor.hidden = true;
+      agentCursor.classList.remove("active");
+    }
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
 
   const STATE_LABEL = {
     idle: "",
@@ -55,15 +126,9 @@
     if (!ev || !ev.type) return;
     switch (ev.type) {
       case "status": {
-        const label = Object.prototype.hasOwnProperty.call(STATE_LABEL, ev.state) ? STATE_LABEL[ev.state] : ev.state || "";
-        if (!label) {
-          pill.hidden = true;
-          break;
-        }
-        pill.hidden = false;
-        pill.className = "pill " + ev.state;
-        pillDot.className = "pill-dot";
-        pillText.textContent = ev.detail && (ev.state === "waiting_for_user" || ev.state === "error") ? ev.detail : label;
+        // The compact dynamic island is the only status surface; keep the
+        // full-screen overlay clean except for the agent cursor and marks.
+        pill.hidden = true;
         break;
       }
       case "annotate":
@@ -71,6 +136,24 @@
         break;
       case "halo":
         addHalo(ev.x, ev.y, ev.ok);
+        break;
+      case "agent-pointer": {
+        if (typeof ev.x !== "number" || typeof ev.y !== "number") break;
+        setCursorTarget(ev.x, ev.y);
+        if (ev.click) {
+          const x = Math.min(1000, Math.max(0, ev.x));
+          const y = Math.min(1000, Math.max(0, ev.y));
+          const pulse = document.createElement("div");
+          pulse.className = "halo";
+          pulse.style.left = x / 10 + "vw";
+          pulse.style.top = y / 10 + "vh";
+          layer.appendChild(pulse);
+          setTimeout(() => pulse.remove(), 950);
+        }
+        break;
+      }
+      case "agent-pointer-hide":
+        hideAgentCursor();
         break;
       case "clear":
         clearLayer();

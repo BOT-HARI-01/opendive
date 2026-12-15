@@ -17,6 +17,106 @@ body {
   overflow: hidden;
 }
 
+.agent-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 20;
+  will-change: transform;
+}
+
+.agent-cursor[hidden] {
+  display: none;
+}
+
+/* Rounded lime skid pointer, shaped like a soft arrow wedge with a dark rim. */
+.agent-cursor .cursor-arrow {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 40px;
+  height: 44px;
+  overflow: visible;
+  transform-origin: 6px 5px;
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 9px rgba(200, 255, 77, 0.5));
+  animation: cursorIdle 2.6s ease-in-out infinite;
+}
+
+@keyframes cursorIdle {
+  0%,
+  100% {
+    transform: rotate(-3deg) translateY(0);
+  }
+  50% {
+    transform: rotate(2deg) translateY(-1.5px);
+  }
+}
+
+.agent-cursor.active .cursor-arrow {
+  animation: cursorSkid 0.38s cubic-bezier(0.2, 0.85, 0.25, 1) both, cursorIdle 2.6s ease-in-out 0.38s infinite;
+}
+
+@keyframes cursorSkid {
+  0% {
+    transform: translate(-9px, 3px) rotate(-22deg) scale(1.04, 0.96);
+  }
+  55% {
+    transform: translate(2px, -2px) rotate(9deg) scale(0.97, 1.04);
+  }
+  100% {
+    transform: translate(0, 0) rotate(-3deg) scale(1);
+  }
+}
+
+.agent-cursor .tag {
+  position: absolute;
+  left: 22px;
+  top: 26px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #0b0b0b;
+  border: 1px solid #c8ff4d;
+  color: #c8ff4d;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.agent-cursor.active .tag {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.cursor-trail {
+  position: fixed;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: #c8ff4d;
+  pointer-events: none;
+  animation: trailFade 0.55s ease-out forwards;
+}
+
+@keyframes trailFade {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.25);
+  }
+}
+
 .pill {
   position: fixed;
   top: 112px;

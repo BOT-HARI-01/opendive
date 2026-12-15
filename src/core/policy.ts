@@ -59,28 +59,38 @@ export interface LocalCommandResult {
   summary: string;
 }
 
-const APP_ALIASES: Record<string, string> = {
-  "google chrome": "chrome",
-  chrome: "chrome",
-  browser: "chrome",
-  terminal: "terminal",
-  files: "files",
-  filemanager: "files",
-  nautilus: "files",
-  "text editor": "text editor",
-  texteditor: "text editor",
-  notepad: "text editor",
-  calculator: "calculator",
-  settings: "settings",
-};
+/** Normalize spoken phrasing for local matching. */
+function spokenTarget(input: string): string {
+  return input
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/[.!?,;:]+$/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .replace(/^(?:hey\s+|ok(?:ay)?\s+)?opendive[,!.\s]+/, "")
+    .replace(/^(?:can you |could you |would you |will you )/, "")
+    .replace(/^please[, ]+/, "")
+    .replace(/[, ]+please$/, "")
+    .replace(/^(?:the|my)\s+/, "")
+    .replace(/\s+(?:app|application)$/, "")
+    .trim();
+}
 
 /**
  * Instant local commands that skip the model entirely. Only exact,
  * unambiguous commands are matched; everything else goes to the actor.
  */
 export function parseLocalCommand(input: string): LocalCommandResult | null {
-  const raw = input.trim();
+  let raw = input.trim();
   if (!raw) return null;
+  // ASR can repeat a short command ("Open WhatsApp. Open WhatsApp."). Collapse
+  // identical consecutive "open ..." sentences to the first one.
+  const parts = raw.split(/[.!?]+/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1 && parts.every((p) => /^open\s+/i.test(p))) {
+    const targets = parts.map((p) => p.replace(/^open\s+/i, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
+    if (targets.every((t) => t === targets[0])) raw = parts[0];
+  }
 
   let m = /^type\s+([\s\S]+)$/i.exec(raw);
   if (m) {
@@ -104,15 +114,24 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     if (keys.length > 0) return { action: { type: "key", keys }, summary: `Pressed ${keys.join("+")}.` };
   }
 
-  m = /^open\s+([\s\S]+)$/i.exec(raw);
+  const openRaw = raw
+    .replace(/^(?:hey\s+|ok(?:ay)?\s+)?opendive[,!.\s]+/i, "")
+    .replace(/^(?:can you |could you |would you |will you )/i, "")
+    .replace(/^please[, ]+/i, "")
+    .trim();
+  m = /^open\s+([\s\S]+)$/i.exec(openRaw);
   if (m) {
-    const rawTarget = m[1].trim();
-    const lower = rawTarget.toLowerCase();
+    const rawTarget = m[1].trim().replace(/^["'`]+|["'`]+$/g, "").replace(/[.!?,;:]+$/g, "").trim();
+    const lower = spokenTarget(m[1]);
     if (/^https?:\/\//i.test(rawTarget) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(rawTarget)) {
       return { action: { type: "launch", target: rawTarget }, summary: `Opened ${rawTarget}.` };
     }
-    if (APP_ALIASES[lower]) {
-      return { action: { type: "launch", target: APP_ALIASES[lower] }, summary: `Opened ${APP_ALIASES[lower]}.` };
+    // Any simple app name is attempted locally. The platform launcher resolves
+    // it against installed desktop entries instead of a growing hardcoded map.
+    // Compound requests ("open X and do Y") still go to the model.
+    const compound = /\b(and|then|to|with|for|in|on|at|from|search|find|play|type|click|send|write|tell|show|scroll|press|delete|buy|pay)\b/i;
+    if (/^[a-z0-9][a-z0-9 ._'-]{0,60}$/i.test(lower) && !compound.test(lower)) {
+      return { action: { type: "launch", target: lower }, summary: `Opened ${lower}.` };
     }
   }
 

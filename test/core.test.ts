@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vm from "node:vm";
 import { extractJpegs, FrameBus, GstPipeWireCapture } from "../src/platform/capture";
 import { PortalExecutor, VirtualExecutor, launchCommand } from "../src/platform/injector";
 import { nativeLaunchCommand, resolveNativePoint } from "../src/platform/native";
@@ -128,15 +131,29 @@ test("capture: GstPipeWireCapture pipeline args", () => {
 });
 
 test("injector: launch mapping + coordinate resolution", () => {
-  assert.equal(launchCommand("chrome").cmd, "google-chrome");
-  assert.deepEqual(launchCommand("https://example.com").args, ["--new-window", "https://example.com"]);
-  assert.deepEqual(launchCommand("example.com").args, ["--new-window", "https://example.com"]);
-  assert.equal(launchCommand("gnome-calculator").cmd, "gtk-launch");
+  // URLs use the desktop's default handler instead of a hardcoded browser.
+  assert.deepEqual(launchCommand("https://example.com"), { cmd: "xdg-open", args: ["https://example.com"] });
+  assert.deepEqual(launchCommand("example.com"), { cmd: "xdg-open", args: ["https://example.com"] });
+  assert.equal(launchCommand("some-uninstalled-app-id").cmd, "gtk-launch");
   assert.throws(() => launchCommand("rm -rf /"));
   const fakePortal = { stream: { width: 1920, height: 1080 } } as any;
   const exec = new PortalExecutor(fakePortal);
   assert.deepEqual(exec.resolve(500, 500), { x: 960, y: 540 });
   assert.deepEqual(exec.resolve(2000, -50), { x: 1920, y: 0 });
+});
+
+test("renderer scripts: bar, overlay, and landing page parse without syntax errors", () => {
+  const files = [
+    "../../src/electron/renderer/bar.js",
+    "../../src/electron/renderer/overlay.js",
+    "../../src/electron/renderer/settings.js",
+    "../../site/assets/main.js",
+  ];
+  for (const rel of files) {
+    const file = path.resolve(__dirname, rel);
+    const source = fs.readFileSync(file, "utf8");
+    assert.doesNotThrow(() => new vm.Script(source, { filename: file }), `${rel} should parse`);
+  }
 });
 
 test("native: coordinate mapping and cross-platform launch commands", () => {
@@ -168,6 +185,15 @@ test("policy: confirmation rules + local commands", () => {
   assert.deepEqual(parseLocalCommand("open chrome")?.action, { type: "launch", target: "chrome" });
   assert.deepEqual(parseLocalCommand("open https://example.com")?.action, { type: "launch", target: "https://example.com" });
   assert.deepEqual(parseLocalCommand("open example.com")?.action, { type: "launch", target: "example.com" });
+  // Voice transcripts often include punctuation, filler words, or mixed case.
+  assert.deepEqual(parseLocalCommand("Open Calculator.")?.action, { type: "launch", target: "calculator" });
+  assert.deepEqual(parseLocalCommand("Hey Opendive, can you open Calculator please?")?.action, { type: "launch", target: "calculator" });
+  assert.deepEqual(parseLocalCommand("open the calculator")?.action, { type: "launch", target: "calculator" });
+  // Unknown app names still resolve locally against installed desktop entries.
+  assert.deepEqual(parseLocalCommand("open spotify")?.action, { type: "launch", target: "spotify" });
+  assert.equal(parseLocalCommand("open calculator and press 2"), null);
+  const calc = launchCommand("calculator");
+  assert.ok(calc.cmd.length > 0);
   assert.deepEqual(parseLocalCommand("press ctrl + l")?.action, { type: "key", keys: ["ctrl", "l"] });
   assert.deepEqual(parseLocalCommand("scroll down 5")?.action, { type: "scroll", dy: 5 });
   assert.equal(parseLocalCommand("find the settings page and enable dark mode"), null);
@@ -246,6 +272,25 @@ test("session: confirmation denial feeds back and stops after 3 denials", async 
   assert.equal(ui.confirms.length, 3);
   assert.equal(executor.actions.length, 1); // only the type action ran
   assert.ok(result.history.some((h) => h.error === "denied by user"));
+});
+
+test("session: three identical clicks in a row stop as stuck", async () => {
+  const frames = new CountingFrames();
+  const actor = new ScriptedActor([
+    { type: "click", x: 10, y: 20 },
+    { type: "click", x: 10, y: 20 },
+    { type: "click", x: 10, y: 20 },
+    { type: "done" },
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi();
+  const session = new AgentSession({ actor, executor, frames, ui, confirm: false, localCommands: false, settleMs: 0 });
+  const result = await session.run("click the button");
+  assert.equal(result.ok, false);
+  assert.equal(result.decision, "error");
+  assert.match(result.reason, /repeated/);
+  assert.equal(executor.actions.length, 2);
+  assert.match(ui.dones.at(-1) || "", /same click was repeated/);
 });
 
 test("session: approval allows the gated action", async () => {
