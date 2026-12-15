@@ -382,10 +382,21 @@ function createWindows(): void {
   overlay.setAlwaysOnTop(true, "screen-saver");
   overlay.setIgnoreMouseEvents(true);
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  const fitOverlayToScreen = () => {
+    if (!overlay || overlay.isDestroyed()) return;
+    // Some XWayland window managers clamp non-fullscreen windows to the
+    // work area (excluding panel and dock). The cursor overlay must cover the
+    // full logical desktop so 0-1000 coordinates match portal input 1:1.
+    const full = screen.getPrimaryDisplay().bounds;
+    overlay.setBounds({ x: full.x, y: full.y, width: full.width, height: full.height });
+    overlay.setFullScreen(true);
+  };
   overlay.once("ready-to-show", () => {
+    fitOverlayToScreen();
     if (!taskHidesUi) overlay?.showInactive();
   });
   overlay.webContents.once("did-finish-load", () => {
+    fitOverlayToScreen();
     if (!taskHidesUi) overlay?.showInactive();
   });
   void overlay.loadFile(path.join(rendererDir, "overlay.html"));
