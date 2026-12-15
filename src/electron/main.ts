@@ -30,6 +30,7 @@ import type { Action, ActionRecord, Actor, AgentUiState, ExecResult, Executor, F
 // XWayland keeps transparent always-on-top overlays, positioning and
 // click-through predictable on GNOME Wayland.
 app.commandLine.appendSwitch("ozone-platform", "x11");
+app.commandLine.appendSwitch("class", "Opendive");
 // Software compositing avoids GPU process crashes under XWayland on this laptop.
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("disable-gpu");
@@ -48,6 +49,7 @@ app.on("second-instance", () => {
 
 const cfg = loadConfig();
 app.setName("Opendive");
+app.setDesktopName("opendive.desktop");
 app.setAppUserModelId("io.github.bot-hari-01.opendive");
 
 function appVersion(): string {
