@@ -27,6 +27,14 @@ public class OpendiveNativeInput {
     return input;
   }
 
+  static INPUT VkInput(ushort vk, uint flags) {
+    INPUT input = new INPUT();
+    input.type = 1;
+    input.U.ki.wVk = vk;
+    input.U.ki.dwFlags = flags;
+    return input;
+  }
+
   public static void TypeUnicode(string text) {
     foreach (char ch in text) {
       ushort code = (ushort)ch;
@@ -42,10 +50,10 @@ public class OpendiveNativeInput {
   public static void KeyChord(ushort[] mods, ushort vk) {
     INPUT[] inputs = new INPUT[mods.Length * 2 + 2];
     int i = 0;
-    foreach (ushort m in mods) inputs[i++] = KeyInput(m, 0);
-    inputs[i++] = KeyInput(vk, 0);
-    inputs[i++] = KeyInput(vk, 0x0002);
-    for (int j = mods.Length - 1; j >= 0; j--) inputs[i++] = KeyInput(mods[j], 0x0002);
+    foreach (ushort m in mods) inputs[i++] = VkInput(m, 0);
+    inputs[i++] = VkInput(vk, 0);
+    inputs[i++] = VkInput(vk, 0x0002);
+    for (int j = mods.Length - 1; j >= 0; j--) inputs[i++] = VkInput(mods[j], 0x0002);
     if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == 0)
       throw new Exception("Windows blocked keyboard input.");
   }
@@ -207,9 +215,14 @@ if ($Stream) {
   while ($null -ne ($line = [Console]::In.ReadLine())) {
     $trim = $line.Trim()
     if ($trim -eq "") { continue }
-    $parts = $trim.Split(" ", 2)
-    $id = $parts[0]
-    $b64 = if ($parts.Length -gt 1) { $parts[1] } else { "" }
+    $space = $trim.IndexOf(" ")
+    if ($space -lt 0) {
+      $id = $trim
+      $b64 = ""
+    } else {
+      $id = $trim.Substring(0, $space)
+      $b64 = $trim.Substring($space + 1)
+    }
     [Console]::Out.WriteLine((Handle-Payload $b64 $id))
     [Console]::Out.Flush()
   }

@@ -10,7 +10,6 @@
  * core/session.ts (observe -> decide -> gate -> execute).
  */
 import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, screen } from "electron";
-import { autoUpdater } from "electron-updater";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
@@ -170,6 +169,18 @@ type UpdateState = {
   message?: string;
 };
 let updateState: UpdateState = { status: "idle", message: "Not checked yet." };
+let autoUpdaterInstance: any = null;
+
+function getAutoUpdater(): any {
+  if (!app.isPackaged) return null;
+  if (!autoUpdaterInstance) {
+    // Lazy require: accessing electron-updater before packaging rejects the
+    // placeholder development version "0.0" as invalid semver.
+    const mod = require("electron-updater");
+    autoUpdaterInstance = mod.autoUpdater;
+  }
+  return autoUpdaterInstance;
+}
 
 const SETTINGS_FILE = path.join(cfg.configDir, "settings.json");
 const KEYS_FILE = path.join(cfg.configDir, "keys.json");
@@ -1708,23 +1719,28 @@ function setUpdateState(next: Partial<UpdateState>): void {
 }
 
 function setupUpdater(): void {
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on("checking-for-update", () => setUpdateState({ status: "checking", message: "Checking for updates..." }));
-  autoUpdater.on("update-available", (info) =>
+  const updater = getAutoUpdater();
+  if (!updater) {
+    setUpdateState({ status: "unsupported", message: "Running from source. Packaged builds check GitHub Releases automatically." });
+    return;
+  }
+  updater.autoDownload = false;
+  updater.autoInstallOnAppQuit = true;
+  updater.on("checking-for-update", () => setUpdateState({ status: "checking", message: "Checking for updates..." }));
+  updater.on("update-available", (info: any) =>
     setUpdateState({ status: "available", version: info.version, message: `Version ${info.version} is available.` }),
   );
-  autoUpdater.on("update-not-available", () =>
+  updater.on("update-not-available", () =>
     setUpdateState({ status: "not-available", message: "You are on the latest version." }),
   );
-  autoUpdater.on("download-progress", (p) =>
+  updater.on("download-progress", (p: any) =>
     setUpdateState({ status: "downloading", percent: Math.round(p.percent), message: `Downloading update ${Math.round(p.percent)}%` }),
   );
-  autoUpdater.on("update-downloaded", (info) =>
+  updater.on("update-downloaded", (info: any) =>
     setUpdateState({ status: "downloaded", version: info.version, percent: 100, message: "Update downloaded. Install and restart to apply." }),
   );
-  autoUpdater.on("error", (err) =>
-    setUpdateState({ status: "error", message: `Update check failed: ${String((err as Error)?.message || err).slice(0, 200)}` }),
+  updater.on("error", (err: any) =>
+    setUpdateState({ status: "error", message: `Update check failed: ${String(err?.message || err).slice(0, 200)}` }),
   );
 }
 
@@ -1736,8 +1752,10 @@ async function checkForUpdates(silent = false): Promise<void> {
   if (updateState.status === "checking" || updateState.status === "downloading") return;
   if (silent && updateState.status === "not-available") return;
   try {
+    const updater = getAutoUpdater();
+    if (!updater) return;
     setUpdateState({ status: "checking", message: "Checking for updates..." });
-    await autoUpdater.checkForUpdates();
+    await updater.checkForUpdates();
   } catch (err) {
     setUpdateState({ status: "error", message: `Update check failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
   }
@@ -1905,8 +1923,10 @@ function registerIpc(): void {
   ipcMain.handle("opendive:update-download", async () => {
     if (updateState.status !== "available") return { ...updateState, currentVersion: appVersion() };
     try {
+      const updater = getAutoUpdater();
+      if (!updater) return { ...updateState, currentVersion: appVersion() };
       setUpdateState({ status: "downloading", percent: 0, message: "Starting download..." });
-      await autoUpdater.downloadUpdate();
+      await updater.downloadUpdate();
     } catch (err) {
       setUpdateState({ status: "error", message: `Download failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
     }
@@ -1919,7 +1939,7 @@ function registerIpc(): void {
     setImmediate(() => {
       quitting = true;
       cleanupLive();
-      autoUpdater.quitAndInstall(false, true);
+      getAutoUpdater()?.quitAndInstall(false, true);
     });
     return true;
   });
