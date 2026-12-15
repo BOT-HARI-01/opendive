@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://bot-hari-01.github.io/opendive/sitemap.xml

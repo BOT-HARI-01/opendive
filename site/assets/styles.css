@@ -712,6 +712,33 @@ h1, h2, h3, h4, p {
   font-size: 13px;
 }
 
+/* FAQ */
+.faq-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.faq-item {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 22px;
+}
+
+.faq-item h3 {
+  font-family: var(--font-display);
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.faq-item p {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0;
+}
+
 /* Quick start */
 .start-grid {
   display: grid;
@@ -1015,6 +1042,9 @@ h1, h2, h3, h4, p {
   }
   .hero-product {
     min-height: 290px;
+  }
+  .faq-grid {
+    grid-template-columns: 1fr;
   }
   .steps,
   .providers {

@@ -1,6 +1,13 @@
 # Opendive
 
-A real-time voice and screen agent for the desktop, built with **TypeScript, Node.js, and Electron**. **GNOME Wayland** on Ubuntu 24.04 is the validated backend. Automated macOS and Windows builds are available from GitHub Releases and the landing page.
+[![License: MIT](https://img.shields.io/badge/license-MIT-c8ff4d?style=flat-square)](./LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/BOT-HARI-01/opendive?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-0a0a0a?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases/latest)
+
+**Opendive is an open-source, cross-platform computer-use agent for the desktop.** It is a
+real-time voice and screen agent built with **TypeScript, Node.js, and Electron**. **GNOME
+Wayland** on Ubuntu 24.04 is the validated backend; automated macOS and Windows builds are
+experimental and unsigned.
 
 Opendive listens continuously, watches changed screen frames at native resolution, and acts through the XDG desktop portals. A compact dynamic-island control bar stays on top, a lime beacon cursor shows where actions happen, and a glass settings panel manages providers, keys, voice, capture, and the day session.
 
@@ -8,6 +15,27 @@ Opendive listens continuously, watches changed screen frames at native resolutio
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website and downloads: <https://bot-hari-01.github.io/opendive/>
 - Releases: <https://github.com/BOT-HARI-01/opendive/releases/latest>
+
+## FAQ
+
+**What is Opendive?**  
+An open-source computer-use agent for the desktop. It hears a spoken or typed request, looks
+at your screen, and performs actions with native mouse and keyboard input. It is a
+self-hosted, TypeScript-based alternative to cloud-only computer-use demos such as Skydive.
+
+**Is it free?**  
+Yes. MIT licensed with source on GitHub. You bring your own model provider key; local
+Whisper speech-to-text is optional and free.
+
+**Which realtime providers work?**  
+Gemini Live (default, `gemini-4-live`), OpenAI Realtime (`gpt-realtime-2.1`), and OpenRouter
+realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live
+key is configured.
+
+**Which platforms are supported?**  
+Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental
+and unsigned. The landing page and GitHub Releases ship AppImage, dmg, and Windows setup
+assets from one codebase.
 
 ## Architecture
 
