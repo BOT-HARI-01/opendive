@@ -564,6 +564,35 @@ h1, h2, h3, h4, p {
   color: var(--muted);
 }
 
+/* Sub pages */
+.sub-hero {
+  padding: 92px 0 72px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sub-hero h1 {
+  font-family: var(--font-display);
+  font-size: clamp(40px, 6vw, 76px);
+  line-height: 1.0;
+  letter-spacing: -0.045em;
+  font-weight: 800;
+  max-width: 900px;
+  margin-bottom: 22px;
+}
+
+.sub-hero .lead {
+  max-width: 660px;
+  font-size: clamp(16px, 1.6vw, 19px);
+  line-height: 1.6;
+}
+
+.sub-actions {
+  margin-top: 28px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /* Sections */
 .section {
   padding: 88px 0;

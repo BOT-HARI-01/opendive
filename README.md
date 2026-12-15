@@ -4,7 +4,7 @@
 [![Latest release](https://img.shields.io/github/v/release/BOT-HARI-01/opendive?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases/latest)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-0a0a0a?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases/latest)
 
-**Opendive is an open-source, cross-platform computer-use agent for the desktop.** It is a
+**Opendive is an open-source Skydive alternative and cross-platform computer-use agent for the desktop.** It is a
 real-time voice and screen agent built with **TypeScript, Node.js, and Electron**. **GNOME
 Wayland** on Ubuntu 24.04 is the validated backend; automated macOS and Windows builds are
 experimental and unsigned.
@@ -14,18 +14,39 @@ Opendive listens continuously, watches changed screen frames at native resolutio
 - Publisher: `BOT-HARI-01` | Version: `0.2.0` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website and downloads: <https://bot-hari-01.github.io/opendive/>
+- Skydive alternative comparison: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
 - Releases: <https://github.com/BOT-HARI-01/opendive/releases/latest>
 
 ## FAQ
 
 **What is Opendive?**  
-An open-source computer-use agent for the desktop. It hears a spoken or typed request, looks
-at your screen, and performs actions with native mouse and keyboard input. It is a
-self-hosted, TypeScript-based alternative to cloud-only computer-use demos such as Skydive.
+An open-source Skydive alternative and computer-use agent for the desktop. It hears a spoken
+or typed request, looks at your screen, and performs actions with native mouse and keyboard
+input. It is a self-hosted, TypeScript-based alternative to closed computer-use apps such as
+OpenAI Skydive. See the [Skydive alternative comparison](https://bot-hari-01.github.io/opendive/skydive-alternative/).
 
 **Is it free?**  
 Yes. MIT licensed with source on GitHub. You bring your own model provider key; local
 Whisper speech-to-text is optional and free.
+
+## Opendive as a Skydive alternative
+
+Opendive is an open-source Skydive alternative for Linux, Windows, and macOS.
+
+- **Open source:** MIT licensed. All source code is on GitHub.
+- **Model choice:** Gemini Live (`gemini-4-live`), OpenAI Realtime (`gpt-realtime-2.1`), or
+  OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text
+  when no live key is set.
+- **Native Linux path:** XDG ScreenCast and RemoteDesktop portals on GNOME Wayland. No root,
+  no `/dev/uinput`, no `ydotool`, no Python bridge.
+- **Cross-platform builds:** Linux AppImage is validated; macOS dmg and Windows setup builds
+  are experimental and unsigned.
+- **Visible control:** approval gate for consequential actions, lime beacon cursor, and no
+  hidden shell.
+- **Local-first:** keys and settings live in `~/.config/opendive` with owner-only
+  permissions.
+
+Comparison page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
 
 **Which realtime providers work?**  
 Gemini Live (default, `gemini-4-live`), OpenAI Realtime (`gpt-realtime-2.1`), and OpenRouter
