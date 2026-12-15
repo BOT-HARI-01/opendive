@@ -448,10 +448,14 @@ export async function spawnLaunch(target: string): Promise<ExecResult> {
   try {
     // Linux resolves installed desktop entries; macOS and Windows use their
     // native open/start commands instead of Linux gtk-launch or xdg-open.
-    const { cmd, args } =
+    const command =
       process.platform === "darwin" || process.platform === "win32"
-        ? nativeLaunchCommand(process.platform, target)
+        ? (() => {
+            const native = nativeLaunchCommand(process.platform, target);
+            return { cmd: native.bin, args: native.args };
+          })()
         : launchCommand(target);
+    const { cmd, args } = command;
     await new Promise<void>((resolve, reject) => {
       const child = spawn(cmd, args, { stdio: "ignore", detached: true });
       child.once("error", (err) => reject(new Error(`could not launch ${cmd}: ${err.message}`)));
