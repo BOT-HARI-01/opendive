@@ -9,6 +9,7 @@
  * desktop session on Windows. Linux uses PortalExecutor instead.
  */
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExecResult, Executor, MouseButton } from "../types";
@@ -50,6 +51,7 @@ export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): 
 
   if (platform === "darwin") {
     if (url) return { bin: "open", args: [url] };
+    if (/\.app$/i.test(trimmed) && fs.existsSync(trimmed)) return { bin: "open", args: [trimmed] };
     const apps: Record<string, string> = {
       chrome: "Google Chrome",
       "google-chrome": "Google Chrome",
@@ -64,12 +66,13 @@ export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): 
       settings: "System Settings",
     };
     if (apps[lower]) return { bin: "open", args: ["-a", apps[lower]] };
-    if (/^[a-z0-9][a-z0-9 ._-]{0,50}$/i.test(trimmed)) return { bin: "open", args: ["-a", trimmed] };
+    if (/^[a-z0-9][a-z0-9 ._()+-]{0,80}$/i.test(trimmed)) return { bin: "open", args: ["-a", trimmed] };
     throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
   }
 
   if (platform === "win32") {
     if (url) return { bin: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
+    if (/\.lnk$/i.test(trimmed) && fs.existsSync(trimmed)) return { bin: "cmd", args: ["/c", "start", "", trimmed] };
     const apps: Record<string, string> = {
       chrome: "chrome",
       "google-chrome": "chrome",
@@ -84,7 +87,7 @@ export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): 
       settings: "ms-settings:",
     };
     if (apps[lower]) return { bin: "cmd", args: ["/c", "start", "", apps[lower]] };
-    if (/^[a-z0-9][a-z0-9._-]{0,50}$/i.test(trimmed)) return { bin: "cmd", args: ["/c", "start", "", trimmed] };
+    if (/^[a-z0-9][a-z0-9 ._()+'-]{0,80}$/i.test(trimmed)) return { bin: "cmd", args: ["/c", "start", "", trimmed] };
     throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
   }
 

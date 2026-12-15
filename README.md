@@ -112,10 +112,11 @@ The earlier `AgentSession` remains for CLI runs, dry runs, and environments with
 
 | Component | Linux (validated) | macOS / Windows |
 |---|---|---|
-| Capture | XDG ScreenCast v5 + PipeWire + GStreamer at native 1920x1080, 4 fps | Electron `desktopCapturer` (experimental) |
+| Capture | XDG ScreenCast v5 + PipeWire + GStreamer at native 1920x1080, 4 fps | Electron `desktopCapturer` at physical display pixels (experimental) |
 | Input | XDG RemoteDesktop v2 `Notify*` through D-Bus | JXA / PowerShell native helpers (experimental) |
-| Live provider | Gemini Live default; OpenAI Realtime and OpenRouter supported | Same, when configured |
-| Speech | Local Whisper server; DeepSeek/NIM fallback; ffmpeg VAD | Experimental native path uses same voice stack where available |
+| Live provider | Gemini Live default; OpenAI Realtime and OpenRouter supported | Same live tools through `NativeExecutor` (experimental) |
+| Speech | Local Whisper server; DeepSeek/NIM fallback; ffmpeg VAD | Renderer WebAudio microphone streaming into the same live provider |
+| App launch | Installed desktop entries + `xdg-open` default handler | `cmd /c start` on Windows, `open` on macOS, `.lnk` and `.app` paths supported; installed app listing scans Start Menu and `/Applications` |
 | Shell UI | Electron 45 with XWayland (`--ozone-platform=x11`), dynamic island, overlay cursor, glass settings | Same Electron UI; native permissions required |
 
 First live run on GNOME: the portal dialog opens once. Pick the screen, turn **Allow Remote Interaction** ON (off by default), and click **Share**. Opendive saves the single-use restore token in `~/.config/opendive/portal-session.json` (mode `0600`) only when pointer and keyboard are granted.

@@ -35,6 +35,73 @@
   let focusInside = false;
   let collapseTimer = 0;
   let resizeGuardUntil = 0;
+  let rendererMicStream = null;
+  let rendererAudioCtx = null;
+  let rendererProcessor = null;
+  let rendererSource = null;
+  let rendererGain = null;
+
+  async function startRendererMic() {
+    if (rendererAudioCtx || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
+      let ctx;
+      try {
+        ctx = new AudioContext({ sampleRate: 16000 });
+      } catch {
+        ctx = new AudioContext();
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(1024, 1, 1);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const ratio = ctx.sampleRate / 16000;
+      processor.onaudioprocess = (event) => {
+        if (!rendererAudioCtx) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const outLen = Math.max(1, Math.round(input.length / ratio));
+        const pcm = new Int16Array(outLen);
+        for (let i = 0; i < outLen; i += 1) {
+          const idx = Math.min(input.length - 1, Math.round(i * ratio));
+          const s = Math.max(-1, Math.min(1, input[idx]));
+          pcm[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+        }
+        window.opendive.audioChunk(pcm.buffer);
+      };
+      source.connect(processor);
+      processor.connect(gain);
+      gain.connect(ctx.destination);
+      await ctx.resume();
+      rendererMicStream = stream;
+      rendererAudioCtx = ctx;
+      rendererProcessor = processor;
+      rendererSource = source;
+      rendererGain = gain;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[bar] mic", message);
+      window.opendive.audioError?.(message);
+    }
+  }
+
+  function stopRendererMic() {
+    try {
+      rendererProcessor?.disconnect();
+      rendererSource?.disconnect();
+      rendererGain?.disconnect();
+      rendererAudioCtx?.close();
+      rendererMicStream?.getTracks().forEach((track) => track.stop());
+    } catch {
+      /* ignore */
+    }
+    rendererMicStream = null;
+    rendererAudioCtx = null;
+    rendererProcessor = null;
+    rendererSource = null;
+    rendererGain = null;
+  }
 
   const STATE_TEXT = {
     idle: "Ready",
@@ -294,6 +361,7 @@
     applyExpanded();
   });
 
+  window.addEventListener("beforeunload", () => stopRendererMic());
   window.opendive.onEvent((ev) => {
     if (!ev || !ev.type) return;
     switch (ev.type) {
@@ -439,6 +507,10 @@
           showToast("Some global shortcuts are unavailable here - use the island buttons.", 5000);
         }
         break;
+      case "live-mic":
+        if (ev.active) void startRendererMic();
+        else stopRendererMic();
+        break;
       case "appearance":
         if (typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
         break;
@@ -462,6 +534,7 @@
         }
         if (info.liveConfigured) {
           setState("idle", `Live ready - ${info.liveLabel}`);
+          if (info.liveRendererMic && info.liveActive) void startRendererMic();
         } else if (!info.voiceConfigured) {
           micBtn.disabled = true;
           setState("idle", info.actorConfigured ? `Ready - ${info.provider}:${info.model}` : "Add GEMINI_API_KEY for live voice + screen");

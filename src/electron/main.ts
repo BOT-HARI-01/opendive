@@ -81,8 +81,13 @@ let voiceRestartTimer: NodeJS.Timeout | null = null;
 let liveBackend: LiveBackend | null = null;
 let livePortal: PortalSession | null = null;
 let liveCapture: GstPipeWireCapture | null = null;
-let liveBus: FrameBus | null = null;
-let liveExecutor: PortalExecutor | null = null;
+interface LiveFrameSource {
+  latest(): Frame | null;
+  waitForNext(afterId: number | null, timeoutMs?: number): Promise<Frame | null>;
+}
+let liveBus: LiveFrameSource | null = null;
+let liveNativeFrames: DesktopCapturerFrames | null = null;
+let liveExecutor: Executor | null = null;
 let liveMic: RawMicStream | null = null;
 let liveAbort: AbortController | null = null;
 let liveRestartTimer: NodeJS.Timeout | null = null;
@@ -1149,11 +1154,20 @@ function liveApiKey(): string {
 }
 
 function pointOnBar(nx: number, ny: number): boolean {
-  if (!bar || bar.isDestroyed() || !livePortal) return false;
-  const sw = livePortal.stream.width || cfg.captureWidth;
-  const sh = livePortal.stream.height || cfg.captureHeight;
-  const x = (nx / 1000) * sw;
-  const y = (ny / 1000) * sh;
+  if (!bar || bar.isDestroyed()) return false;
+  let x: number;
+  let y: number;
+  if (livePortal) {
+    const sw = livePortal.stream.width || cfg.captureWidth;
+    const sh = livePortal.stream.height || cfg.captureHeight;
+    x = (nx / 1000) * sw;
+    y = (ny / 1000) * sh;
+  } else {
+    const display = screen.getPrimaryDisplay();
+    const b = display.bounds;
+    x = b.x + (nx / 1000) * b.width;
+    y = b.y + (ny / 1000) * b.height;
+  }
   const b = bar.getBounds();
   return x >= b.x - 8 && x <= b.x + b.width + 8 && y >= b.y - 8 && y <= b.y + b.height + 8;
 }
@@ -1453,7 +1467,7 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
   }
 }
 
-async function liveFrameLoop(bus: FrameBus, backend: LiveBackend, signal: AbortSignal): Promise<void> {
+async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal: AbortSignal): Promise<void> {
   let lastId = bus.latest()?.id ?? 0;
   let lastJpeg: Buffer | null = null;
   let lastSent = 0;
@@ -1488,6 +1502,9 @@ function cleanupLive(): void {
   const mic = liveMic;
   liveMic = null;
   mic?.stop();
+  const native = liveNativeFrames;
+  liveNativeFrames = null;
+  native?.stop();
   const cap = liveCapture;
   liveCapture = null;
   if (cap) void cap.stop().catch(() => {});
@@ -1498,6 +1515,7 @@ function cleanupLive(): void {
   liveBus = null;
   liveAbort = null;
   liveAgentText = "";
+  if (process.platform !== "linux") sendBar({ type: "live-mic", active: false });
   sendOverlay({ type: "agent-pointer-hide" });
 }
 
@@ -1510,46 +1528,70 @@ async function startLiveSession(): Promise<void> {
   liveReady = false;
   console.error("[live] starting", cfg.liveProvider, liveModelName());
   try {
-    const saved = loadPortalState(cfg.configDir);
-    const portal = await PortalSession.open({
-      persist: true,
-      restoreToken: saved.restoreToken,
-      cursorMode: "embedded",
-      requireInput: true,
-      onStage: (stage) => console.error("[live portal]", stage),
-    });
-    if (abort.signal.aborted || voicePaused) {
-      await portal.close().catch(() => {});
-      return;
+    let bus: LiveFrameSource;
+    if (process.platform === "linux") {
+      const saved = loadPortalState(cfg.configDir);
+      const portal = await PortalSession.open({
+        persist: true,
+        restoreToken: saved.restoreToken,
+        cursorMode: "embedded",
+        requireInput: true,
+        onStage: (stage) => console.error("[live portal]", stage),
+      });
+      if (abort.signal.aborted || voicePaused) {
+        await portal.close().catch(() => {});
+        return;
+      }
+      livePortal = portal;
+      if (portal.restoreToken && (portal.devices & 3) === 3) {
+        savePortalState(cfg.configDir, { restoreToken: portal.restoreToken });
+      }
+      const logicalWidth = portal.stream.width || cfg.captureWidth;
+      const logicalHeight = portal.stream.height || cfg.captureHeight;
+      const frameBus = new FrameBus(3);
+      liveBus = frameBus;
+      bus = frameBus;
+      const capture = new GstPipeWireCapture({
+        nodeId: portal.stream.nodeId,
+        bus: frameBus,
+        // Capture at the compositor's exact logical resolution: no aspect
+        // distortion, and model coordinates map 1:1 with the desktop.
+        width: logicalWidth,
+        height: logicalHeight,
+        fps: cfg.captureFps,
+        jpegQuality: cfg.jpegQuality,
+        logicalWidth,
+        logicalHeight,
+        onLog: (line) => console.error("[live gst]", line),
+      });
+      liveCapture = capture;
+      capture.start();
+      const first = await frameBus.waitForNext(null, 12_000);
+      if (!first) throw new Error(`No screen frame captured. GStreamer: ${capture.stats().stderrTail.slice(-200) || "no output"}`);
+      console.error(`[live] frame ${first.width}x${first.height} (desktop ${logicalWidth}x${logicalHeight}, jpeg ${first.jpeg.length} bytes)`);
+      if (abort.signal.aborted || voicePaused) return;
+      liveExecutor = new PortalExecutor(portal, { logicalWidth, logicalHeight });
+    } else {
+      // Windows and macOS: Electron desktopCapturer frames at physical pixel
+      // resolution plus the native input bridge, matching NativeExecutor space.
+      const display = screen.getPrimaryDisplay();
+      const scale = display.scaleFactor || 1;
+      const pixelWidth = Math.round(display.bounds.width * scale);
+      const pixelHeight = Math.round(display.bounds.height * scale);
+      const frames = new DesktopCapturerFrames(pixelWidth, pixelHeight, Math.max(2, Math.min(cfg.captureFps, 6)), (line) =>
+        console.error("[live capture]", line),
+      );
+      liveNativeFrames = frames;
+      liveBus = frames;
+      bus = frames;
+      frames.start();
+      const first = await frames.waitForNext(null, 12_000);
+      if (!first) throw new Error("No screen frame captured. Check Screen Recording permission on macOS or the desktop session on Windows.");
+      console.error(`[live] frame ${first.width}x${first.height} (desktop ${pixelWidth}x${pixelHeight}, jpeg ${first.jpeg.length} bytes)`);
+      if (abort.signal.aborted || voicePaused) return;
+      const helpersDir = app.isPackaged ? path.join(process.resourcesPath, "native") : path.join(app.getAppPath(), "native");
+      liveExecutor = new NativeExecutor({ platform: process.platform, width: pixelWidth, height: pixelHeight, helpersDir, timeoutMs: 12_000 });
     }
-    livePortal = portal;
-    if (portal.restoreToken && (portal.devices & 3) === 3) {
-      savePortalState(cfg.configDir, { restoreToken: portal.restoreToken });
-    }
-    const logicalWidth = portal.stream.width || cfg.captureWidth;
-    const logicalHeight = portal.stream.height || cfg.captureHeight;
-    const bus = new FrameBus(3);
-    liveBus = bus;
-    const capture = new GstPipeWireCapture({
-      nodeId: portal.stream.nodeId,
-      bus,
-      // Capture at the compositor's exact logical resolution: no aspect
-      // distortion, and model coordinates map 1:1 with the desktop.
-      width: logicalWidth,
-      height: logicalHeight,
-      fps: cfg.captureFps,
-      jpegQuality: cfg.jpegQuality,
-      logicalWidth,
-      logicalHeight,
-      onLog: (line) => console.error("[live gst]", line),
-    });
-    liveCapture = capture;
-    capture.start();
-    const first = await bus.waitForNext(null, 12_000);
-    if (!first) throw new Error(`No screen frame captured. GStreamer: ${capture.stats().stderrTail.slice(-200) || "no output"}`);
-    console.error(`[live] frame ${first.width}x${first.height} (desktop ${logicalWidth}x${logicalHeight}, jpeg ${first.jpeg.length} bytes)`);
-    if (abort.signal.aborted || voicePaused) return;
-    liveExecutor = new PortalExecutor(portal, { logicalWidth, logicalHeight });
 
     if (cfg.liveProvider === "none") throw new Error("No live provider configured");
     const backend = createLiveBackend(cfg.liveProvider, {
@@ -1560,33 +1602,35 @@ async function startLiveSession(): Promise<void> {
     });
     liveBackend = backend;
     backend.onEvent((ev) => handleLiveEvent(ev, backend));
-    const mic = new RawMicStream({
-      input: cfg.voiceInput,
-      onPcm: (pcm) => {
-        if (liveBackend !== backend || !liveReady) return;
-        const data = backend.audioRate === 16000 ? pcm : resamplePcm16(pcm, 16000, backend.audioRate);
-        backend.sendAudio(data);
-      },
-      onFatal: (err) => {
-        console.error("[live] mic failed:", err.message);
-        if (liveBackend !== backend) return;
-        sendBar({ type: "error", message: `Live microphone: ${err.message}` });
-        const wasPaused = voicePaused;
-        cleanupLive();
-        if (!wasPaused && !quitting) {
-          if (liveRestartTimer) clearTimeout(liveRestartTimer);
-          liveRestartTimer = setTimeout(() => {
-            liveRestartTimer = null;
-            if (voicePaused || quitting) return;
-            if (cfg.liveConfigured) void startLiveSession();
-            else if (cfg.voiceConfigured) startListening();
-          }, 2500);
-          liveRestartTimer.unref?.();
-        }
-      },
-    });
-    liveMic = mic;
-    mic.start();
+    if (process.platform === "linux") {
+      const mic = new RawMicStream({
+        input: cfg.voiceInput,
+        onPcm: (pcm) => {
+          if (liveBackend !== backend || !liveReady) return;
+          const data = backend.audioRate === 16000 ? pcm : resamplePcm16(pcm, 16000, backend.audioRate);
+          backend.sendAudio(data);
+        },
+        onFatal: (err) => {
+          console.error("[live] mic failed:", err.message);
+          if (liveBackend !== backend) return;
+          sendBar({ type: "error", message: `Live microphone: ${err.message}` });
+          const wasPaused = voicePaused;
+          cleanupLive();
+          if (!wasPaused && !quitting) {
+            if (liveRestartTimer) clearTimeout(liveRestartTimer);
+            liveRestartTimer = setTimeout(() => {
+              liveRestartTimer = null;
+              if (voicePaused || quitting) return;
+              if (cfg.liveConfigured) void startLiveSession();
+              else if (cfg.voiceConfigured) startListening();
+            }, 2500);
+            liveRestartTimer.unref?.();
+          }
+        },
+      });
+      liveMic = mic;
+      mic.start();
+    }
     void liveFrameLoop(bus, backend, abort.signal);
     await Promise.race([
       backend.ready,
@@ -1595,6 +1639,7 @@ async function startLiveSession(): Promise<void> {
     if (abort.signal.aborted || voicePaused || liveBackend !== backend) return;
     liveReady = true;
     setState("listening");
+    if (process.platform !== "linux") sendBar({ type: "live-mic", active: true });
     sendVoiceEvent("listening", { model: `${cfg.liveProvider}:${liveModelName()}` });
     if (liveBus?.latest()) backend.sendFrame(liveBus.latest()!.jpeg);
     const testText = (process.env.OPENDIVE_LIVE_TEST_TEXT || "").trim();
@@ -1609,8 +1654,9 @@ async function startLiveSession(): Promise<void> {
     cleanupLive();
     if (!voicePaused && !quitting) {
       sendBar({ type: "error", message: `Live unavailable: ${message}` });
-      // Fall back to local Whisper + planner loop while keeping the bar usable.
-      if (cfg.voiceConfigured && !voiceListener) startListening();
+      // Linux can fall back to ffmpeg VAD + local Whisper; Windows/macOS keep
+      // the island usable for typed and local commands without a bad mic path.
+      if (process.platform === "linux" && cfg.voiceConfigured && !voiceListener) startListening();
     }
   } finally {
     liveStarting = false;
@@ -1770,6 +1816,8 @@ function registerIpc(): void {
     voiceAsrModel: cfg.voiceAsrModel,
     glassLevel: cfg.glassLevel,
     liveConfigured: cfg.liveConfigured,
+    liveActive: Boolean(liveBackend && liveReady),
+    liveRendererMic: process.platform !== "linux",
     liveProvider: cfg.liveProvider,
     liveModel: liveModelName(),
     liveLabel:
@@ -1792,6 +1840,20 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("opendive:history", () => liveHistory.slice(-20));
+
+  ipcMain.on("opendive:audio-chunk", (_evt, chunk: ArrayBuffer | Uint8Array) => {
+    const backend = liveBackend;
+    if (!backend || !liveReady || voicePaused || !chunk) return;
+    const raw = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as ArrayBuffer);
+    if (!raw.length) return;
+    const data = backend.audioRate === 16000 ? raw : resamplePcm16(raw, 16000, backend.audioRate);
+    backend.sendAudio(data);
+  });
+
+  ipcMain.on("opendive:audio-error", (_evt, message: string) => {
+    console.error("[live] renderer mic:", message);
+    sendBar({ type: "error", message: `Microphone: ${message}` });
+  });
 
   ipcMain.handle("opendive:settings-open", () => {
     createSettingsWindow();
@@ -2016,7 +2078,7 @@ app.whenReady().then(() => {
       setTimeout(() => {
         if (!voicePaused && !liveBackend && !liveStarting) void startLiveSession();
       }, auto ? 1800 : 350);
-    } else if (!voicePaused && cfg.voiceConfigured) {
+    } else if (!voicePaused && cfg.voiceConfigured && process.platform === "linux") {
       setTimeout(() => {
         if (!voicePaused && !voiceListener) startListening();
       }, auto ? 1400 : 250);

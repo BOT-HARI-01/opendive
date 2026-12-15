@@ -176,10 +176,71 @@ function resolveDesktopEntry(target: string): { cmd: string; args: string[] } | 
   return best[0].entry.exec;
 }
 
+function walkAppFiles(root: string, filter: (file: string) => boolean, maxDepth: number, out: string[], depth = 0): void {
+  if (depth > maxDepth || out.length >= 400) return;
+  let items: fs.Dirent[] = [];
+  try {
+    items = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const item of items) {
+    if (out.length >= 400) break;
+    const full = path.join(root, item.name);
+    if (item.isDirectory()) walkAppFiles(full, filter, maxDepth, out, depth + 1);
+    else if (filter(full)) out.push(full);
+  }
+}
+
 /** List installed applications (for the live model to disambiguate by environment). */
 export function listInstalledApps(query = ""): { name: string; id: string; genericName: string; exec: string }[] {
-  const entries = loadDesktopEntries();
   const qTokens = appTokens(query);
+  if (process.platform === "win32") {
+    const files: string[] = [];
+    const roots = [
+      process.env.APPDATA ? path.join(process.env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs") : "",
+      process.env.ProgramData ? path.join(process.env.ProgramData, "Microsoft", "Windows", "Start Menu", "Programs") : "",
+      path.join(os.homedir(), "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"),
+    ].filter(Boolean);
+    for (const root of roots) walkAppFiles(root, (f) => /\.(lnk|url)$/i.test(f), 4, files);
+    const results = files
+      .map((full) => ({ name: path.basename(full).replace(/\.(lnk|url)$/i, ""), id: full, genericName: "Windows shortcut", exec: full }))
+      .filter((e) => {
+        if (!qTokens.length) return true;
+        const meta = new Set(appTokens(e.name + " " + e.id));
+        return qTokens.every((t) => meta.has(t));
+      });
+    const seen = new Set<string>();
+    return results
+      .filter((e) => {
+        const key = e.name.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 40);
+  }
+  if (process.platform === "darwin") {
+    const files: string[] = [];
+    for (const root of ["/Applications", path.join(os.homedir(), "Applications")]) {
+      let entries: fs.Dirent[] = [];
+      try {
+        entries = fs.readdirSync(root, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) if (/\.app$/i.test(e.name)) files.push(path.join(root, e.name));
+    }
+    return files
+      .map((full) => ({ name: path.basename(full, ".app"), id: full, genericName: "macOS application", exec: full }))
+      .filter((e) => {
+        if (!qTokens.length) return true;
+        const meta = new Set(appTokens(e.name + " " + e.id));
+        return qTokens.every((t) => meta.has(t));
+      })
+      .slice(0, 40);
+  }
+  const entries = loadDesktopEntries();
   const filtered =
     qTokens.length === 0
       ? entries
