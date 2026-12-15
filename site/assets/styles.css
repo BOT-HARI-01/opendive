@@ -204,8 +204,45 @@ h1, h2, h3, h4, p {
 
 /* Hero */
 .hero {
+  position: relative;
   padding: 96px 0 74px;
   text-align: center;
+  overflow: hidden;
+}
+
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.hero-bg svg {
+  width: 100%;
+  height: 100%;
+}
+
+.hb-sonar {
+  transform-origin: 720px 360px;
+  animation: sonarTurn 60s linear infinite;
+}
+
+@keyframes sonarTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hb-sonar {
+    animation: none;
+  }
+}
+
+.hero .container {
+  position: relative;
+  z-index: 1;
 }
 
 .hero-inner {

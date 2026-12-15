@@ -77,6 +77,49 @@
 
     <main id="main">
       <section class="hero">
+        <div class="hero-bg" aria-hidden="true">
+          <svg viewBox="0 0 1440 760" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <pattern id="dive-dots" width="34" height="34" patternUnits="userSpaceOnUse">
+                <circle cx="1.5" cy="1.5" r="1" fill="#2a2a2a" />
+              </pattern>
+            </defs>
+            <rect width="1440" height="760" fill="url(#dive-dots)" opacity="0.55" />
+            <g fill="none" stroke="#242424" stroke-width="1">
+              <circle cx="720" cy="360" r="170" />
+              <circle cx="720" cy="360" r="270" />
+              <circle cx="720" cy="360" r="390" />
+              <circle cx="720" cy="360" r="530" />
+              <circle cx="720" cy="360" r="690" />
+            </g>
+            <g class="hb-sonar" fill="none" stroke="#c8ff4d" stroke-width="1" opacity="0.28">
+              <circle cx="720" cy="360" r="270" stroke-dasharray="2 12" />
+              <circle cx="720" cy="360" r="530" stroke-dasharray="1 18" opacity="0.5" />
+            </g>
+            <g stroke="#333333" stroke-width="1" opacity="0.7">
+              <path d="M720 20v34M720 666v34M380 360h-34M1094 360h-34" />
+              <path d="M720 78v14M720 628v14M462 360h-14M992 360h-14" opacity="0.6" />
+            </g>
+            <g fill="#c8ff4d">
+              <circle cx="720" cy="92" r="2" />
+              <circle cx="520" cy="228" r="1.4" opacity="0.7" />
+              <circle cx="980" cy="522" r="1.4" opacity="0.7" />
+              <circle cx="240" cy="590" r="1.2" opacity="0.5" />
+              <circle cx="1210" cy="180" r="1.2" opacity="0.5" />
+            </g>
+            <path d="M-30 150 C 260 190, 490 300, 720 360" fill="none" stroke="#c8ff4d" stroke-width="1" stroke-dasharray="2 10" opacity="0.22" />
+            <path d="M1470 560 C 1180 540, 950 450, 720 360" fill="none" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="2 10" />
+            <g class="hb-depth" fill="#5a5a5a" font-family="'JetBrains Mono', monospace" font-size="9" letter-spacing="1">
+              <text x="42" y="250">00 M</text>
+              <text x="42" y="360">40 M</text>
+              <text x="42" y="470">80 M</text>
+              <text x="42" y="580">120 M</text>
+            </g>
+            <g stroke="#2f2f2f" stroke-width="1">
+              <path d="M28 246h8M28 356h8M28 466h8M28 576h8" />
+            </g>
+          </svg>
+        </div>
         <div class="container hero-inner">
           <p class="eyebrow reveal">
             <span class="accent">Open source</span><span class="sep">·</span>MIT<span class="sep">·</span>TypeScript
