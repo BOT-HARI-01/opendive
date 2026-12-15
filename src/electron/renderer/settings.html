@@ -55,6 +55,19 @@
 
         <section class="card" style="--i: 1">
           <div class="card-head">
+            <h2>Appearance</h2>
+            <span class="hint" id="glassLabel">Balanced</span>
+          </div>
+          <div class="glass-control">
+            <span class="glass-end">Solid</span>
+            <input id="glassRange" class="range" type="range" min="0" max="100" step="1" value="35" aria-label="Surface style from solid to liquid glass" />
+            <span class="glass-end">Liquid glass</span>
+          </div>
+          <p class="note">Applies to the island and settings panel together.</p>
+        </section>
+
+        <section class="card" style="--i: 2">
+          <div class="card-head">
             <h2>API keys</h2>
             <span class="hint">stored locally, never shown again</span>
           </div>
@@ -74,10 +87,10 @@
             <span>DeepSeek <em id="deepseekState" class="state">not set</em></span>
             <input id="deepseekKey" type="password" placeholder="Optional fallback key" autocomplete="off" spellcheck="false" />
           </label>
-          <p class="note">Keys are written to <code>~/.config/opendive/keys.json</code> with mode 0600. Values already present in <code>.env</code> stay active until replaced here.</p>
+          <p class="note">Keys stay on this device and are never shown again after saving.</p>
         </section>
 
-        <section class="card" style="--i: 2">
+        <section class="card" style="--i: 3">
           <div class="card-head">
             <h2>Voice and capture</h2>
             <span class="chip" id="voiceChip">...</span>
@@ -107,7 +120,7 @@
           </div>
         </section>
 
-        <section class="card" style="--i: 3">
+        <section class="card" style="--i: 4">
           <div class="card-head">
             <h2>Today's session</h2>
             <span class="hint" id="sessionMeta"></span>

@@ -36,11 +36,13 @@ body {
 .island {
   width: 214px;
   border-radius: 28px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  background: rgba(11, 11, 11, var(--surface-alpha, 0.86));
+  border: 1px solid var(--surface-border, var(--border));
+  box-shadow: none;
+  backdrop-filter: blur(var(--surface-blur, 9px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--surface-blur, 9px)) saturate(140%);
   padding: 6px 8px;
-  transition: width 0.16s ease, border-radius 0.16s ease;
+  transition: width 0.16s ease, border-radius 0.16s ease, background 0.18s ease;
   overflow: hidden;
 }
 
@@ -292,6 +294,11 @@ body {
   padding-top: 7px;
   max-height: 176px;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.history-panel::-webkit-scrollbar {
+  display: none;
 }
 
 .history-empty {

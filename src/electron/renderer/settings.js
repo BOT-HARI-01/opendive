@@ -4,6 +4,8 @@
   const el = {
     activeLine: $("activeLine"),
     liveChip: $("liveChip"),
+    glassRange: $("glassRange"),
+    glassLabel: $("glassLabel"),
     liveProvider: $("liveProvider"),
     geminiModel: $("geminiModel"),
     openaiModel: $("openaiModel"),
@@ -34,6 +36,23 @@
   let alwaysListen = false;
   let saveNoteTimer = 0;
 
+  function glassWord(level) {
+    if (level <= 8) return "Solid";
+    if (level <= 35) return "Soft";
+    if (level <= 68) return "Balanced";
+    return "Liquid glass";
+  }
+
+  function applyGlassLevel(level) {
+    const n = Math.max(0, Math.min(100, Math.round(Number(level) || 0)));
+    const t = n / 100;
+    document.documentElement.style.setProperty("--surface-alpha", (0.97 - 0.43 * t).toFixed(3));
+    document.documentElement.style.setProperty("--surface-blur", Math.round(t * 26) + "px");
+    document.documentElement.style.setProperty("--surface-border", `rgba(255,255,255,${(0.14 + 0.12 * t).toFixed(2)})`);
+    if (el.glassRange) el.glassRange.value = String(n);
+    if (el.glassLabel) el.glassLabel.textContent = glassWord(n);
+  }
+
   const providerLabel = (p) => {
     switch (p) {
       case "gemini":
@@ -59,6 +78,7 @@
     el.geminiModel.value = s.geminiLiveModel || "";
     el.openaiModel.value = s.openaiRealtimeModel || "";
     el.openrouterModel.value = s.openrouterLiveModel || "";
+    applyGlassLevel(s.glassLevel ?? 35);
     el.activeLine.textContent = s.liveConfigured
       ? `${providerLabel(s.liveProvider)} · ${s.liveModel}`
       : "No live provider configured · add an API key";
@@ -70,15 +90,19 @@
     markKeyState(el.deepseekState, s.deepseekKeySet);
     el.voiceChip.textContent = s.voiceConfigured ? "Ready" : "Off";
     el.voiceChip.classList.toggle("off", !s.voiceConfigured);
+    const whisperShort = String(s.whisperModel || "")
+      .replace(/^ggml-/, "")
+      .replace(/\.bin$/, "");
     const asr =
       s.voiceAsrProvider === "whisper"
-        ? `Local Whisper (${s.whisperModel || "model"})`
+        ? `Local Whisper${whisperShort ? " - " + whisperShort : ""}`
         : s.voiceAsrProvider === "deepseek"
           ? "DeepSeek ASR"
           : s.voiceAsrProvider === "nim"
             ? "NVIDIA NIM"
             : "Off";
     el.voiceAsr.textContent = asr;
+    el.voiceAsr.title = asr;
     el.captureInfo.textContent = `${s.capture.width}x${s.capture.height} @ ${s.capture.fps} fps · exact desktop resolution`;
     el.voiceInput.value = s.voiceInput || "default";
     alwaysListen = !!s.alwaysListen;
@@ -133,6 +157,7 @@
       openrouterLiveModel: el.openrouterModel.value.trim(),
       alwaysListen,
       voiceInput: el.voiceInput.value.trim() || "default",
+      glassLevel: Number(el.glassRange.value) || 0,
     };
     const keyPairs = [
       ["geminiApiKey", el.geminiKey],
@@ -160,6 +185,17 @@
     }
   }
 
+  el.glassRange.addEventListener("input", () => {
+    const level = Number(el.glassRange.value) || 0;
+    document.documentElement.style.setProperty("--surface-alpha", (0.97 - 0.43 * (level / 100)).toFixed(3));
+    document.documentElement.style.setProperty("--surface-blur", Math.round((level / 100) * 26) + "px");
+    document.documentElement.style.setProperty("--surface-border", `rgba(255,255,255,${(0.14 + 0.12 * (level / 100)).toFixed(2)})`);
+    el.glassLabel.textContent = glassWord(level);
+    window.opendive.saveSettings({ glassLevel: level }).catch(() => {});
+  });
+  window.opendive.onEvent((ev) => {
+    if (ev && ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
+  });
   el.save.addEventListener("click", () => void save());
   el.alwaysListen.addEventListener("click", () => {
     alwaysListen = !alwaysListen;

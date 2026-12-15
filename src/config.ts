@@ -79,6 +79,8 @@ export interface AppConfig {
   liveConfigured: boolean;
   /** Keep the microphone listening when the app is open and between tasks. */
   alwaysListen: boolean;
+  /** Shared app surface: 0 = solid dark, 100 = strongest liquid glass. */
+  glassLevel: number;
   voiceInput: string;
   voiceMaxMs: number;
   voiceSilenceMs: number;
@@ -223,6 +225,7 @@ export function loadConfig(): AppConfig {
     liveProvider,
     liveConfigured: liveProvider !== "none",
     alwaysListen: boolEnv("OPENDIVE_ALWAYS_LISTEN", true),
+    glassLevel: numberEnv("OPENDIVE_GLASS_LEVEL", 35, 0, 100),
     voiceInput: (process.env.OPENDIVE_AUDIO_INPUT || "default").trim(),
     voiceMaxMs: numberEnv("OPENDIVE_VOICE_MAX_MS", 15000, 1000, 60000),
     voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 400, 200, 5000),

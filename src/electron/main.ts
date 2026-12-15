@@ -194,6 +194,9 @@ function applyStoredSettings(): void {
   if (typeof settings.openrouterLiveModel === "string" && /^[\w.\-:/]{1,120}$/.test(settings.openrouterLiveModel)) cfg.openrouterLiveModel = settings.openrouterLiveModel;
   if (typeof settings.alwaysListen === "boolean") cfg.alwaysListen = settings.alwaysListen;
   if (typeof settings.voiceInput === "string" && settings.voiceInput.trim()) cfg.voiceInput = settings.voiceInput.trim();
+  if (typeof settings.glassLevel === "number" && Number.isFinite(settings.glassLevel)) {
+    cfg.glassLevel = Math.max(0, Math.min(100, Math.round(settings.glassLevel)));
+  }
   cfg.liveProvider = resolveLiveProvider(liveProviderPreference);
   cfg.liveConfigured = cfg.liveProvider !== "none";
   cfg.actorConfigured = cfg.provider === "deepseek" ? cfg.deepseekApiKey.length > 0 : cfg.provider === "nim" ? cfg.nvidiaApiKey.length > 0 : cfg.actorConfigured;
@@ -1542,6 +1545,7 @@ function settingsPayload(): Record<string, unknown> {
     voiceConfigured: cfg.voiceConfigured,
     voiceInput: cfg.voiceInput,
     alwaysListen: cfg.alwaysListen,
+    glassLevel: cfg.glassLevel,
     voicePaused,
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
     historyCount: liveHistory.length,
@@ -1559,8 +1563,8 @@ function createSettingsWindow(): void {
   }
   const display = screen.getPrimaryDisplay();
   const area = display.workArea;
-  const width = 430;
-  const height = 620;
+  const width = 540;
+  const height = Math.min(780, Math.max(640, area.height - 70));
   settingsWin = new BrowserWindow({
     x: area.x + Math.round((area.width - width) / 2),
     y: area.y + Math.max(20, Math.round((area.height - height) / 2)),
@@ -1621,6 +1625,7 @@ function registerIpc(): void {
             ? "NIM Omni"
             : "off",
     voiceAsrModel: cfg.voiceAsrModel,
+    glassLevel: cfg.glassLevel,
     liveConfigured: cfg.liveConfigured,
     liveProvider: cfg.liveProvider,
     liveModel: liveModelName(),
@@ -1699,6 +1704,14 @@ function registerIpc(): void {
       providerChanged = next !== cfg.liveProvider;
       cfg.liveProvider = next;
       cfg.liveConfigured = next !== "none";
+    }
+    if (typeof patch.glassLevel === "number" && Number.isFinite(patch.glassLevel)) {
+      cfg.glassLevel = Math.max(0, Math.min(100, Math.round(patch.glassLevel)));
+      settings.glassLevel = cfg.glassLevel;
+      sendBar({ type: "appearance", glassLevel: cfg.glassLevel });
+      if (settingsWin && !settingsWin.isDestroyed()) {
+        settingsWin.webContents.send("opendive:event", { type: "appearance", glassLevel: cfg.glassLevel });
+      }
     }
     if (typeof patch.alwaysListen === "boolean") {
       cfg.alwaysListen = patch.alwaysListen;

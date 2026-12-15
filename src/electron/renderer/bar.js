@@ -56,6 +56,14 @@
     }, 20);
   }
 
+  function applyGlassLevel(level) {
+    const n = Math.max(0, Math.min(100, Math.round(Number(level) || 0)));
+    const t = n / 100;
+    document.documentElement.style.setProperty("--surface-alpha", (0.97 - 0.43 * t).toFixed(3));
+    document.documentElement.style.setProperty("--surface-blur", Math.round(t * 26) + "px");
+    document.documentElement.style.setProperty("--surface-border", `rgba(255,255,255,${(0.14 + 0.12 * t).toFixed(2)})`);
+  }
+
   function scheduleCollapse() {
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
@@ -263,7 +271,13 @@
   micBtn.addEventListener("click", () => {
     window.opendive.voiceToggle();
   });
-  settingsBtn.addEventListener("click", () => window.opendive.openSettings());
+  settingsBtn.addEventListener("click", () => {
+    hovered = false;
+    focusInside = false;
+    clearTimeout(collapseTimer);
+    applyExpanded();
+    window.opendive.openSettings();
+  });
   quitBtn.addEventListener("click", () => window.opendive.quit());
   approveBtn.addEventListener("click", () => {
     if (confirmId === null) return;
@@ -425,6 +439,9 @@
           showToast("Some global shortcuts are unavailable here - use the island buttons.", 5000);
         }
         break;
+      case "appearance":
+        if (typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
+        break;
       case "stage":
         metaEl.textContent = String(ev.stage || "").replace("portal:", "");
         break;
@@ -438,6 +455,7 @@
     try {
       info = await window.opendive.info();
       if (info) {
+        applyGlassLevel(info.glassLevel ?? 35);
         updateMicTitle();
         if (!info.voiceConfigured && !info.liveConfigured) {
           micBtn.disabled = true;
