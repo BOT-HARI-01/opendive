@@ -44,7 +44,7 @@ jobs:
         run: npm ci
 
       - name: Set build version
-        run: npm version "0.2.${GITHUB_RUN_NUMBER}" --no-git-tag-version
+        run: npm version "0.2.${{ github.run_number }}" --no-git-tag-version
 
       - name: Build and test
         run: npm test
@@ -86,7 +86,7 @@ jobs:
           node-version: 24
 
       - name: Set build version
-        run: npm version "0.2.${GITHUB_RUN_NUMBER}" --no-git-tag-version
+        run: npm version "0.2.${{ github.run_number }}" --no-git-tag-version
 
       - uses: actions/download-artifact@v4
         with:
