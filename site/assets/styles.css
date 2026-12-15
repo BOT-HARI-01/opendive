@@ -208,7 +208,7 @@ h1, h2, h3, h4, p {
   min-height: calc(100vh - 64px);
   display: flex;
   align-items: center;
-  padding: 72px 0 84px;
+  padding: 64px 0 72px;
   text-align: left;
   overflow: hidden;
 }
@@ -218,7 +218,7 @@ h1, h2, h3, h4, p {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  opacity: 0.8;
+  opacity: 0.5;
 }
 
 .hero-bg svg {
@@ -254,6 +254,10 @@ h1, h2, h3, h4, p {
   gap: 56px;
   align-items: center;
   max-width: var(--maxw);
+}
+
+.hero-copy {
+  min-width: 0;
 }
 
 .hero-copy h1 {
@@ -297,6 +301,7 @@ h1, h2, h3, h4, p {
 
 .hero-product {
   position: relative;
+  min-width: 0;
   min-height: 340px;
   display: flex;
   align-items: center;
@@ -304,11 +309,12 @@ h1, h2, h3, h4, p {
 }
 
 .island-demo {
-  width: min(100%, 440px);
+  position: relative;
+  width: min(100%, 520px);
   background: rgba(11, 11, 11, 0.9);
   border: 1px solid var(--line-strong);
   border-radius: 26px;
-  padding: 14px;
+  padding: 16px;
   box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -320,23 +326,23 @@ h1, h2, h3, h4, p {
   gap: 10px;
   border: 1px solid var(--line);
   background: var(--panel-2);
-  border-radius: 14px;
-  padding: 9px 10px;
+  border-radius: 16px;
+  padding: 12px;
 }
 
 .demo-orb {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--accent);
-  flex: 0 0 20px;
+  flex: 0 0 24px;
   position: relative;
 }
 
 .demo-orb::after {
   content: "";
   position: absolute;
-  inset: 6px;
+  inset: 7px;
   border-radius: 50%;
   background: var(--ink);
 }
@@ -344,7 +350,7 @@ h1, h2, h3, h4, p {
 .demo-prompt {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13.5px;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -352,13 +358,13 @@ h1, h2, h3, h4, p {
 }
 
 .demo-btn {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   border: 1px solid var(--line-strong);
   display: grid;
   place-items: center;
-  flex: 0 0 28px;
+  flex: 0 0 30px;
   color: var(--text);
 }
 
@@ -386,15 +392,15 @@ h1, h2, h3, h4, p {
 .island-status {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 11px 4px 8px;
-  font-size: 11px;
+  gap: 9px;
+  padding: 13px 4px 10px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
 .demo-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -402,30 +408,37 @@ h1, h2, h3, h4, p {
 .demo-meta {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--faint);
 }
 
 .island-history {
   border-top: 1px solid var(--line);
-  padding-top: 9px;
+  padding-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 11px;
+  gap: 8px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
 .island-history > div {
   display: flex;
-  gap: 9px;
+  gap: 10px;
   align-items: baseline;
 }
 
+.island-history > div > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .hist-who {
-  flex: 0 0 58px;
+  flex: 0 0 66px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--faint);
@@ -435,24 +448,32 @@ h1, h2, h3, h4, p {
   color: var(--accent);
 }
 
+/* Lime cursor floats in from the island's top-left corner, tip aimed at the prompt row. */
 .cursor-demo {
   position: absolute;
-  right: 3%;
-  bottom: 6%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  animation: cursorFloat 3.2s ease-in-out infinite;
+  left: 60px;
+  top: 18px;
+  width: 0;
+  height: 0;
+  animation: cursorFloat 3.4s ease-in-out infinite;
 }
 
-.cursor-demo svg {
-  width: 38px;
-  height: 42px;
+.cursor-demo .cursor-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 44px;
+  max-width: none;
+  transform: rotate(180deg);
+  transform-origin: 17% 13%;
   filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 9px rgba(200, 255, 77, 0.45));
 }
 
 .cursor-demo span {
-  margin-top: 26px;
+  position: absolute;
+  left: 14px;
+  top: -34px;
   padding: 3px 7px;
   border-radius: 6px;
   background: #0b0b0b;
@@ -461,6 +482,7 @@ h1, h2, h3, h4, p {
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 @keyframes cursorFloat {
@@ -1039,5 +1061,28 @@ h1, h2, h3, h4, p {
   }
   .download-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Wide desktops (1440p and up): spread the hero, grow the wordmark, keep the mock in scale. */
+@media (min-width: 1440px) {
+  .hero {
+    padding: 56px 0 64px;
+  }
+  .hero-layout {
+    width: min(1300px, calc(100% - 48px));
+    max-width: 1300px;
+    grid-template-columns: 1.12fr 0.88fr;
+    gap: 60px;
+  }
+  .hero-copy h1 {
+    font-size: clamp(112px, 7.6vw, 148px);
+  }
+  .hero-line {
+    max-width: 500px;
+    font-size: clamp(20px, 1.5vw, 26px);
+  }
+  .hero-meta {
+    font-size: 11.5px;
   }
 }
