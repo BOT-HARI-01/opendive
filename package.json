@@ -1,6 +1,6 @@
 {
   "name": "opendive",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Real-time voice and screen desktop agent with Gemini Live, OpenAI Realtime, OpenRouter, local Whisper, and GNOME Wayland portals.",
   "license": "MIT",
