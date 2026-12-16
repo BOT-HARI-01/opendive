@@ -220,7 +220,7 @@
       }
       input.value = value;
       if (field.name === "apiKey" && hasSavedKey) {
-        input.placeholder = "Saved on this device. Leave blank to keep it, paste a new key, or use the buttons.";
+        input.placeholder = "••••••••••••";
       } else {
         input.placeholder = field.placeholder || "";
       }
@@ -275,6 +275,7 @@
               delete input.dataset.fromVault;
             }
             input.type = "password";
+            input.placeholder = hasSavedKey ? "••••••••••••" : field.placeholder || "";
             revealBtn.innerHTML = eyeIcon;
             revealBtn.title = "Show key";
             revealBtn.setAttribute("aria-label", "Show key");
