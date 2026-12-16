@@ -2597,7 +2597,13 @@ async function checkChromeAccessibility(): Promise<ChromeAccessibilityStatus> {
     return chromeAccessibility;
   }
   const forceRendererAccessibility = processes.some((p) => p.forceRendererAccessibility);
-  const appsStatus = await atspiAppsStatus();
+  let appsStatus = await atspiAppsStatus();
+  if (!appsStatus.available) {
+    // The first AT-SPI call after startup can be slow while the registry
+    // wakes up. Retry once before warning that the helper is unavailable.
+    await sleep(900);
+    appsStatus = await atspiAppsStatus();
+  }
   const next = evaluateChromeAccessibility(
     true,
     appsStatus.apps,
