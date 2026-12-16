@@ -9,7 +9,7 @@
  * capture.ts (GStreamer/PipeWire frames), model/ (DeepSeek Flash actor) and
  * core/session.ts (observe -> decide -> gate -> execute).
  */
-import { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, safeStorage, screen } from "electron";
+import { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, safeStorage, screen } from "electron";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -4611,7 +4611,7 @@ function createSettingsWindow(): void {
   void settingsWin.loadFile(path.join(__dirname, "renderer", "settings.html"));
 }
 
-function createOnboardingWindow(): void {
+function createOnboardingWindow(section?: string): void {
   if (onboardingWin && !onboardingWin.isDestroyed()) {
     onboardingWin.show();
     onboardingWin.focus();
@@ -4657,7 +4657,8 @@ function createOnboardingWindow(): void {
   onboardingWin.on("closed", () => {
     onboardingWin = null;
   });
-  void onboardingWin.loadFile(path.join(__dirname, "renderer", "onboarding.html"));
+  const query = section === "checks" ? { section: "checks" } : undefined;
+  void onboardingWin.loadFile(path.join(__dirname, "renderer", "onboarding.html"), query ? { query } : undefined);
 }
 
 function registerIpc(): void {
@@ -4757,9 +4758,61 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle("opendive:onboarding-open", () => {
-    createOnboardingWindow();
+  ipcMain.handle("opendive:onboarding-open", (_evt, section: unknown) => {
+    createOnboardingWindow(typeof section === "string" ? section : undefined);
     return true;
+  });
+
+  const KEY_FIELD_MAP: Record<string, { cfgField: keyof typeof cfg; label: string }> = {
+    geminiApiKey: { cfgField: "geminiApiKey", label: "Gemini" },
+    openaiApiKey: { cfgField: "openaiApiKey", label: "OpenAI" },
+    openrouterApiKey: { cfgField: "openrouterApiKey", label: "OpenRouter" },
+    compatibleApiKey: { cfgField: "compatibleApiKey", label: "Custom gateway" },
+    deepseekApiKey: { cfgField: "deepseekApiKey", label: "DeepSeek" },
+  };
+
+  ipcMain.handle("opendive:key-reveal", (_evt, field: unknown) => {
+    if (typeof field !== "string" || !KEY_FIELD_MAP[field]) return { ok: false, error: "Unknown key field." };
+    const stored = readStoredKeys();
+    const raw = (stored as Record<string, unknown>)[field];
+    const value = typeof raw === "string" && raw.trim() ? raw.trim() : String((cfg as unknown as Record<string, unknown>)[field] ?? "").trim();
+    if (!value) return { ok: false, error: "No key is saved." };
+    return { ok: true, key: value };
+  });
+
+  ipcMain.handle("opendive:key-clear", async (_evt, field: unknown) => {
+    if (typeof field !== "string" || !KEY_FIELD_MAP[field]) return { ok: false, error: "Unknown key field." };
+    const meta = KEY_FIELD_MAP[field];
+    const answer = await dialog.showMessageBox({
+      type: "warning",
+      buttons: ["Cancel", "Remove key"],
+      defaultId: 0,
+      cancelId: 0,
+      title: "Remove saved key",
+      message: `Remove the saved ${meta.label} API key?`,
+      detail: "The key will be deleted from this device. You can add a new key later.",
+    });
+    if (answer.response !== 1) return { ok: false, cancelled: true };
+    const stored = readStoredKeys();
+    delete (stored as Record<string, unknown>)[field];
+    saveStoredKeys(stored);
+    (cfg as unknown as Record<string, unknown>)[meta.cfgField] = "";
+    const nextLive = resolveLiveProvider(liveProviderPreference);
+    const providerChanged = nextLive !== cfg.liveProvider;
+    cfg.liveProvider = nextLive;
+    cfg.liveConfigured = nextLive !== "none";
+    refreshDerivedConfig();
+    deciderInstance = null;
+    if (providerChanged && !voicePaused) {
+      cleanupLive();
+      const listener = voiceListener;
+      voiceListener = null;
+      listener?.stop();
+      if (cfg.liveConfigured) void startLiveSession();
+      else if (cfg.voiceConfigured) startListening();
+    }
+    sendBar({ type: "appearance", glassLevel: cfg.glassLevel });
+    return { ok: true, settings: settingsPayload() };
   });
 
   ipcMain.handle("opendive:clipboard-write", (_evt, text: unknown) => {

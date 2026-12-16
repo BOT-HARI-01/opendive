@@ -43,7 +43,6 @@
     settingsPresetDesc: $("settingsPresetDesc"),
     settingsPresetError: $("settingsPresetError"),
     applyPreset: $("applyPreset"),
-    openOnboardingProvider: $("openOnboardingProvider"),
   };
 
   let alwaysListen = false;
@@ -180,11 +179,27 @@
       return;
     }
     el.settingsPresetDetail.hidden = false;
+    const keyFieldMap = {
+      gemini: "geminiApiKey",
+      openai: "openaiApiKey",
+      openrouter: "openrouterApiKey",
+      compatible: "compatibleApiKey",
+    };
+    const keyField = keyFieldMap[preset.id] || "";
+    const hasSavedKey = presetHasExistingKey(preset);
+    const eyeIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
+    const eyeOffIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-3.1 3.7M6.2 7.8A16 16 0 0 0 2.5 12s3.5 6 9.5 6c1.2 0 2.3-.2 3.3-.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+    const copyIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="9" y="9" width="10" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 5H7a2 2 0 0 0-2 2v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    const checkIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const trashIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     for (const field of preset.fields || []) {
       const label = document.createElement("label");
       label.className = "field";
       const title = document.createElement("span");
-      title.textContent = field.label + (field.required ? "" : " (optional)");
+      title.textContent =
+        field.label +
+        (field.required ? "" : " (optional)") +
+        (field.name === "apiKey" && hasSavedKey ? " · saved" : "");
       label.appendChild(title);
       const input = document.createElement("input");
       input.type = field.kind === "password" ? "password" : "text";
@@ -204,12 +219,136 @@
             : preset.defaults?.model || "";
       }
       input.value = value;
-      if (field.name === "apiKey" && presetHasExistingKey(preset)) {
-        input.placeholder = "Saved key present. Leave blank to keep it, or paste a new key";
+      if (field.name === "apiKey" && hasSavedKey) {
+        input.placeholder = "Saved on this device. Leave blank to keep it, paste a new key, or use the buttons.";
       } else {
         input.placeholder = field.placeholder || "";
       }
-      label.appendChild(input);
+      if (field.name === "apiKey" && keyField) {
+        const row = document.createElement("div");
+        row.className = "key-row";
+        row.appendChild(input);
+        const tools = document.createElement("div");
+        tools.className = "key-tools";
+        const revealBtn = document.createElement("button");
+        revealBtn.type = "button";
+        revealBtn.className = "key-tool";
+        revealBtn.title = "Show key";
+        revealBtn.setAttribute("aria-label", "Show key");
+        revealBtn.innerHTML = eyeIcon;
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "key-tool";
+        copyBtn.title = "Copy key";
+        copyBtn.setAttribute("aria-label", "Copy key");
+        copyBtn.innerHTML = copyIcon;
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "key-tool danger";
+        removeBtn.title = hasSavedKey ? "Remove saved key" : "Clear field";
+        removeBtn.setAttribute("aria-label", hasSavedKey ? "Remove saved key" : "Clear field");
+        removeBtn.innerHTML = trashIcon;
+        revealBtn.addEventListener("click", async (e) => {
+          e.preventDefault();
+          if (input.type === "password") {
+            if (!input.value.trim() && hasSavedKey) {
+              try {
+                const res = await window.opendive.keyReveal(keyField);
+                if (!res || !res.ok) {
+                  showNote(res?.error || "No saved key found");
+                  return;
+                }
+                input.value = res.key;
+                input.dataset.fromVault = "1";
+              } catch {
+                showNote("Could not read the saved key");
+                return;
+              }
+            }
+            input.type = "text";
+            revealBtn.innerHTML = eyeOffIcon;
+            revealBtn.title = "Hide key";
+            revealBtn.setAttribute("aria-label", "Hide key");
+          } else {
+            if (input.dataset.fromVault === "1") {
+              input.value = "";
+              delete input.dataset.fromVault;
+            }
+            input.type = "password";
+            revealBtn.innerHTML = eyeIcon;
+            revealBtn.title = "Show key";
+            revealBtn.setAttribute("aria-label", "Show key");
+          }
+        });
+        input.addEventListener("input", () => {
+          delete input.dataset.fromVault;
+          if (input.type === "text") {
+            revealBtn.innerHTML = eyeIcon;
+            revealBtn.title = "Show key";
+            revealBtn.setAttribute("aria-label", "Show key");
+            input.type = "password";
+          }
+        });
+        copyBtn.addEventListener("click", async (e) => {
+          e.preventDefault();
+          let key = input.value.trim();
+          if (!key && hasSavedKey) {
+            try {
+              const res = await window.opendive.keyReveal(keyField);
+              if (res && res.ok) key = res.key;
+            } catch {
+              /* ignore */
+            }
+          }
+          if (!key) {
+            showNote("No key to copy");
+            return;
+          }
+          try {
+            await window.opendive.copyText(key);
+            copyBtn.innerHTML = checkIcon;
+            copyBtn.title = "Copied";
+            setTimeout(() => {
+              copyBtn.innerHTML = copyIcon;
+              copyBtn.title = "Copy key";
+            }, 1500);
+          } catch {
+            showNote("Could not copy to clipboard");
+          }
+        });
+        removeBtn.addEventListener("click", async (e) => {
+          e.preventDefault();
+          if (!hasSavedKey) {
+            input.value = "";
+            delete input.dataset.fromVault;
+            input.type = "password";
+            revealBtn.innerHTML = eyeIcon;
+            return;
+          }
+          removeBtn.disabled = true;
+          try {
+            const res = await window.opendive.keyClear(keyField);
+            if (res && res.ok) {
+              currentSettings = res.settings;
+              applyState(res.settings);
+              showNote("Key removed");
+            } else if (res && !res.cancelled) {
+              showNote(res.error || "Could not remove key");
+            }
+          } catch {
+            showNote("Could not remove key");
+          } finally {
+            removeBtn.disabled = false;
+          }
+        });
+        tools.appendChild(revealBtn);
+        tools.appendChild(copyBtn);
+        tools.appendChild(removeBtn);
+        row.appendChild(tools);
+        label.appendChild(row);
+      } else {
+        label.appendChild(input);
+      }
       el.settingsPresetFields.appendChild(label);
     }
     if (el.settingsPresetDesc) el.settingsPresetDesc.textContent = preset.description || "";
@@ -468,12 +607,9 @@
     el.alwaysListen.setAttribute("aria-checked", alwaysListen ? "true" : "false");
   });
   el.openOnboarding?.addEventListener("click", () => {
-    window.opendive.openOnboarding().catch(() => {});
+    window.opendive.openOnboarding("checks").catch(() => {});
   });
   el.applyPreset?.addEventListener("click", () => void applySettingsPreset());
-  el.openOnboardingProvider?.addEventListener("click", () => {
-    window.opendive.openOnboarding().catch(() => {});
-  });
   el.chromeA11yEnable?.addEventListener("click", async () => {
     if (!el.chromeA11yEnable || el.chromeA11yEnable.disabled) return;
     el.chromeA11yEnable.disabled = true;

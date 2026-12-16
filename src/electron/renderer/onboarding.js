@@ -390,8 +390,21 @@
     }
   }
 
+  const checksOnly = new URLSearchParams(location.search).get("section") === "checks";
+
   async function init() {
     try {
+      if (checksOnly) {
+        document.title = "Permissions and environment";
+        const heading = document.querySelector(".head h1");
+        if (heading) heading.textContent = "Permissions and environment";
+        const sub = document.querySelector(".head .sub");
+        if (sub) sub.textContent = "Desktop tools, Chrome accessibility, and system packages";
+        const cards = document.querySelectorAll(".scroll .card");
+        if (cards[0]) cards[0].hidden = true;
+        const footer = document.querySelector(".onboarding-actions");
+        if (footer) footer.hidden = true;
+      }
       payload = await window.opendive.onboarding();
       if (!payload) throw new Error("No onboarding data");
       if (payload.codex?.installed) {
