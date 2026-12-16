@@ -39,9 +39,16 @@ export function loadDotEnv(file: string, override = false): void {
   }
 }
 
-export type ProviderId = "deepseek" | "nim" | "openrouter" | "ollama" | "compatible" | "none";
+export type ProviderId = "deepseek" | "nim" | "openrouter" | "trustedrouter" | "ollama" | "compatible" | "none";
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+export function trustedRouterActorConfig() {
+  return {
+    apiKey: (process.env.TRUSTEDROUTER_API_KEY || "").trim(),
+    baseURL: "https://api.trustedrouter.com/v1",
+    model: (process.env.OPENDIVE_MODEL || "").trim() || "anthropic/claude-haiku-5.5",
+  };
+}
 export const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 
 export interface AppConfig {
@@ -139,6 +146,7 @@ export function loadConfig(): AppConfig {
   if (requested === "deepseek") provider = "deepseek";
   else if (requested === "nim" || requested === "nvidia") provider = "nim";
   else if (requested === "openrouter") provider = "openrouter";
+  else if (requested === "trustedrouter") provider = "trustedrouter";
   else if (requested === "ollama") provider = "ollama";
   else if (requested === "compatible" || requested === "custom" || requested === "openai" || requested === "openai-compatible") {
     provider = "compatible";
@@ -169,6 +177,8 @@ export function loadConfig(): AppConfig {
     apiKey = genericKey || openrouterKey;
     baseURL = openrouterBaseURL;
     model = explicitModel || "deepseek/deepseek-chat";
+  } else if (provider === "trustedrouter") {
+    ({ apiKey, baseURL, model } = trustedRouterActorConfig());
   } else if (provider === "ollama") {
     // Local Ollama ignores the key, but the OpenAI client requires a non-empty one.
     apiKey = genericKey || "ollama";
@@ -285,7 +295,7 @@ export function loadConfig(): AppConfig {
           ? nvidiaKey.length > 0
           : provider === "ollama"
             ? baseURL.length > 0 && model.length > 0
-            : provider === "openrouter" || provider === "compatible"
+            : provider === "openrouter" || provider === "trustedrouter" || provider === "compatible"
               ? apiKey.length > 0 && baseURL.length > 0 && model.length > 0
               : false,
     deciderBackend:

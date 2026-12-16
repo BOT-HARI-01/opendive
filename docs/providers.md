@@ -3,7 +3,7 @@
 Opendive has three provider paths:
 
 1. **Live voice + screen (primary):** Gemini Live (default), OpenAI Realtime, or OpenRouter realtime over one WebSocket. The model receives gated microphone PCM and changed screen frames at up to about 1 frame per second.
-2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and custom OpenAI-compatible endpoints are built in.
+2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, TrustedRouter, Ollama, and custom OpenAI-compatible endpoints are built in.
 3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni.
 
 Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved in the Settings panel are stored in `keys.json` and take precedence over `.env` for that provider. Environment variables are loaded from `.env` only when not already set in the process environment.
@@ -67,7 +67,7 @@ The legacy `AgentSession` handles CLI runs, virtual dry runs, environments witho
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENDIVE_PROVIDER` | `auto` | `auto`, `deepseek`, `nim` (or `nvidia`), `openrouter`, `ollama`, or `compatible` (aliases `custom`, `openai`, `openai-compatible`). `auto` prefers DeepSeek when `DEEPSEEK_API_KEY` exists, then NVIDIA NIM. |
+| `OPENDIVE_PROVIDER` | `auto` | `auto`, `deepseek`, `nim` (or `nvidia`), `openrouter`, `trustedrouter`, `ollama`, or `compatible` (aliases `custom`, `openai`, `openai-compatible`). `auto` prefers DeepSeek when `DEEPSEEK_API_KEY` exists, then NVIDIA NIM. |
 | `DEEPSEEK_API_KEY` | none | Key for the DeepSeek actor and DeepSeek ASR. |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | Base URL for the DeepSeek actor and DeepSeek ASR. `OPENDIVE_BASE_URL` also overrides the actor base URL when set. |
 | `OPENDIVE_MODEL` | `deepseek-flash` for DeepSeek; provider defaults otherwise | Model ID for the actor slot. |
@@ -86,10 +86,13 @@ Actor slot details:
 | `deepseek` | `DEEPSEEK_BASE_URL` or `https://api.deepseek.com` | `OPENDIVE_MODEL` or `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | `nim` / `nvidia` | `NVIDIA_BASE_URL` or `https://integrate.api.nvidia.com/v1` | `OPENDIVE_NIM_MODEL` or `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | `NVIDIA_API_KEY` |
 | `openrouter` | `OPENDIVE_BASE_URL` or `https://openrouter.ai/api/v1` | `OPENDIVE_MODEL` or `deepseek/deepseek-chat` | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` |
+| `trustedrouter` | `https://api.trustedrouter.com/v1` | `OPENDIVE_MODEL` or `anthropic/claude-haiku-5.5` | `TRUSTEDROUTER_API_KEY` |
 | `ollama` | `OPENDIVE_BASE_URL` or `http://127.0.0.1:11434/v1` | `OPENDIVE_MODEL` or `qwen2.5vl:7b` | `OPENDIVE_API_KEY` optional; defaults to `ollama` |
 | `compatible` | requires `OPENDIVE_BASE_URL` | `OPENDIVE_MODEL` or `gpt-4o-mini` | `OPENDIVE_API_KEY`; for loopback URLs it defaults to `not-needed` |
 
-CLI `run` also accepts `--model mock|auto|deepseek|nim|openrouter|ollama|compatible` and `--provider deepseek|nim|openrouter|ollama|compatible` to override the provider for one run.
+TrustedRouter is opt-in through `OPENDIVE_PROVIDER=trustedrouter` or the CLI override. Set `TRUSTEDROUTER_API_KEY` to a [TrustedRouter key](https://trustedrouter.com/console/api-keys). The chat planner uses a fixed endpoint and sends task text, recent action history, and a screenshot when a planning step needs one.
+
+CLI `run` also accepts `--model mock|auto|deepseek|nim|openrouter|trustedrouter|ollama|compatible` and `--provider deepseek|nim|openrouter|trustedrouter|ollama|compatible` to override the provider for one run.
 
 When `OPENDIVE_STREAM_PLANNER` is active, the live `task(op="delegate")` background planner streams plain command lines from the same actor gateway and dispatches them as each line arrives, up to 6 lines per round and 8 rounds. After every own action it rebases the frame baseline, drops the remaining queue when an external screen change is detected, feeds outcomes into the next round, verifies `done` claims, and re-plans after a refused claim. If the stream errors before any action executes, the delegate falls back to the legacy `AgentSession` loop. The acting-turn lock is held across either path.
 
@@ -173,7 +176,7 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 ## What each provider receives
 
 - **Live provider:** gated microphone PCM around speech plus changed screen JPEG frames while the live session is active. The configured provider also sees tool calls and results. See [SECURITY.md](../SECURITY.md).
-- **Legacy actor / background planner:** the task text, recent action history, and a screenshot per step to the DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, or compatible endpoint you configured. The live delegate uses the same shared live frames and executor.
+- **Legacy actor / background planner:** the task text, recent action history, and a screenshot per step to the DeepSeek, NVIDIA NIM, OpenRouter chat, TrustedRouter, Ollama, or compatible endpoint you configured. The live delegate uses the same shared live frames and executor.
 - **Optional decider:** only when `OPENDIVE_DECIDER` is set to a non-local backend, short classification questions with facts such as control labels, screen-change verdicts, or accessible control names go to the configured structured, TypeSafe, or OpenRouter Jev endpoint. `local` makes no network request.
 - **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.
 - **Local Whisper:** no network request; audio stays on the machine.

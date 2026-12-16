@@ -1046,7 +1046,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
 
       if (!cfg.actorConfigured) {
         throw new Error(
-          "No actor provider is configured. Add DEEPSEEK_API_KEY, NVIDIA_API_KEY, OPENDIVE_API_KEY, or select OPENDIVE_PROVIDER=openrouter|ollama|compatible in .env (gitignored), then restart Opendive - or tick Simulate for a dry run.",
+          "No actor provider is configured. Add DEEPSEEK_API_KEY, NVIDIA_API_KEY, TRUSTEDROUTER_API_KEY, OPENDIVE_API_KEY, or select OPENDIVE_PROVIDER=openrouter|trustedrouter|ollama|compatible in .env (gitignored), then restart Opendive - or tick Simulate for a dry run.",
         );
       }
 
@@ -3364,7 +3364,7 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
   if (liveDelegateRunning) return `A delegated task is already running: ${liveDelegateTask}`;
   const taskText = text.trim();
   if (!taskText) return "task op=delegate needs text.";
-  if (!cfg.actorConfigured) return "No planner model is configured. Add a provider key or select OPENDIVE_PROVIDER openrouter, ollama, or compatible to use delegate.";
+  if (!cfg.actorConfigured) return "No planner model is configured. Add a provider key or select OPENDIVE_PROVIDER openrouter, trustedrouter, ollama, or compatible to use delegate.";
   const bus = liveBus;
   const executor = liveExecutor;
   if (!bus || !executor) return "Screen control is not ready yet.";
