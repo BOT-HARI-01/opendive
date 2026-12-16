@@ -35,7 +35,13 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: pre-release and source-first.** No signed binaries from a tagged release are attached to this repository yet. Tagged release builds are produced by [`.github/workflows/release.yml`](./.github/workflows/release.yml); until a tagged release with assets is published, build from source or run the local packaging commands below. The Linux AppImage and tar.gz targets have been built locally with `npm run dist:linux`; macOS and Windows builds are produced by CI on their native runners.
+**Status: v0.2.0 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.0 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.0); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
+
+```bash
+# Linux x64: download from the v0.2.0 release, then
+chmod +x Opendive-Linux-0.2.0-x86_64.AppImage
+./Opendive-Linux-0.2.0-x86_64.AppImage
+```
 
 | Platform | Assets produced by electron-builder | Command | Status |
 | --- | --- | --- | --- |
