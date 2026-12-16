@@ -6,18 +6,6 @@
     liveChip: $("liveChip"),
     glassRange: $("glassRange"),
     glassLabel: $("glassLabel"),
-    liveProvider: $("liveProvider"),
-    geminiModel: $("geminiModel"),
-    openaiModel: $("openaiModel"),
-    openrouterModel: $("openrouterModel"),
-    geminiKey: $("geminiKey"),
-    openaiKey: $("openaiKey"),
-    openrouterKey: $("openrouterKey"),
-    deepseekKey: $("deepseekKey"),
-    geminiState: $("geminiState"),
-    openaiState: $("openaiState"),
-    openrouterState: $("openrouterState"),
-    deepseekState: $("deepseekState"),
     voiceChip: $("voiceChip"),
     alwaysListen: $("alwaysListen"),
     voiceInput: $("voiceInput"),
@@ -52,23 +40,18 @@
     settingsPresetDetail: $("settingsPresetDetail"),
     settingsPresetFields: $("settingsPresetFields"),
     settingsPresetCodex: $("settingsPresetCodex"),
+    settingsPresetDesc: $("settingsPresetDesc"),
     settingsPresetError: $("settingsPresetError"),
     applyPreset: $("applyPreset"),
+    openOnboardingProvider: $("openOnboardingProvider"),
   };
 
   let alwaysListen = false;
   let saveNoteTimer = 0;
   let saving = false;
   let currentSettings = null;
-  let selectedPresetId = "openrouter";
+  let selectedPresetId = "gemini";
   let presetInitialized = false;
-
-  const keyInputs = [
-    ["geminiApiKey", "geminiKey"],
-    ["openaiApiKey", "openaiKey"],
-    ["openrouterApiKey", "openrouterKey"],
-    ["deepseekApiKey", "deepseekKey"],
-  ];
 
   function applyUpdateState(u) {
     if (!u) return;
@@ -134,11 +117,6 @@
     }
   };
 
-  function markKeyState(node, isSet) {
-    node.textContent = isSet ? "configured" : "not set";
-    node.classList.toggle("set", !!isSet);
-  }
-
   function applyChromeAccessibility(chrome) {
     if (!el.chromeA11yCard) return;
     const warning = chrome && chrome.warning ? String(chrome.warning) : "";
@@ -177,6 +155,8 @@
   function presetHasExistingKey(preset) {
     if (!preset || !currentSettings) return false;
     const map = {
+      gemini: "geminiKeySet",
+      openai: "openaiKeySet",
       openrouter: "openrouterKeySet",
       compatible: "compatibleKeySet",
     };
@@ -232,6 +212,7 @@
       label.appendChild(input);
       el.settingsPresetFields.appendChild(label);
     }
+    if (el.settingsPresetDesc) el.settingsPresetDesc.textContent = preset.description || "";
     if (preset.id === "codex") {
       el.settingsPresetCodex.hidden = false;
       el.settingsPresetCodex.textContent = currentSettings?.codex?.hint || "Codex CLI detection unavailable.";
@@ -239,14 +220,23 @@
       el.applyPreset.textContent = "Not available in-app";
     } else {
       el.applyPreset.disabled = false;
-      el.applyPreset.textContent = preset.id === "ollama" ? "Use local Ollama" : preset.id === "openrouter" ? "Use OpenRouter" : "Use custom gateway";
+      el.applyPreset.textContent =
+        preset.id === "ollama"
+          ? "Use local Ollama"
+          : preset.id === "gemini"
+            ? "Use Gemini Live"
+            : preset.id === "openai"
+              ? "Use OpenAI Realtime"
+              : preset.id === "openrouter"
+                ? "Use OpenRouter"
+                : "Use custom gateway";
     }
   }
 
   function renderSettingsPresets() {
     if (!el.settingsPresets) return;
     el.settingsPresets.replaceChildren();
-    const ids = ["openrouter", "ollama", "compatible", "codex"];
+    const ids = ["gemini", "openai", "openrouter", "ollama", "compatible", "codex"];
     for (const id of ids) {
       const preset = settingsPreset(id);
       if (!preset) continue;
@@ -260,7 +250,8 @@
       label.textContent = preset.label;
       const meta = document.createElement("span");
       meta.className = "preset-meta";
-      meta.textContent = preset.id === "codex" && currentSettings?.codex?.installed ? "Detected, routing unavailable" : preset.meta;
+      meta.textContent =
+        preset.id === "codex" && currentSettings?.codex?.installed ? "Detected, routing unavailable" : preset.meta;
       button.appendChild(label);
       button.appendChild(meta);
       button.addEventListener("click", () => {
@@ -314,7 +305,11 @@
     currentSettings = s;
     if (!presetInitialized) {
       presetInitialized = true;
-      if (s.actorProvider === "ollama" || s.actorProvider === "compatible") selectedPresetId = s.actorProvider;
+      const livePref = s.liveConfigured ? s.liveProvider : "";
+      if (["gemini", "openai", "openrouter"].includes(livePref)) selectedPresetId = livePref;
+      else if (s.actorProvider === "ollama" || s.actorProvider === "compatible") selectedPresetId = s.actorProvider;
+      else if (s.offlineDemo) selectedPresetId = "gemini";
+      else selectedPresetId = s.liveProviderPreference && ["gemini", "openai", "openrouter"].includes(s.liveProviderPreference) ? s.liveProviderPreference : "gemini";
     }
     renderSettingsPresets();
     renderSettingsPresetDetail();
@@ -329,24 +324,12 @@
     el.version.textContent = s.version || "0.2.1";
     if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.1";
     if (s.update) applyUpdateState(s.update);
-    el.liveProvider.value = s.liveProviderPreference || "auto";
-    const pick = (select, value) => {
-      const found = Array.from(select.options).some((o) => o.value === value);
-      select.value = found ? value : select.options[0]?.value || "";
-    };
-    pick(el.geminiModel, s.geminiLiveModel);
-    pick(el.openaiModel, s.openaiRealtimeModel);
-    pick(el.openrouterModel, s.openrouterLiveModel);
     applyGlassLevel(s.glassLevel ?? 35);
     el.activeLine.textContent = s.liveConfigured
       ? `${providerLabel(s.liveProvider)} · ${s.liveModel}`
       : "No live provider configured · add an API key";
     el.liveChip.textContent = s.liveConfigured ? providerLabel(s.liveProvider) : "Off";
     el.liveChip.classList.toggle("off", !s.liveConfigured);
-    markKeyState(el.geminiState, s.geminiKeySet);
-    markKeyState(el.openaiState, s.openaiKeySet);
-    markKeyState(el.openrouterState, s.openrouterKeySet);
-    markKeyState(el.deepseekState, s.deepseekKeySet);
     el.voiceChip.textContent = s.voiceConfigured ? "Ready" : "Off";
     el.voiceChip.classList.toggle("off", !s.voiceConfigured);
     const whisperShort = String(s.whisperModel || "")
@@ -410,28 +393,16 @@
   }
 
   function hasPendingKeys() {
-    return keyInputs.some(([, id]) => el[id].value.trim().length > 0);
+    return false;
   }
 
   async function save() {
     if (saving) return false;
     const patch = {
-      liveProvider: el.liveProvider.value,
-      geminiLiveModel: el.geminiModel.value.trim(),
-      openaiRealtimeModel: el.openaiModel.value.trim(),
-      openrouterLiveModel: el.openrouterModel.value.trim(),
       alwaysListen,
       voiceInput: el.voiceInput.value.trim() || "default",
       glassLevel: Number(el.glassRange.value) || 0,
     };
-    for (const [field, id] of keyInputs) {
-      const input = el[id];
-      const value = input.value.trim();
-      if (value) {
-        patch[field] = value;
-        input.value = "";
-      }
-    }
     saving = true;
     el.save.disabled = true;
     try {
@@ -472,23 +443,6 @@
     if (ev.type === "chrome-accessibility") applyChromeAccessibility(ev.chromeAccessibility);
   });
   el.save.addEventListener("click", () => void save());
-  for (const [, id] of keyInputs) {
-    const input = el[id];
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        void save();
-      }
-    });
-    input.addEventListener("paste", () => {
-      setTimeout(() => {
-        if (input.value.trim().length >= 8) void save();
-      }, 120);
-    });
-    input.addEventListener("change", () => {
-      if (input.value.trim()) void save();
-    });
-  }
   el.updateCheck.addEventListener("click", async () => {
     el.updateCheck.disabled = true;
     try {
@@ -517,6 +471,9 @@
     window.opendive.openOnboarding().catch(() => {});
   });
   el.applyPreset?.addEventListener("click", () => void applySettingsPreset());
+  el.openOnboardingProvider?.addEventListener("click", () => {
+    window.opendive.openOnboarding().catch(() => {});
+  });
   el.chromeA11yEnable?.addEventListener("click", async () => {
     if (!el.chromeA11yEnable || el.chromeA11yEnable.disabled) return;
     el.chromeA11yEnable.disabled = true;
