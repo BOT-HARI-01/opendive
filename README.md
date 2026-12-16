@@ -24,6 +24,15 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 - Download from repo: [docs/demo/opendive-demo.mp4](./docs/demo/opendive-demo.mp4)
 - Storyboard: [docs/demo-script.md](./docs/demo-script.md)
 
+### Drawing on Excalidraw
+
+[![Opendive demo: voice command opens Excalidraw and draws a simple house](docs/demo/opendive-excalidraw-demo.jpg)](https://bot-hari-01.github.io/opendive/demo/opendive-excalidraw-demo.mp4)
+
+33 second run with a synthesized voice: "Open excalidraw dot com and draw a simple house." Opendive types the URL in Chrome, loads excalidraw.com, picks the rectangle and line tools, and draws a simple house on the canvas.
+
+- Watch in browser: <https://bot-hari-01.github.io/opendive/demo/opendive-excalidraw-demo.mp4> or the landing page at <https://bot-hari-01.github.io/opendive/#demo>
+- Download from repo: [docs/demo/opendive-excalidraw-demo.mp4](./docs/demo/opendive-excalidraw-demo.mp4)
+
 ## Download
 
 **Status: pre-release and source-first.** No signed binaries from a tagged release are attached to this repository yet. Tagged release builds are produced by [`.github/workflows/release.yml`](./.github/workflows/release.yml); until a tagged release with assets is published, build from source or run the local packaging commands below. The Linux AppImage and tar.gz targets have been built locally with `npm run dist:linux`; macOS and Windows builds are produced by CI on their native runners.
