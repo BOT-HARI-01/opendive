@@ -5,7 +5,7 @@
  */
 import type { Action, ActionRecord } from "../types";
 import { roiDiff, type FrameDiff } from "./frameDiff";
-import { assessRisk, describeAction, isRiskyContext } from "./policy";
+import { assessRisk, confirmationQuestion, describeAction, isRiskyContext, requiresConfirmation } from "./policy";
 
 export interface AtspiHit {
   name: string;
@@ -46,6 +46,9 @@ export interface AtspiMatchResult {
   width?: number;
   height?: number;
   error?: string;
+  window?: string;
+  control?: string;
+  name?: string;
 }
 
 export interface AtspiAppInfo {
@@ -88,6 +91,8 @@ export function parseAtspiHits(raw: string): AtspiHit[] {
         window: typeof h.window === "string" ? h.window : "",
         control: typeof h.control === "string" ? h.control : "",
       });
+      // Keep the raw window token visible to callers through atspiHitsToGrid.
+      // Sibling-window fallback hits carry their own owning window token.
     }
     return out;
   } catch {
@@ -114,7 +119,11 @@ export function parseAtspiMatch(raw: string): AtspiMatchResult {
       ) {
         return { ok: false, error: "invalid control bounds" };
       }
-      return { ok: true, x: m.x, y: m.y, width: m.width, height: m.height };
+      const result: AtspiMatchResult = { ok: true, x: m.x, y: m.y, width: m.width, height: m.height };
+      if (typeof m.window === "string") result.window = m.window;
+      if (typeof m.control === "string") result.control = m.control;
+      if (typeof m.name === "string") result.name = m.name;
+      return result;
     }
     return { ok: false, error: typeof m.error === "string" && m.error ? m.error : "control not found" };
   } catch {
@@ -147,6 +156,36 @@ export function parseAtspiApps(raw: string): AtspiAppInfo[] {
 }
 
 const clampGrid = (v: number) => Math.max(0, Math.min(1000, Math.round(v * 1000)));
+
+/** Keep zero/negative portal stream offsets instead of falling back to the display origin. */
+export function resolveScreenGeometry(
+  display: { x: number; y: number; width: number; height: number },
+  stream?: { positionX?: number; positionY?: number; width?: number; height?: number } | null,
+): ScreenGeometry {
+  const pick = (value: number | undefined, fallback: number): number =>
+    typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  return {
+    width: pick(stream?.width, display.width),
+    height: pick(stream?.height, display.height),
+    offsetX: pick(stream?.positionX, display.x),
+    offsetY: pick(stream?.positionY, display.y),
+  };
+}
+
+/**
+ * Decide whether X11 _NET_ACTIVE_WINDOW should be consulted. On Wayland or
+ * XWayland sessions it can be stale or point at Opendive's own XWayland window,
+ * so the helper prefers the AT-SPI ACTIVE window role there instead.
+ */
+export function shouldUseX11ActiveWindow(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.OPENDIVE_ATSPI_NO_X11 === "1") return false;
+  if (env.WAYLAND_DISPLAY) return false;
+  const session = String(env.XDG_SESSION_TYPE || "").trim().toLowerCase();
+  if (session === "wayland") return false;
+  if (session === "x11") return Boolean(env.DISPLAY);
+  if (session) return false;
+  return Boolean(env.DISPLAY);
+}
 
 export function clampAtspiHit(hit: AtspiHit, geom: ScreenGeometry): AtspiGridHit | null {
   if (geom.width <= 0 || geom.height <= 0) return null;
@@ -290,15 +329,43 @@ export interface ChromeAppLike {
 export const CHROME_ACCESSIBILITY_WARNING =
   "Chrome is running but does not expose Linux accessibility (AT-SPI). Start Chrome with --force-renderer-accessibility or enable accessibility at chrome://accessibility; Opendive will not restart Chrome automatically.";
 
-/** Decide whether running Chrome is accessible through AT-SPI. */
+export const CHROME_HELPER_UNAVAILABLE_WARNING =
+  "Chrome is running, but the Linux AT-SPI helper could not run, so accessibility could not be verified. Install python3-gi and gir1.2-atspi-2.0, then check Settings again; Opendive will not restart Chrome automatically.";
+
+/** True for Chrome/Chromium executable basenames (including truncated comm fallbacks). */
+export function isChromeProcessName(name: string): boolean {
+  const raw = String(name || "").trim().toLowerCase();
+  const base = raw.split(/[\\/]/).pop() || "";
+  if (!base) return false;
+  if (/crashpad/.test(base)) return false;
+  return (
+    base === "chrome" ||
+    base === "chromium" ||
+    base === "google-chrome" ||
+    base === "google-chrome-stable" ||
+    base === "chromium-browser" ||
+    /^(?:google-)?chrome(?:-[a-z0-9._-]+)?$/.test(base) ||
+    /^chromium(?:-[a-z0-9._-]+)?$/.test(base)
+  );
+}
+
+/**
+ * Decide whether running Chrome is accessible through AT-SPI. A window node is
+ * not enough: Chrome must expose at least one accessible child/control. When
+ * the helper itself is unavailable, report that instead of blaming Chrome.
+ */
 export function evaluateChromeAccessibility(
   chromeRunning: boolean,
   apps: ChromeAppLike[],
   now = Date.now(),
+  helperAvailable = true,
 ): ChromeAccessibilityStatus {
   if (!chromeRunning) return { running: false, exposed: true, warning: "", checkedAt: now };
+  if (!helperAvailable) {
+    return { running: true, exposed: false, warning: CHROME_HELPER_UNAVAILABLE_WARNING, checkedAt: now };
+  }
   const exposed = apps.some(
-    (a) => /chrom(e|ium)/i.test(a.name || "") && (a.windows > 0 || (a.children ?? 0) > 0),
+    (a) => /chrom(e|ium)/i.test(a.name || "") && a.windows > 0 && (a.children ?? 0) > 0,
   );
   return {
     running: true,
@@ -306,4 +373,38 @@ export function evaluateChromeAccessibility(
     warning: exposed ? "" : CHROME_ACCESSIBILITY_WARNING,
     checkedAt: now,
   };
+}
+
+export interface ActionReviewDecision {
+  review: boolean;
+  risky: boolean;
+  reason: "" | "risky" | "no-accessible-control";
+  question: string;
+}
+
+/**
+ * Shared confirmation/review decision used by live, delegate, and legacy
+ * session paths. Risky actions always use the deterministic policy question;
+ * otherwise unlabelled coordinate clicks get the accessible-control review.
+ */
+export function decideActionReview(
+  action: Action,
+  task: string,
+  history: ActionRecord[],
+  gridBoxes: Array<{ box: number[] }>,
+  margin = 18,
+): ActionReviewDecision {
+  if (requiresConfirmation(action, task, history)) {
+    return {
+      review: true,
+      risky: true,
+      reason: "risky",
+      question: confirmationQuestion(action, task, history),
+    };
+  }
+  if (!isRawCoordinateClick(action)) {
+    return { review: false, risky: false, reason: "", question: "" };
+  }
+  const decision = decideCoordinateClickReview(action, task, history, gridBoxes, margin);
+  return { review: decision.review, risky: false, reason: decision.reason, question: decision.question };
 }

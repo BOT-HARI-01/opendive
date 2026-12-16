@@ -27,12 +27,14 @@ import {
   atspiHitsToGrid,
   atspiRectToGrid,
   checkPointerTargetsStale,
-  decideCoordinateClickReview,
+  decideActionReview,
   evaluateChromeAccessibility,
+  isChromeProcessName,
   isRawCoordinateClick,
   parseAtspiApps,
   parseAtspiHits,
   parseAtspiMatch,
+  resolveScreenGeometry,
   type AtspiAppInfo,
   type AtspiGridHit,
   type AtspiHit,
@@ -675,6 +677,12 @@ function removePidFile(): void {
   }
 }
 
+async function freshCoordinateReviewBoxes(_action: Action, signal: AbortSignal): Promise<Array<{ box: number[] }>> {
+  if (process.platform !== "linux") return [];
+  const grid = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
+  return grid.map((item) => ({ box: item.box }));
+}
+
 async function runSession(opts: {
   actor: Actor;
   executor: Executor;
@@ -712,6 +720,7 @@ async function runSession(opts: {
     settleMs: cfg.settleMs,
     confirm: cfg.confirm,
     localCommands: true,
+    coordinateReview: freshCoordinateReviewBoxes,
     onEvent: (type, data) => {
       if (type === "model.decision") {
         sendBar({
@@ -1433,7 +1442,7 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       (action.type === "click" || action.type === "double_click" || action.type === "right_click")
     ) {
       const target = action.target.trim();
-      const resolved = await resolveAtspiTarget(action, target);
+      const resolved = await resolveAtspiTarget(action, target, signal);
       if (!resolved.ok) {
         const why = resolved.error || "no accessible control matched";
         notes.push(
@@ -1473,11 +1482,13 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       const risky = requiresConfirmation(action, taskContext, liveRecords);
       let question = risky ? confirmationQuestion(action, taskContext, liveRecords) : "";
       // Unlabelled coordinate clicks get a quick review preview when the
-      // context is risky or the point is not near any accessible control from
-      // the cached list query. Benign clicks near AX controls stay frictionless.
+      // context is risky or the point is not near any accessible control.
+      // Fetch a fresh active-window list (bypassing the find/list cache) so a
+      // recent window switch cannot leave stale review boxes. Benign clicks
+      // near AX controls stay frictionless.
       if (!risky && isRawCoordinateClick(action)) {
-        const cachedBoxes = atspiToGrid(await atspiList(48)).slice(0, 48);
-        const review = decideCoordinateClickReview(action, taskContext, liveRecords, cachedBoxes);
+        const boxes = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
+        const review = decideActionReview(action, taskContext, liveRecords, boxes);
         if (review.review) question = review.question;
       }
       if (question) {
@@ -1806,13 +1817,13 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         if (!target) {
           output = "find needs a target description.";
         } else {
-          const matches = atspiToGrid(await atspiFind(target)).slice(0, 6);
+          const matches = atspiToGrid(await atspiFind(target, false, liveAbort?.signal)).slice(0, 6);
           if (matches.length) {
             output =
               JSON.stringify(matches) +
               "\nClick the box with click box x1 y1 x2 y2 (or click_x click_y), or re-verify with click @\"Name\" window=<window> control=<control> after confirming on the current frame.";
           } else {
-            const ocr = await ocrFindOnLiveFrame(target);
+            const ocr = await ocrFindOnLiveFrame(target, liveAbort?.signal);
             if (!ocr.available) {
               output = `No accessible control matched in the active window. OCR fallback unavailable (tesseract not installed): ${ocr.error || "tesseract not found on PATH"}. Use click box on the visible frame instead.`;
             } else if (ocr.hits.length) {
@@ -1930,16 +1941,12 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
 
 function currentScreenGeometry(): ScreenGeometry {
   const disp = screen.getPrimaryDisplay().bounds;
-  return {
-    width: livePortal?.stream.width || disp.width,
-    height: livePortal?.stream.height || disp.height,
-    offsetX: livePortal?.stream.positionX || disp.x,
-    offsetY: livePortal?.stream.positionY || disp.y,
-  };
+  return resolveScreenGeometry(disp, livePortal?.stream);
 }
 
 const atspiCache = new Map<string, { at: number; hits: AtspiHit[] }>();
 const ATSPI_CACHE_TTL_MS = 2000;
+const ATSPI_TIMEOUT_MS = 2500;
 
 function atspiScriptPath(): string | null {
   const script = app.isPackaged
@@ -1948,27 +1955,55 @@ function atspiScriptPath(): string | null {
   return fs.existsSync(script) ? script : null;
 }
 
-function execAtspi(args: string[], timeoutMs = 4000): Promise<string | null> {
+function execAtspi(args: string[], timeoutMs = ATSPI_TIMEOUT_MS, signal?: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
     if (process.platform !== "linux") return resolve(null);
     const script = atspiScriptPath();
     if (!script) return resolve(null);
-    execFile("python3", [script, ...args], { timeout: timeoutMs, maxBuffer: 512 * 1024 }, (err, stdout) => {
-      if (err) return resolve(null);
-      resolve(String(stdout || ""));
-    });
+    if (signal?.aborted) return resolve(null);
+    let settled = false;
+    const done = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => done(null);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const child = execFile(
+        "python3",
+        [script, ...args],
+        {
+          timeout: timeoutMs,
+          maxBuffer: 512 * 1024,
+          signal,
+          env: { ...process.env, OPENDIVE_PID: String(process.pid) },
+        },
+        (err, stdout) => {
+          if (err) return done(null);
+          done(String(stdout || ""));
+        },
+      );
+      child.on("error", () => done(null));
+    } catch {
+      done(null);
+    }
   });
 }
 
 /** Cached query for find/show_numbers only; fresh requests never read or write the cache. */
-async function atspiQuery(args: string[], opts: { cacheKey?: string; fresh?: boolean } = {}): Promise<AtspiHit[]> {
+async function atspiQuery(
+  args: string[],
+  opts: { cacheKey?: string; fresh?: boolean; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<AtspiHit[]> {
   if (process.platform !== "linux") return [];
   const key = opts.fresh ? undefined : opts.cacheKey;
   if (key) {
     const cached = atspiCache.get(key);
     if (cached && Date.now() - cached.at < ATSPI_CACHE_TTL_MS) return cached.hits;
   }
-  const out = await execAtspi(args, 4000);
+  const out = await execAtspi(args, opts.timeoutMs ?? ATSPI_TIMEOUT_MS, opts.signal);
   if (out == null) return [];
   const hits = parseAtspiHits(out);
   if (key) {
@@ -1981,28 +2016,57 @@ async function atspiQuery(args: string[], opts: { cacheKey?: string; fresh?: boo
   return hits;
 }
 
-function atspiFind(target: string, fresh = false): Promise<AtspiHit[]> {
-  return atspiQuery([target], { cacheKey: `find:${target.trim().toLowerCase()}`, fresh });
+function atspiFind(target: string, fresh = false, signal?: AbortSignal): Promise<AtspiHit[]> {
+  return atspiQuery([target], { cacheKey: `find:${target.trim().toLowerCase()}`, fresh, signal });
 }
 
-function atspiList(limit = 48, fresh = false): Promise<AtspiHit[]> {
-  return atspiQuery(["--list", String(limit)], { cacheKey: `--list:${limit}`, fresh });
+function atspiList(limit = 48, fresh = false, signal?: AbortSignal): Promise<AtspiHit[]> {
+  return atspiQuery(["--list", String(limit)], { cacheKey: `--list:${limit}`, fresh, signal });
 }
 
-/** Always fresh (never cached): confirms the exact control still exists in the active window. */
-async function atspiMatches(windowToken: string, controlToken: string, name: string): Promise<AtspiMatchResult> {
+/** Always fresh (never cached): confirms a pinned control in its owning window. */
+async function atspiMatches(
+  windowToken: string,
+  controlToken: string,
+  name = "",
+  signal?: AbortSignal,
+): Promise<AtspiMatchResult> {
   if (process.platform !== "linux") return { ok: false, error: "AT-SPI is Linux-only" };
   if (!windowToken || !controlToken) return { ok: false, error: "missing window or control token" };
-  const out = await execAtspi(["--matches", windowToken, controlToken, name], 3500);
-  if (out == null) return { ok: false, error: "AT-SPI helper unavailable" };
+  const args = ["--matches", windowToken, controlToken];
+  const canonicalName = name.trim();
+  if (canonicalName) args.push(canonicalName);
+  const out = await execAtspi(args, ATSPI_TIMEOUT_MS, signal);
+  if (out == null) return { ok: false, error: signal?.aborted ? "AT-SPI verification aborted" : "AT-SPI helper unavailable" };
   return parseAtspiMatch(out);
 }
 
-async function atspiApps(): Promise<AtspiAppInfo[]> {
-  if (process.platform !== "linux") return [];
-  const out = await execAtspi(["--apps"], 3000);
-  if (out == null) return [];
-  return parseAtspiApps(out);
+/** Fresh find + verify in a single helper invocation (never cached). */
+async function atspiResolve(query: string, windowToken = "", signal?: AbortSignal): Promise<AtspiMatchResult> {
+  if (process.platform !== "linux") return { ok: false, error: "AT-SPI is Linux-only" };
+  const args = ["--resolve", query];
+  if (windowToken) args.push("--window", windowToken);
+  const out = await execAtspi(args, ATSPI_TIMEOUT_MS, signal);
+  if (out == null) return { ok: false, error: signal?.aborted ? "AT-SPI lookup aborted" : "AT-SPI helper unavailable" };
+  return parseAtspiMatch(out);
+}
+
+interface AtspiAppsStatus {
+  available: boolean;
+  apps: AtspiAppInfo[];
+}
+
+async function atspiAppsStatus(signal?: AbortSignal): Promise<AtspiAppsStatus> {
+  if (process.platform !== "linux") return { available: false, apps: [] };
+  const out = await execAtspi(["--apps"], ATSPI_TIMEOUT_MS, signal);
+  if (out == null) return { available: false, apps: [] };
+  try {
+    const parsed = JSON.parse(out);
+    if (!Array.isArray(parsed)) return { available: false, apps: [] };
+  } catch {
+    return { available: false, apps: [] };
+  }
+  return { available: true, apps: parseAtspiApps(out) };
 }
 
 interface AtspiResolution {
@@ -2014,34 +2078,44 @@ interface AtspiResolution {
   error?: string;
 }
 
-async function resolveAtspiTarget(action: Action, target: string): Promise<AtspiResolution> {
-  let windowToken = action.window?.trim() || "";
-  let controlToken = action.control?.trim() || "";
-  let nameForMatch = target;
-  if (!windowToken || !controlToken) {
-    // Fresh find query (not cached) to discover the current tokens, then a
-    // fresh --matches verification below. Cached find/show_numbers results are
-    // never trusted for dispatch.
-    const grid = atspiToGrid(await atspiFind(target, true)).slice(0, 1);
-    if (!grid.length) return { ok: false, error: `no accessible control matched "${target}" in the active window` };
-    const best = grid[0];
-    if (!best.window || !best.control) return { ok: false, error: `accessible control "${target}" has no verification token` };
-    if (action.window && best.window !== action.window.trim()) {
+async function resolveAtspiTarget(action: Action, target: string, signal?: AbortSignal): Promise<AtspiResolution> {
+  const pinnedWindow = action.window?.trim() || "";
+  const pinnedControl = action.control?.trim() || "";
+  let match: AtspiMatchResult;
+  if (pinnedWindow && pinnedControl) {
+    // Tokens are the control identity: one fresh verification call, no
+    // separate find spawn and no raw model-name exact comparison.
+    match = await atspiMatches(pinnedWindow, pinnedControl, "", signal);
+    if (!match.ok) {
+      return {
+        ok: false,
+        error: `control "${target}" vanished or changed since it was located (${match.error || "no longer in its window"})`,
+      };
+    }
+    if (match.window && match.window !== pinnedWindow) {
       return { ok: false, error: `active window changed for "${target}"` };
     }
-    if (action.control && best.control !== action.control.trim()) {
+    if (match.control && match.control !== pinnedControl) {
       return { ok: false, error: `control "${target}" changed since it was located` };
     }
-    windowToken = best.window;
-    controlToken = best.control;
-    nameForMatch = best.name || target;
+  } else {
+    // Text-only (or partial-token) target: fresh find + verify in one helper
+    // invocation, returning canonical tokens from the re-query.
+    match = await atspiResolve(target, pinnedWindow, signal);
+    if (!match.ok) {
+      return { ok: false, error: match.error || `no accessible control matched "${target}" in the active window` };
+    }
+    if (pinnedWindow && match.window && match.window !== pinnedWindow) {
+      return { ok: false, error: `active window changed for "${target}"` };
+    }
+    if (pinnedControl && match.control && match.control !== pinnedControl) {
+      return { ok: false, error: `control "${target}" changed since it was located` };
+    }
   }
-  const match = await atspiMatches(windowToken, controlToken, nameForMatch);
-  if (!match.ok) {
-    return {
-      ok: false,
-      error: `control "${target}" vanished or changed since it was located (${match.error || "no longer in the active window"})`,
-    };
+  const windowToken = match.window || pinnedWindow;
+  const controlToken = match.control || pinnedControl;
+  if (!windowToken || !controlToken) {
+    return { ok: false, error: `accessible control "${target}" has no verification token` };
   }
   const cell = atspiRectToGrid(
     { x: match.x ?? 0, y: match.y ?? 0, width: match.width ?? 0, height: match.height ?? 0 },
@@ -2083,65 +2157,83 @@ interface OcrFindResult {
 }
 
 /** Optional local OCR fallback on the newest live frame; skipped if tesseract is absent. */
-function ocrFindOnLiveFrame(query: string): Promise<OcrFindResult> {
+function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFindResult> {
   const bin = findTesseract();
   if (!bin) return Promise.resolve({ available: false, hits: [], error: "tesseract not found on PATH" });
+  if (signal?.aborted) return Promise.resolve({ available: true, hits: [], error: "OCR aborted" });
   const frame = liveBus?.latest();
   if (!frame) return Promise.resolve({ available: true, hits: [], error: "no live frame" });
   return new Promise((resolve) => {
     let done = false;
     let stdout = "";
+    let timer: NodeJS.Timeout | null = null;
+    let child: ReturnType<typeof spawn> | null = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
     const finish = (result: OcrFindResult) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      cleanup();
       resolve(result);
     };
-    const child = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"] });
-    const timer = setTimeout(() => {
+    const killChild = () => {
       try {
-        child.kill("SIGKILL");
+        child?.kill("SIGKILL");
       } catch {
         /* ignore */
       }
+    };
+    const onAbort = () => {
+      killChild();
+      finish({ available: true, hits: [], error: "OCR aborted" });
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"] });
+    child = proc;
+    timer = setTimeout(() => {
+      killChild();
       finish({ available: true, hits: [], error: "OCR timed out" });
-    }, 3000);
-    child.stdout.on("data", (chunk: Buffer) => {
+    }, 1500);
+    proc.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
       if (stdout.length > 2_000_000) {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* ignore */
-        }
+        killChild();
         finish({ available: true, hits: [], error: "OCR output too large" });
       }
     });
-    child.on("error", () => finish({ available: true, hits: [], error: "OCR failed to start" }));
-    child.on("close", () => {
+    proc.on("error", () => finish({ available: true, hits: [], error: "OCR failed to start" }));
+    proc.on("close", () => {
       if (done) return;
       const words = parseTesseractTsv(stdout);
       const matched = matchOcrWords(words, query, 6);
       finish({ available: true, hits: ocrWordsToGrid(matched, currentScreenGeometry()) });
     });
-    child.stdin.on("error", () => {});
-    child.stdin.end(frame.jpeg);
+    proc.stdin.on("error", () => {});
+    proc.stdin.end(frame.jpeg);
   });
 }
 
 /** Detect a running Chrome/Chromium process without touching or restarting it. */
 function isChromeProcessRunning(): boolean {
   if (process.platform !== "linux") return false;
-  const names = new Set(["chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]);
   try {
     for (const entry of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(entry)) continue;
+      const names: string[] = [];
       try {
-        const comm = fs.readFileSync(`/proc/${entry}/comm`, "utf8").trim().toLowerCase();
-        if (names.has(comm)) return true;
+        names.push(path.basename(fs.readlinkSync(`/proc/${entry}/exe`)));
+      } catch {
+        /* process exited or permission denied */
+      }
+      try {
+        const cmd = fs.readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0")[0];
+        if (cmd) names.push(path.basename(cmd));
       } catch {
         /* process exited or unreadable */
       }
+      if (names.some((name) => isChromeProcessName(name))) return true;
     }
   } catch {
     return false;
@@ -2176,8 +2268,8 @@ async function checkChromeAccessibility(): Promise<ChromeAccessibilityStatus> {
     broadcastChromeAccessibility();
     return chromeAccessibility;
   }
-  const apps = await atspiApps();
-  const next = evaluateChromeAccessibility(true, apps, Date.now());
+  const appsStatus = await atspiAppsStatus();
+  const next = evaluateChromeAccessibility(true, appsStatus.apps, Date.now(), appsStatus.available);
   const changed = next.warning !== chromeAccessibility.warning || next.exposed !== chromeAccessibility.exposed;
   chromeAccessibility = next;
   if (next.warning) {
@@ -2261,6 +2353,7 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
         frames: bus,
         confirm: cfg.confirm,
         localCommands: true,
+        coordinateReview: freshCoordinateReviewBoxes,
         ui: {
           status: () => {},
           confirm: async (question, signal) => requestConfirmation(question, signal),

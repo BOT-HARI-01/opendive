@@ -3,14 +3,18 @@
 
 Usage: atspi_find.py "<query>" [limit]   (search by name)
        atspi_find.py --list [limit]      (list clickable controls for numbering)
-       atspi_find.py --matches <window> <control> <name>
-                                         (confirm a control still exists in the active window)
+       atspi_find.py --matches <window> <control> [name]
+                                         (confirm a pinned control in its window)
+       atspi_find.py --resolve <query> [--window <token>]
+                                         (fresh find + verify in one invocation)
        atspi_find.py --apps              (list running AT-SPI applications)
 Prints a JSON list of matches with screen-pixel extents plus stable `window`
-and `control` tokens. Results are scoped to the frontmost window's application:
-X11 root properties (_NET_ACTIVE_WINDOW / _NET_WM_PID) are used via python-xlib
-when available, with an AT-SPI ACTIVE window-role fallback. Apps that do not
-expose accessibility simply produce no matches; callers fall back to vision.
+and `control` tokens. Results prefer the frontmost window's application and
+tag fallback sibling-window hits with their own window token. On X11,
+_NET_ACTIVE_WINDOW / _NET_WM_PID are used via python-xlib when available; on
+Wayland/XWayland sessions the AT-SPI ACTIVE window-role node is preferred.
+Apps that do not expose accessibility simply produce no matches; callers
+fall back to vision.
 """
 import hashlib
 import json
@@ -42,7 +46,26 @@ NODE_BUDGET = 9000
 
 
 def words(text):
-    return [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w and w not in STOP]
+    return [w for w in re.findall(r"[^\W_]+", (text or "").casefold()) if w and w not in STOP]
+
+
+def name_matches(query, candidate):
+    """Case-insensitive token/word matching like the find query path."""
+    q = (query or "").strip()
+    c = (candidate or "").strip()
+    if not q or not c:
+        return not q
+    qt = words(q)
+    ct = words(c)
+    if not qt or not ct:
+        return q.casefold() == c.casefold()
+    if " ".join(qt) == " ".join(ct):
+        return True
+    return any(
+        t == w or (len(t) > 2 and (w.startswith(t) or t.startswith(w)))
+        for t in qt
+        for w in ct
+    )
 
 
 def state_set(node):
@@ -121,9 +144,68 @@ def fallback_token(seed):
     return "h:" + hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def ignored_pids():
+    pids = {os.getpid(), os.getppid()}
+    for key in ("OPENDIVE_PID",):
+        raw = (os.environ.get(key) or "").strip()
+        if raw.isdigit():
+            pids.add(int(raw))
+    return pids
+
+
+def is_python_pid(pid):
+    if not pid:
+        return False
+    try:
+        comm = open("/proc/%d/comm" % int(pid), "r", encoding="utf-8", errors="replace").read().strip()
+        if comm.startswith("python"):
+            return True
+    except Exception:
+        pass
+    try:
+        raw = open("/proc/%d/cmdline" % int(pid), "rb").read().split(b"\0", 1)[0]
+        base = os.path.basename(raw.decode("utf-8", "replace")).lower()
+        if base.startswith("python"):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_ignored_pid(pid, ignored):
+    if not pid:
+        return False
+    if int(pid) in ignored:
+        return True
+    return is_python_pid(pid)
+
+
+def app_excluded(app, ignored):
+    name = node_name(app).lower()
+    if "gnome-shell" in name:
+        return True
+    return is_ignored_pid(node_pid(app), ignored)
+
+
+def is_x11_session():
+    """Only use X11 root properties on a real X11 session, not Wayland/XWayland."""
+    if os.environ.get("OPENDIVE_ATSPI_NO_X11") == "1":
+        return False
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if session == "wayland":
+        return False
+    if session == "x11":
+        return bool(os.environ.get("DISPLAY"))
+    if session:
+        return False
+    return bool(os.environ.get("DISPLAY"))
+
+
 def x11_active_window():
     """Return {'xid': int, 'pid': int} for the active X11 window, or None."""
-    if os.environ.get("OPENDIVE_ATSPI_NO_X11") == "1":
+    if not is_x11_session():
         return None
     try:
         from Xlib import X, display
@@ -163,20 +245,16 @@ def x11_active_window():
             pass
 
 
-def find_active_atspi_window(desktop, max_apps=40):
-    """Fallback active-window detection through AT-SPI ACTIVE window roles."""
-    for i in range(min(desktop.get_child_count(), max_apps)):
+def find_active_atspi_window(desktop, ignored=None):
+    """Active-window detection through AT-SPI ACTIVE window roles."""
+    if ignored is None:
+        ignored = ignored_pids()
+    for i in range(min(desktop.get_child_count(), 40)):
         try:
             app = desktop.get_child_at_index(i)
         except Exception:
             continue
-        if app is None:
-            continue
-        try:
-            app_name = (app.get_name() or "").lower()
-        except Exception:
-            app_name = ""
-        if "gnome-shell" in app_name:
+        if app is None or app_excluded(app, ignored):
             continue
         try:
             count = min(app.get_child_count(), 80)
@@ -201,42 +279,45 @@ def find_active_atspi_window(desktop, max_apps=40):
     return None, None
 
 
-def resolve_active_scope(desktop):
+def resolve_active_scope(desktop, ignored=None):
     """Return (app, window_node, window_token, source). app=None when unknown."""
-    active = x11_active_window()
-    if active and active.get("pid"):
-        pid = active["pid"]
-        for i in range(min(desktop.get_child_count(), 40)):
-            try:
-                app = desktop.get_child_at_index(i)
-            except Exception:
-                continue
-            if app is None:
-                continue
-            if node_pid(app) == pid:
-                win = None
+    if ignored is None:
+        ignored = ignored_pids()
+    if is_x11_session():
+        active = x11_active_window()
+        if active and active.get("pid") and not is_ignored_pid(active["pid"], ignored):
+            pid = int(active["pid"])
+            for i in range(min(desktop.get_child_count(), 40)):
                 try:
-                    count = min(app.get_child_count(), 80)
+                    app = desktop.get_child_at_index(i)
                 except Exception:
-                    count = 0
-                fallback_win = None
-                for j in range(count):
+                    continue
+                if app is None or app_excluded(app, ignored):
+                    continue
+                if node_pid(app) == pid:
+                    win = None
                     try:
-                        candidate = app.get_child_at_index(j)
+                        count = min(app.get_child_count(), 80)
                     except Exception:
-                        continue
-                    if candidate is None or node_role(candidate) not in WINDOW_ROLES:
-                        continue
-                    if fallback_win is None:
-                        fallback_win = candidate
-                    if has_state(state_set(candidate), "ACTIVE"):
-                        win = candidate
-                        break
-                if win is None:
-                    win = fallback_win
-                token = "x11:%d:%d" % (pid, int(active["xid"]))
-                return app, win, token, "x11"
-    app, win = find_active_atspi_window(desktop)
+                        count = 0
+                    fallback_win = None
+                    for j in range(count):
+                        try:
+                            candidate = app.get_child_at_index(j)
+                        except Exception:
+                            continue
+                        if candidate is None or node_role(candidate) not in WINDOW_ROLES:
+                            continue
+                        if fallback_win is None:
+                            fallback_win = candidate
+                        if has_state(state_set(candidate), "ACTIVE"):
+                            win = candidate
+                            break
+                    if win is None:
+                        win = fallback_win
+                    token = "x11:%d:%d" % (pid, int(active["xid"]))
+                    return app, win, token, "x11"
+    app, win = find_active_atspi_window(desktop, ignored)
     if app is not None:
         pid = node_pid(win) or node_pid(app) or 0
         path = node_path(win)
@@ -262,14 +343,16 @@ def app_window_token(app, win=None):
     return "atspi:%d:%s" % (pid, fallback_token("app|" + name))
 
 
-def list_apps(desktop):
+def list_apps(desktop, ignored=None):
+    if ignored is None:
+        ignored = ignored_pids()
     apps = []
     for i in range(min(desktop.get_child_count(), 40)):
         try:
             app = desktop.get_child_at_index(i)
         except Exception:
             continue
-        if app is None:
+        if app is None or app_excluded(app, ignored):
             continue
         name = node_name(app)
         pid = node_pid(app)
@@ -311,9 +394,11 @@ def main():
     list_mode = bool(raw_args and raw_args[0] == "--list")
     apps_mode = bool(raw_args and raw_args[0] == "--apps")
     matches_mode = bool(raw_args and raw_args[0] == "--matches")
+    resolve_mode = bool(raw_args and raw_args[0] == "--resolve")
     match_window = ""
     match_control = ""
     match_name = ""
+    resolve_window = ""
     if list_mode:
         raw_args = raw_args[1:]
     elif apps_mode:
@@ -324,10 +409,28 @@ def main():
         match_control = raw_args[1] if len(raw_args) > 1 else ""
         match_name = " ".join(raw_args[2:]).strip()
         raw_args = []
+    elif resolve_mode:
+        raw_args = raw_args[1:]
+        filtered = []
+        i = 0
+        while i < len(raw_args):
+            arg = raw_args[i]
+            if arg == "--window" and i + 1 < len(raw_args):
+                resolve_window = raw_args[i + 1]
+                i += 2
+                continue
+            if arg.startswith("--window="):
+                resolve_window = arg.split("=", 1)[1]
+                i += 1
+                continue
+            filtered.append(arg)
+            i += 1
+        raw_args = filtered
 
+    ignored = ignored_pids()
     desktop = Atspi.get_desktop(0)
     if apps_mode:
-        print(json.dumps(list_apps(desktop)))
+        print(json.dumps(list_apps(desktop, ignored)))
         return
 
     limit = 48 if list_mode else 12
@@ -339,10 +442,10 @@ def main():
     results = []
     seen = set()
     budget = [NODE_BUDGET]
-    scope_app, scope_win, scope_token, scope_source = resolve_active_scope(desktop)
+    scope_app, scope_win, scope_token, scope_source = resolve_active_scope(desktop, ignored)
     if scope_app is None:
-        # No active window signal (headless or an app without states): fall back
-        # to the legacy all-apps scan, still tagging each hit with a window token.
+        # No active-window signal (headless or an app without states): fall back
+        # to scanning all apps, still tagging each hit with its own window token.
         scope_source = "fallback"
 
     def hit_record(node, role, name, window_token):
@@ -372,12 +475,12 @@ def main():
         out_list.append(rec)
         return True
 
-    def walk(node, window_token, depth=0, index_path="", out_list=None, match=False, stop_after_one=False):
+    def walk(node, window_token, depth=0, index_path="", out_list=None, stop_after_one=False):
         if out_list is None:
             out_list = results
         if depth > MAX_DEPTH or budget[0] <= 0:
             return None
-        if not match and len(out_list) >= limit * 2:
+        if len(out_list) >= limit * 2:
             return None
         budget[0] -= 1
         try:
@@ -385,9 +488,7 @@ def main():
         except Exception:
             return None
         for i in range(count):
-            if budget[0] <= 0:
-                return None
-            if not match and len(out_list) >= limit * 2:
+            if budget[0] <= 0 or len(out_list) >= limit * 2:
                 return None
             try:
                 child = node.get_child_at_index(i)
@@ -409,19 +510,6 @@ def main():
                     )
             except Exception:
                 hidden = False
-            if match:
-                if not hidden and name and not SECRET_RE.search(name) and role in SEARCH_ROLES:
-                    token = control_token(child, seed + "|" + role + "|" + name)
-                    if token == match_control and name[:80] == match_name[:80]:
-                        ext = node_extents(child)
-                        if ext is not None:
-                            x, y, w, h = ext
-                            if 4 <= w <= 3000 and 4 <= h <= 2000:
-                                return {"ok": True, "x": x, "y": y, "width": w, "height": h}
-                found = walk(child, window_token, depth + 1, seed, out_list, match=True)
-                if found is not None:
-                    return found
-                continue
             if not hidden and name and not SECRET_RE.search(name):
                 if list_mode:
                     if role in CLICKABLE:
@@ -437,43 +525,219 @@ def main():
                             add(child, role, name, window_token, seed, out_list)
                             if len(out_list) > before:
                                 out_list[-1]["score"] = score
-            found = walk(child, window_token, depth + 1, seed, out_list, match=False)
+            walk(child, window_token, depth + 1, seed, out_list)
+        return None
+
+    def match_walk(node, control, display_name, state, depth=0, index_path=""):
+        if depth > MAX_DEPTH or budget[0] <= 0:
+            return None
+        budget[0] -= 1
+        try:
+            count = min(node.get_child_count(), 80)
+        except Exception:
+            return None
+        for i in range(count):
+            if budget[0] <= 0:
+                return None
+            try:
+                child = node.get_child_at_index(i)
+            except Exception:
+                continue
+            if child is None:
+                continue
+            seed = (index_path + "/" + str(i)) if index_path else str(i)
+            role = node_role(child)
+            name = node_name(child)
+            hidden = False
+            try:
+                states = child.get_state_set()
+                if states is not None and hasattr(Atspi, "StateType"):
+                    hidden = not (
+                        states.contains(Atspi.StateType.SHOWING)
+                        and states.contains(Atspi.StateType.VISIBLE)
+                        and states.contains(Atspi.StateType.ENABLED)
+                    )
+            except Exception:
+                hidden = False
+            if not hidden and name and not SECRET_RE.search(name) and role in SEARCH_ROLES:
+                token = control_token(child, seed + "|" + role + "|" + name)
+                if token == control:
+                    state["token_seen"] = True
+                    if not display_name or name_matches(display_name, name):
+                        ext = node_extents(child)
+                        if ext is not None:
+                            x, y, w, h = ext
+                            if 4 <= w <= 3000 and 4 <= h <= 2000:
+                                return {
+                                    "ok": True, "x": x, "y": y, "width": w, "height": h,
+                                    "name": name[:80], "control": token,
+                                }
+                    elif state.get("name_mismatch") is None:
+                        state["name_mismatch"] = name
+            found = match_walk(child, control, display_name, state, depth + 1, seed)
             if found is not None:
                 return found
         return None
 
-    def scan_app(app, token, win_node=None, out_list=None, match=False):
+    def find_window_node(desktop_obj, token):
+        if token.startswith("atspi:"):
+            suffix = token[len("atspi:"):]
+            try:
+                pid_str, _rest = suffix.split(":", 1)
+                pid = int(pid_str)
+            except Exception:
+                return None, None, None
+            if is_ignored_pid(pid, ignored):
+                return None, None, "window belongs to an ignored process"
+            for i in range(min(desktop_obj.get_child_count(), 40)):
+                try:
+                    app = desktop_obj.get_child_at_index(i)
+                except Exception:
+                    continue
+                if app is None or app_excluded(app, ignored):
+                    continue
+                if node_pid(app) != pid:
+                    continue
+                try:
+                    count = min(app.get_child_count(), 80)
+                except Exception:
+                    count = 0
+                for j in range(count):
+                    try:
+                        win = app.get_child_at_index(j)
+                    except Exception:
+                        continue
+                    if win is None or node_role(win) not in WINDOW_ROLES:
+                        continue
+                    if app_window_token(app, win) == token:
+                        return app, win, None
+                return None, None, "window no longer exists for pid %d" % pid
+            return None, None, "application window not found for token"
+        return None, None, "unknown window token"
+
+    def resolve_match_window(token):
+        if not token:
+            return None, None, "missing window token"
+        if scope_token and token == scope_token and scope_app is not None and scope_win is not None:
+            return scope_app, scope_win, None
+        if token.startswith("atspi:"):
+            app, win, err = find_window_node(desktop, token)
+            if err:
+                return None, None, err
+            if scope_app is not None and node_pid(scope_app) != node_pid(app):
+                return None, None, "active window changed (different application)"
+            return app, win, None
+        if token.startswith("x11:"):
+            return None, None, "active window changed"
+        return None, None, "unrecognized window token"
+
+    def verify_in_window(app, win, window_token, control, display_name):
+        budget[0] = NODE_BUDGET
+        state = {"token_seen": False, "name_mismatch": None}
+        found = match_walk(win, control, display_name, state)
+        if found is not None:
+            found["window"] = window_token
+            return found
+        if state.get("name_mismatch") is not None:
+            return {"ok": False, "error": "control token matched but name did not match the pinned control"}
+        if state.get("token_seen"):
+            return {"ok": False, "error": "control matched but has no valid bounds"}
+        return {"ok": False, "error": "control token not found in the requested window"}
+
+    def walk_app_windows(app, out_list, skip_node=None):
+        any_window = False
+        try:
+            count = min(app.get_child_count(), 80)
+        except Exception:
+            count = 0
+        for j in range(count):
+            if budget[0] <= 0 or len(out_list) >= limit * 2:
+                break
+            try:
+                child = app.get_child_at_index(j)
+            except Exception:
+                continue
+            if child is None:
+                continue
+            if node_role(child) in WINDOW_ROLES:
+                any_window = True
+                if child is skip_node:
+                    continue
+                walk(child, app_window_token(app, child), 0, "", out_list)
+        if not any_window:
+            walk(app, app_window_token(app), 0, "", out_list)
+
+    def scan_app(app, token, win_node=None, out_list=None, skip_active=False):
         if out_list is None:
             out_list = results
-        if match:
-            if win_node is not None:
-                return walk(win_node, token, 0, "", out_list, match=True)
-            return walk(app, token, 0, "", out_list, match=True)
         if win_node is not None:
-            walk(win_node, token, 0, "", out_list)
+            if not (scope_source == "fallback" and skip_active):
+                walk(win_node, token, 0, "", out_list)
             if out_list:
-                return None
-            # Some apps expose controls in sibling windows even when one frame
-            # is active; fall back to the app root if the active frame is empty.
-            walk(app, token, 0, "", out_list)
+                return
+            # Some apps expose controls in sibling dialogs/windows even when
+            # the active frame is empty. Tag each fallback hit with its own
+            # real window token so --matches can resolve that exact window.
+            walk_app_windows(app, out_list, skip_node=win_node if skip_active else None)
         else:
-            walk(app, token, 0, "", out_list)
-        return None
+            walk_app_windows(app, out_list)
 
     if matches_mode:
-        # A control only matches when it is still in the *same* active window.
-        if not scope_token or scope_token != match_window or scope_app is None:
-            print(json.dumps({"ok": False, "error": "active window changed"}))
+        app, win, err = resolve_match_window(match_window)
+        if err:
+            print(json.dumps({"ok": False, "error": err}))
             return
-        found = scan_app(scope_app, scope_token, scope_win, [], match=True)
-        if found is None:
-            print(json.dumps({"ok": False, "error": "control not found in active window"}))
+        if win is None:
+            print(json.dumps({"ok": False, "error": "window has no accessible node"}))
+            return
+        if not match_control:
+            print(json.dumps({"ok": False, "error": "missing control token"}))
+            return
+        found = verify_in_window(app, win, match_window, match_control, match_name)
+        print(json.dumps(found))
+        return
+
+    if resolve_mode:
+        target_window = resolve_window
+        if target_window:
+            app, win, err = resolve_match_window(target_window)
+            if err:
+                print(json.dumps({"ok": False, "error": err}))
+                return
+            walk(win, target_window, 0, "", results)
+        elif scope_app is not None:
+            scan_app(scope_app, scope_token, scope_win if scope_source != "fallback" else None, results, skip_active=True)
         else:
+            for i in range(min(desktop.get_child_count(), 40)):
+                if budget[0] <= 0 or len(results) >= limit * 2:
+                    break
+                try:
+                    app = desktop.get_child_at_index(i)
+                except Exception:
+                    continue
+                if app is None or app_excluded(app, ignored):
+                    continue
+                walk_app_windows(app, results)
+        if not results:
+            print(json.dumps({"ok": False, "error": "no accessible control matched \"%s\" in the active window" % query}))
+            return
+        results.sort(key=lambda r: (-r["score"], r["width"] * r["height"]))
+        best = results[0]
+        app, win, err = resolve_match_window(best["window"])
+        if err or win is None:
+            print(json.dumps({"ok": False, "error": err or "window has no accessible node"}))
+            return
+        found = verify_in_window(app, win, best["window"], best["control"], best["name"])
+        if not found.get("ok"):
             print(json.dumps(found))
+            return
+        found["window"] = best["window"]
+        found["control"] = best["control"]
+        print(json.dumps(found))
         return
 
     if scope_app is not None:
-        scan_app(scope_app, scope_token, scope_win if scope_source != "fallback" else None, results)
+        scan_app(scope_app, scope_token, scope_win if scope_source != "fallback" else None, results, skip_active=True)
     else:
         for i in range(min(desktop.get_child_count(), 40)):
             if budget[0] <= 0 or len(results) >= limit * 2:
@@ -482,24 +746,9 @@ def main():
                 app = desktop.get_child_at_index(i)
             except Exception:
                 continue
-            if app is None:
+            if app is None or app_excluded(app, ignored):
                 continue
-            try:
-                if "gnome-shell" in (app.get_name() or "").lower():
-                    continue
-            except Exception:
-                pass
-            win_node = None
-            try:
-                for j in range(min(app.get_child_count(), 80)):
-                    child = app.get_child_at_index(j)
-                    if child is not None and node_role(child) in WINDOW_ROLES:
-                        win_node = child
-                        break
-            except Exception:
-                pass
-            token = app_window_token(app, win_node)
-            scan_app(app, token, None, results)
+            walk_app_windows(app, results)
 
     if not list_mode:
         results.sort(key=lambda r: (-r["score"], r["width"] * r["height"]))

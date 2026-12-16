@@ -309,6 +309,61 @@ test("session: local commands skip the model", async () => {
   assert.equal(ui.dones.at(-1), "Typed 16 characters.");
 });
 
+test("session: delegate/legacy coordinate review runs through AgentSession confirm", async () => {
+  const frames = new CountingFrames();
+  const actor = new ScriptedActor([
+    { type: "click", x: 900, y: 900 },
+    { type: "click", x: 500, y: 500 },
+    { type: "done", summary: "ok" },
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi(true);
+  let reviews = 0;
+  const session = new AgentSession({
+    actor,
+    executor,
+    frames,
+    ui,
+    confirm: true,
+    localCommands: false,
+    settleMs: 0,
+    maxSteps: 6,
+    coordinateReview: async () => {
+      reviews += 1;
+      return [{ box: [460, 460, 540, 540] }];
+    },
+  });
+  const res = await session.run("open the page");
+  assert.equal(res.decision, "done");
+  assert.equal(reviews, 2);
+  assert.equal(ui.confirms.length, 1);
+  assert.match(ui.confirms[0], /no accessible control/i);
+  assert.equal(executor.actions.filter((a) => a.type === "click").length, 2);
+
+  // Risky context still gates even when AT-SPI exposes no controls.
+  const frames2 = new CountingFrames();
+  const actor2 = new ScriptedActor([
+    { type: "click", x: 300, y: 300 },
+    { type: "done", summary: "done" },
+  ]);
+  const ui2 = baseUi(true);
+  const session2 = new AgentSession({
+    actor: actor2,
+    executor: new VirtualExecutor(),
+    frames: frames2,
+    ui: ui2,
+    confirm: true,
+    localCommands: false,
+    settleMs: 0,
+    maxSteps: 4,
+    coordinateReview: async () => [],
+  });
+  const res2 = await session2.run("delete the draft");
+  assert.equal(res2.decision, "done");
+  assert.equal(ui2.confirms.length, 1);
+  assert.match(ui2.confirms[0], /consequential context/i);
+});
+
 test("session: confirmation denial feeds back and stops after 3 denials", async () => {
   const frames = new CountingFrames();
   const actor = new ScriptedActor([

@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-16
+
+### Fixed
+
+- **AT-SPI token/name mismatch:** `--matches` now identifies pinned controls by stable token/path first, walks the owning window, and uses case-insensitive token/word name matching instead of an exact `name[:80]` compare. Pinned clicks send one `--matches <window> <control>` verification call (no separate find spawn); text-only targets use the new combined `--resolve <query>` mode so fresh find plus verify happen in a single helper invocation. Unverified pinned tokens return `{ok: false, error}` with a clear reason. Helper calls use a 2.5 s timeout and receive an AbortSignal on cancellation/barge-in.
+- **Sibling-window tokens:** when the active frame has no matches and the helper falls back to sibling windows under the same app, each hit carries its own real window token (AT-SPI window path) and `--matches` resolves that exact window node.
+- **Active-window scoping:** X11 `_NET_ACTIVE_WINDOW` is only consulted on real X11 sessions; Wayland/XWayland prefers the AT-SPI `ACTIVE` window role. Opendive's pid (`OPENDIVE_PID`), the helper's own process/parent, and Python processes are excluded. With no active window, find scans apps with distinct per-window tokens.
+- **Coordinate-click review parity and cache:** delegate and legacy `AgentSession` paths now pass a fresh coordinate-review fetcher, so unlabelled clicks get the same `assessRisk` decision and bar confirmation as live `act`; benign clicks near accessible controls stay frictionless. Review bypasses the AT-SPI list cache; `--matches` is never cached. Multi-monitor geometry preserves legitimate zero portal offsets.
+- **OCR:** tokenization is Unicode-aware and case/diacritic-folded, multi-word queries group Tesseract words into line boxes, the tesseract timeout is 1.5 s, and the child process is killed on abort.
+- **Chrome accessibility check:** requires at least one accessible Chrome child/control, not just a window node; derives Chrome/Chromium from `/proc/*/exe` or `cmdline` basenames; distinguishes an unavailable AT-SPI helper from Chrome lacking accessibility.
+- **Docs:** removed all unverified comparison-table cells with Freefall facts verified from its README, LICENSE, docs, and v0.2.0 release notes (2026-12-16); updated Linux/security docs and download references.
+
+### Tests
+
+- Added coverage for token-first fuzzy `--matches`, combined `--resolve`, sibling-window fallback tokens, own-pid exclusion, Wayland/X11 scoping decisions, zero-offset geometry, helper-missing/windows-without-children Chrome decisions, Unicode/phrase OCR parsing, and delegate/legacy session coordinate review.
+
 ## [0.2.1] - 2026-12-16
 
 ### Added

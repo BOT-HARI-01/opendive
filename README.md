@@ -8,7 +8,7 @@
 
 Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
 
-- Publisher: `BOT-HARI-01` | Version: `0.2.1` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.2.2` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website: <https://bot-hari-01.github.io/opendive/>
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
@@ -35,12 +35,12 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.2.1 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.1 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.1); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
+**Status: v0.2.2 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.2 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.2); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
 
 ```bash
-# Linux x64: download from the v0.2.1 release, then
-chmod +x Opendive-Linux-0.2.1-x86_64.AppImage
-./Opendive-Linux-0.2.1-x86_64.AppImage
+# Linux x64: download from the v0.2.2 release, then
+chmod +x Opendive-Linux-0.2.2-x86_64.AppImage
+./Opendive-Linux-0.2.2-x86_64.AppImage
 ```
 
 | Platform | Assets produced by electron-builder | Command | Status |
@@ -306,21 +306,21 @@ Quit Opendive and delete `~/.config/opendive/portal-session.json`, then run agai
 
 ## Comparison with OpenAI Skydive, Freefall, and Opensky
 
-This table reflects this repository and public project documentation reviewed in December 2026. Features of other projects change; check their upstream docs before relying on a row. Freefall is referenced in Opendive's code comments for its capture change gate, energy VAD, and acting-turn lock; Freefall's upstream distribution and full feature set were not independently verified while writing this table.
+This table reflects this repository and public project documentation reviewed on 2026-12-16. The Freefall column was checked against its repository README, LICENSE, docs, and release notes at that date; features of other projects change, so check their upstream docs before relying on a row.
 
-| | Opendive | OpenAI Skydive | Freefall | Opensky |
+| | Opendive | OpenAI Skydive | Freefall (verified 2026-12-16) | Opensky |
 | --- | --- | --- | --- | --- |
-| License and source | MIT, source on GitHub | Closed, in the ChatGPT desktop app | Not verified here | MIT, source on GitHub |
-| Platforms | Linux GNOME Wayland validated; macOS and Windows experimental and unsigned | macOS ChatGPT desktop app (public rollout documented December 2026) | Not verified here | macOS, Windows, Linux downloads; GNOME Wayland from source |
-| Voice and screen live loop | Gemini Live, OpenAI Realtime, OpenRouter | Live screen video and microphone audio in ChatGPT | Code comments reference its change gate, VAD, and acting-turn lock; full design not verified here | Gemini Live, OpenRouter, OpenAI Realtime, plus local/offline options |
-| Bring your own model | Gemini, OpenAI, OpenRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | Not verified here | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
-| Local speech-to-text | Optional local whisper.cpp server; DeepSeek/NIM fallback | Not documented as local in reviewed materials | Not verified here | Optional local Whisper |
-| Linux native path | XDG ScreenCast + RemoteDesktop portals, PipeWire/GStreamer; no root or ydotool | Not available on Linux in reviewed materials | Not verified here | Linux builds target X11 and Hyprland; GNOME Wayland uses portals from source |
-| Accessibility targeting | Linux AT-SPI `find` and `show_numbers` via optional Python helper, with visual fallback | Not documented in reviewed materials | Not verified here | Local active-window control lookup documented with differing behavior |
-| Background delegate planner | Live `task` delegates long jobs to the DeepSeek/NIM planner | Not documented in reviewed materials | Not verified here | Not documented in the public README reviewed |
-| Consequential action approval | Deterministic local gate for live, delegate, and legacy paths with Approve/Deny card | Confirmation before messages and permanent deletes per public docs | Not verified here | Review prompts with Allow once or Cancel |
-| Stop controls | Island Stop, `Ctrl+Shift+Escape`, `opendive stop`, tray Stop | Stop control in the app | Not verified here | Stop button/tray, Esc to stop, Esc twice to hide bar |
-| Distribution | Source first; tag-driven CI for AppImage/tar.gz, dmg/zip, NSIS; pre-release and unsigned for non-Linux | Included with eligible ChatGPT plans | Not verified here | GitHub Releases installers and archives |
+| License and source | MIT, source on GitHub | Closed, in the ChatGPT desktop app | MIT, source on GitHub (Freefall LICENSE) | MIT, source on GitHub |
+| Platforms | Linux GNOME Wayland validated; macOS and Windows experimental and unsigned | macOS ChatGPT desktop app (public rollout documented December 2026) | macOS 14+; Windows MSI and Linux AppImage in preview, unsigned (Freefall README) | macOS, Windows, Linux downloads; GNOME Wayland from source |
+| Voice and screen live loop | Gemini Live, OpenAI Realtime, OpenRouter | Live screen video and microphone audio in ChatGPT | Streams screen frames and voice, starts acting while you speak, and has live mode preview with OpenAI Realtime, Gemini Live, and Gemini Computer Use (Freefall README) | Gemini Live, OpenRouter, OpenAI Realtime, plus local/offline options |
+| Bring your own model | Gemini, OpenAI, OpenRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM, OpenAI-compatible servers, and ChatGPT via Codex CLI (Freefall README) | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
+| Local speech-to-text | Optional local whisper.cpp server; DeepSeek/NIM fallback | Not documented as local in reviewed materials | Optional local whisper.cpp server via `--stt whisper-local`, loopback only (Freefall README) | Optional local Whisper |
+| Linux native path | XDG ScreenCast + RemoteDesktop portals, PipeWire/GStreamer; no root or ydotool | Not available on Linux in reviewed materials | Linux AppImage preview for X11 and Wayland via desktop portals, with AT-SPI accessibility reading (Freefall v0.2.0 release notes) | Linux builds target X11 and Hyprland; GNOME Wayland uses portals from source |
+| Accessibility targeting | Linux AT-SPI `find` and `show_numbers` via optional Python helper, with visual fallback | Not documented in reviewed materials | Reads the target app's accessibility tree into numbered elements with a pre-action re-check; live `find` uses accessibility first and a grounding model fallback (Freefall README) | Local active-window control lookup documented with differing behavior |
+| Background delegate planner | Live `task` delegates long jobs to the DeepSeek/NIM planner | Not documented in reviewed materials | Streaming planner runs each command line as it completes; live `task` hands longer work to the regular planner; MCP and brain servers documented (Freefall README) | Not documented in the public README reviewed |
+| Consequential action approval | Deterministic local gate for live, delegate, and legacy paths with Approve/Deny card | Confirmation before messages and permanent deletes per public docs | Safety gate with rules, risk, confirmation, and a typed decision model; asks before sending, deleting, paying, or entering a password (Freefall README) | Review prompts with Allow once or Cancel |
+| Stop controls | Island Stop, `Ctrl+Shift+Escape`, `opendive stop`, tray Stop | Stop control in the app | Esc twice stops everything, touching the mouse or keyboard pauses, and Esc stops speech (Freefall README) | Stop button/tray, Esc to stop, Esc twice to hide bar |
+| Distribution | Source first; tag-driven CI for AppImage/tar.gz, dmg/zip, NSIS; pre-release and unsigned for non-Linux | Included with eligible ChatGPT plans | macOS DMG, Windows MSI preview (unsigned), Linux AppImage preview, one-line installer with SHA-256 check, and source build via `make app` (Freefall README) | GitHub Releases installers and archives |
 
 ## Documentation
 

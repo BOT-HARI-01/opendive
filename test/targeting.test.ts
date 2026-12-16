@@ -9,15 +9,19 @@ import {
   atspiHitsToGrid,
   atspiRectToGrid,
   checkPointerTargetsStale,
+  decideActionReview,
   decideCoordinateClickReview,
   evaluateChromeAccessibility,
+  isChromeProcessName,
   isRawCoordinateClick,
   parseAtspiApps,
   parseAtspiHits,
   parseAtspiMatch,
+  resolveScreenGeometry,
+  shouldUseX11ActiveWindow,
   type AtspiHit,
 } from "../src/core/targeting";
-import { matchOcrWords, ocrWordsToGrid, parseTesseractTsv } from "../src/core/ocr";
+import { matchOcrWords, ocrTokens, ocrWordsToGrid, parseTesseractTsv } from "../src/core/ocr";
 import type { ActionRecord } from "../src/types";
 
 test("targeting: AT-SPI hit parsing and grid tokens", () => {
@@ -138,16 +142,31 @@ test("targeting: Chrome accessibility detection", () => {
   assert.equal(closed.running, false);
   assert.equal(closed.exposed, true);
   assert.equal(closed.warning, "");
-  const exposed = evaluateChromeAccessibility(true, [{ name: "Google Chrome", windows: 1, children: 0 }], 10);
+  // A window node with zero accessible children is not exposed.
+  const emptyWindow = evaluateChromeAccessibility(true, [{ name: "Google Chrome", windows: 1, children: 0 }], 10);
+  assert.equal(emptyWindow.exposed, false);
+  assert.match(emptyWindow.warning, /--force-renderer-accessibility/);
+  const exposed = evaluateChromeAccessibility(true, [{ name: "Google Chrome", windows: 1, children: 4 }], 10);
   assert.equal(exposed.exposed, true);
   assert.equal(exposed.warning, "");
-  const missing = evaluateChromeAccessibility(true, [{ name: "Firefox", windows: 2 }], 10);
+  const missing = evaluateChromeAccessibility(true, [{ name: "Firefox", windows: 2, children: 3 }], 10);
   assert.equal(missing.running, true);
   assert.equal(missing.exposed, false);
   assert.match(missing.warning, /--force-renderer-accessibility/);
   assert.match(missing.warning, /chrome:\/\/accessibility/);
   const noWindows = evaluateChromeAccessibility(true, [{ name: "Chromium", windows: 0, children: 0 }], 10);
   assert.equal(noWindows.exposed, false);
+  // Missing/broken helper is reported distinctly instead of blaming Chrome.
+  const helperMissing = evaluateChromeAccessibility(true, [], 10, false);
+  assert.equal(helperMissing.running, true);
+  assert.equal(helperMissing.exposed, false);
+  assert.match(helperMissing.warning, /helper/i);
+  assert.doesNotMatch(helperMissing.warning, /force-renderer-accessibility/);
+  assert.equal(isChromeProcessName("google-chrome-stable"), true);
+  assert.equal(isChromeProcessName("/opt/google/chrome/chrome"), true);
+  assert.equal(isChromeProcessName("chromium-browser"), true);
+  assert.equal(isChromeProcessName("chrome_crashpad_handler"), false);
+  assert.equal(isChromeProcessName("electron"), false);
 });
 
 test("ocr: parse tesseract TSV, match query, convert to grid", () => {
@@ -172,6 +191,77 @@ test("ocr: parse tesseract TSV, match query, convert to grid", () => {
   assert.equal(grid[0].click_x, 138);
   assert.equal(grid[0].click_y, 125);
   assert.deepEqual(matchOcrWords(words, ""), []);
+
+  // Multi-word query groups TSV words into a combined line box.
+  const phrase = matchOcrWords(words, "Save changes");
+  assert.equal(phrase.length, 1);
+  assert.equal(phrase[0].text, "Save changes");
+  assert.equal(phrase[0].x, 192);
+  assert.equal(phrase[0].y, 108);
+  assert.equal(phrase[0].width, 258);
+  assert.equal(phrase[0].height, 54);
+
+  // Unicode-aware tokenization and diacritic/case-insensitive matching.
+  const unicodeTsv = [
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+    "5\t1\t1\t1\t1\t1\t10\t10\t80\t20\t90\tCafé",
+    "5\t1\t1\t1\t1\t2\t100\t10\t80\t20\t90\t保存",
+  ].join("\n");
+  const unicodeWords = parseTesseractTsv(unicodeTsv);
+  assert.equal(unicodeWords.length, 2);
+  assert.deepEqual(ocrTokens("  Café,  保存!  "), ["cafe", "保存"]);
+  const accented = matchOcrWords(unicodeWords, "CAFE");
+  assert.equal(accented.length, 1);
+  assert.equal(accented[0].text, "Café");
+  const cjk = matchOcrWords(unicodeWords, "保存");
+  assert.equal(cjk.length, 1);
+  assert.equal(cjk[0].text, "保存");
+});
+
+test("targeting: geometry keeps zero portal offsets and scoping preference", () => {
+  const geom = resolveScreenGeometry(
+    { x: 1920, y: 0, width: 1920, height: 1080 },
+    { positionX: 0, positionY: 0, width: 1280, height: 800 },
+  );
+  assert.deepEqual(geom, { width: 1280, height: 800, offsetX: 0, offsetY: 0 });
+  const fallback = resolveScreenGeometry({ x: 1920, y: 40, width: 1920, height: 1080 }, null);
+  assert.deepEqual(fallback, { width: 1920, height: 1080, offsetX: 1920, offsetY: 40 });
+  // X11 active-window path only on real X11.
+  assert.equal(shouldUseX11ActiveWindow({ DISPLAY: ":0", XDG_SESSION_TYPE: "x11" }), true);
+  assert.equal(shouldUseX11ActiveWindow({ DISPLAY: ":0" }), true);
+  assert.equal(shouldUseX11ActiveWindow({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "x11" }), false);
+  assert.equal(shouldUseX11ActiveWindow({ DISPLAY: ":0", XDG_SESSION_TYPE: "wayland" }), false);
+  assert.equal(shouldUseX11ActiveWindow({ DISPLAY: ":0", OPENDIVE_ATSPI_NO_X11: "1" }), false);
+  assert.equal(shouldUseX11ActiveWindow({ XDG_SESSION_TYPE: "x11" }), false);
+});
+
+test("targeting: sibling window tokens survive grid conversion and action review", () => {
+  const hits = parseAtspiHits(
+    JSON.stringify([
+      { name: "Open", role: "push button", score: 10, x: 10, y: 20, width: 80, height: 30, window: "atspi:111:/win/1", control: "c1" },
+      { name: "Save", role: "push button", score: 10, x: 120, y: 180, width: 80, height: 30, window: "atspi:111:/win/3", control: "c3" },
+    ]),
+  );
+  const grid = atspiHitsToGrid(hits, { width: 1000, height: 1000, offsetX: 0, offsetY: 0 });
+  assert.equal(grid.length, 2);
+  assert.equal(grid[0].window, "atspi:111:/win/1");
+  assert.equal(grid[1].window, "atspi:111:/win/3");
+  assert.notEqual(grid[0].window, grid[1].window);
+  const match = parseAtspiMatch(JSON.stringify({ ok: true, x: 1, y: 2, width: 3, height: 4, window: "atspi:111:/win/3", control: "c3", name: "Save" }));
+  assert.equal(match.window, "atspi:111:/win/3");
+  assert.equal(match.control, "c3");
+
+  const raw = { type: "click" as const, x: 900, y: 900 };
+  const before: ActionRecord[] = [];
+  const far = decideActionReview(raw, "open the page", before, [{ box: [0, 0, 100, 100] }]);
+  assert.equal(far.review, true);
+  assert.equal(far.reason, "no-accessible-control");
+  const near = decideActionReview(raw, "open the page", before, [{ box: [850, 850, 950, 950] }]);
+  assert.equal(near.review, false);
+  const risky = decideActionReview(raw, "delete the draft", before, []);
+  assert.equal(risky.review, true);
+  assert.equal(risky.reason, "risky");
+  assert.equal(decideActionReview({ type: "click", target: "Save", x: 1, y: 1 }, "delete the draft", before, []).review, false);
 });
 
 function writeMockGi(root: string): void {
@@ -235,13 +325,20 @@ class Node:
 
 def get_desktop(index):
     active = os.environ.get("FAKE_ACTIVE", "1")
+    sibling = os.environ.get("FAKE_SIBLING", "") == "1"
     open_btn = Node("Open", "push button", "/fake/win1/open", StateSet([0, 1, 2]), ext=(10, 20, 80, 30), pid=111)
     secret = Node("Password field", "entry", "/fake/win1/secret", StateSet([0, 1, 2]), ext=(10, 60, 80, 30), pid=111)
     hidden = Node("Hidden", "push button", "/fake/win1/hidden", StateSet([0, 1]), ext=(10, 100, 80, 30), pid=111)
     huge = Node("Huge", "push button", "/fake/win1/huge", StateSet([0, 1, 2]), ext=(0, 0, 4000, 20), pid=111)
     frame1_states = StateSet([0, 1, 2, 3] if active == "1" else [0, 1, 2])
-    frame1 = Node("App One", "frame", "/org/a11y/atspi/accessible/1", frame1_states, [open_btn, secret, hidden, huge], (0, 0, 800, 600), 111)
-    app1 = Node("App One", "application", "/org/a11y/atspi/accessible/root1", StateSet([]), [frame1], (0, 0, 1, 1), 111)
+    frame1_children = [] if sibling else [open_btn, secret, hidden, huge]
+    frame1 = Node("App One", "frame", "/org/a11y/atspi/accessible/1", frame1_states, frame1_children, (0, 0, 800, 600), 111)
+    app1_children = [frame1]
+    if sibling:
+        save_btn = Node("Save changes", "push button", "/fake/win3/save", StateSet([0, 1, 2]), ext=(120, 180, 140, 34), pid=111)
+        frame3 = Node("Dialog", "dialog", "/org/a11y/atspi/accessible/3", StateSet([0, 1, 2]), [save_btn], (100, 140, 400, 300), 111)
+        app1_children = [frame1, frame3]
+    app1 = Node("App One", "application", "/org/a11y/atspi/accessible/root1", StateSet([]), app1_children, (0, 0, 1, 1), 111)
     close_btn = Node("Close", "push button", "/fake/win2/close", StateSet([0, 1, 2]), ext=(300, 40, 60, 30), pid=222)
     frame2_states = StateSet([0, 1, 2, 3] if active == "2" else [0, 1, 2])
     frame2 = Node("App Two", "frame", "/org/a11y/atspi/accessible/2", frame2_states, [close_btn], (200, 20, 500, 400), 222)
@@ -289,6 +386,49 @@ test("atspi helper: active-window scoping, tokens, --list, --matches, --apps wit
     const ok = run(["--matches", list[0].window, list[0].control, list[0].name]);
     assert.equal(ok.ok, true);
     assert.deepEqual([ok.x, ok.y, ok.width, ok.height], [10, 20, 80, 30]);
+    // Token-first matching allows case/word drift in the model name.
+    const fuzzyLower = run(["--matches", list[0].window, list[0].control, "open"]);
+    assert.equal(fuzzyLower.ok, true);
+    const fuzzyExtra = run(["--matches", list[0].window, list[0].control, "Open the button"]);
+    assert.equal(fuzzyExtra.ok, true);
+    const tokenOnly = run(["--matches", list[0].window, list[0].control]);
+    assert.equal(tokenOnly.ok, true);
+    const wrongName = run(["--matches", list[0].window, list[0].control, "Cancel"]);
+    assert.equal(wrongName.ok, false);
+    assert.match(String(wrongName.error), /name/i);
+
+    // Combined fresh find + verify in one helper invocation.
+    const resolved = run(["--resolve", "open"]);
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.control, list[0].control);
+    assert.equal(resolved.window, list[0].window);
+    assert.deepEqual([resolved.x, resolved.y, resolved.width, resolved.height], [10, 20, 80, 30]);
+
+    // Sibling-window fallback tags hits with the sibling's own window token
+    // and --matches resolves that exact window node.
+    const siblingHits = run(["save changes"], { FAKE_SIBLING: "1" });
+    assert.equal(siblingHits.length, 1);
+    assert.equal(siblingHits[0].name, "Save changes");
+    assert.equal(siblingHits[0].window, "atspi:111:/org/a11y/atspi/accessible/3");
+    const siblingMatch = run(["--matches", siblingHits[0].window, siblingHits[0].control, "save changes"], { FAKE_SIBLING: "1" });
+    assert.equal(siblingMatch.ok, true);
+    assert.deepEqual([siblingMatch.x, siblingMatch.y, siblingMatch.width, siblingMatch.height], [120, 180, 140, 34]);
+    const siblingResolve = run(["--resolve", "save changes", "--window", siblingHits[0].window], { FAKE_SIBLING: "1" });
+    assert.equal(siblingResolve.ok, true);
+    assert.equal(siblingResolve.window, siblingHits[0].window);
+    // The active frame token that previously owned the fallback hits cannot
+    // verify the sibling control.
+    const wrongSiblingWindow = run(
+      ["--matches", "atspi:111:/org/a11y/atspi/accessible/1", siblingHits[0].control, "Save changes"],
+      { FAKE_SIBLING: "1" },
+    );
+    assert.equal(wrongSiblingWindow.ok, false);
+
+    // Opendive's own pid is excluded from active-window scoping.
+    const ignored = run(["--list", "10"], { OPENDIVE_PID: "111" });
+    assert.ok(!ignored.some((h: AtspiHit) => (h.window || "").startsWith("atspi:111:")));
+    const appsIgnored = run(["--apps"], { OPENDIVE_PID: "111" });
+    assert.ok(!appsIgnored.some((a: { pid: number }) => a.pid === 111));
 
     const wrongControl = run(["--matches", list[0].window, "/fake/win1/nope", "Open"]);
     assert.equal(wrongControl.ok, false);

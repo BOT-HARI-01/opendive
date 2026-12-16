@@ -23,6 +23,7 @@ import {
   parseLocalCommand,
   requiresConfirmation,
 } from "./policy";
+import { decideActionReview, isRawCoordinateClick } from "./targeting";
 
 export interface FrameProvider {
   latest(): Frame | null;
@@ -54,6 +55,8 @@ export interface AgentSessionOptions {
   frameTimeoutMs?: number;
   /** Optional hook called for every recorded event (for tests / CLI output). */
   onEvent?: (type: string, data: Record<string, unknown>) => void;
+  /** Fresh accessible-control boxes used for unlabelled coordinate-click review. */
+  coordinateReview?: (action: Action, signal: AbortSignal) => Promise<Array<{ box: number[] }>>;
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -253,8 +256,25 @@ export class AgentSession {
         }
 
         // ---------- safety gate ----------
-        if (confirmEnabled && requiresConfirmation(action, task, this.history)) {
-          const question = confirmationQuestion(action, task, this.history);
+        let question = "";
+        if (confirmEnabled) {
+          if (requiresConfirmation(action, task, this.history)) {
+            question = confirmationQuestion(action, task, this.history);
+          } else if (isRawCoordinateClick(action)) {
+            let boxes: Array<{ box: number[] }> = [];
+            if (this.opts.coordinateReview) {
+              try {
+                boxes = await this.opts.coordinateReview(action, signal);
+              } catch {
+                boxes = [];
+              }
+              if (signal.aborted) return this.finishStopped(step);
+            }
+            const review = decideActionReview(action, task, this.history, boxes);
+            if (review.review) question = review.question;
+          }
+        }
+        if (question) {
           this.setStatus("waiting_for_user", question);
           this.log("confirmation.requested", { step, action, question });
           let approved = false;
@@ -336,8 +356,25 @@ export class AgentSession {
     signal: AbortSignal,
     step: number,
   ): Promise<{ status: "ok" | "stopped" | "error"; error?: string }> {
-    if (confirmEnabled && requiresConfirmation(action, task, this.history)) {
-      const question = confirmationQuestion(action, task, this.history);
+    let question = "";
+    if (confirmEnabled) {
+      if (requiresConfirmation(action, task, this.history)) {
+        question = confirmationQuestion(action, task, this.history);
+      } else if (isRawCoordinateClick(action)) {
+        let boxes: Array<{ box: number[] }> = [];
+        if (this.opts.coordinateReview) {
+          try {
+            boxes = await this.opts.coordinateReview(action, signal);
+          } catch {
+            boxes = [];
+          }
+          if (signal.aborted) return { status: "stopped" };
+        }
+        const review = decideActionReview(action, task, this.history, boxes);
+        if (review.review) question = review.question;
+      }
+    }
+    if (question) {
       this.setStatus("waiting_for_user", question);
       const approved = (await this.opts.ui?.confirm?.(question, signal)) === true;
       if (signal.aborted) return { status: "stopped" };

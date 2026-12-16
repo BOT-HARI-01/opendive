@@ -11,6 +11,9 @@ export interface OcrWord {
   width: number;
   height: number;
   conf: number;
+  block?: number;
+  par?: number;
+  line?: number;
 }
 
 export interface OcrGridHit {
@@ -45,29 +48,124 @@ export function parseTesseractTsv(tsv: string): OcrWord[] {
     const width = num(cols[8]);
     const height = num(cols[9]);
     if (width < 3 || height < 3) continue;
-    out.push({ text, x: num(cols[6]), y: num(cols[7]), width, height, conf });
+    out.push({
+      text,
+      x: num(cols[6]),
+      y: num(cols[7]),
+      width,
+      height,
+      conf,
+      block: num(cols[2]),
+      par: num(cols[3]),
+      line: num(cols[4]),
+    });
   }
   return out;
 }
 
-function queryTokens(query: string): string[] {
-  return (String(query || "").toLowerCase().match(/[a-z0-9]+/g) || []).filter(Boolean);
+/** Unicode-aware fold: NFKC + lowercase + strip combining marks for comparison. */
+function foldText(text: string): string {
+  return String(text || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "");
 }
 
-/** Rank OCR words against a fuzzy name query. */
-export function matchOcrWords(words: OcrWord[], query: string, limit = 6): Array<OcrWord & { score: number }> {
-  const tokens = queryTokens(query);
-  if (!tokens.length) return [];
-  const scored: Array<OcrWord & { score: number }> = [];
-  for (const w of words) {
-    const ww = (w.text.toLowerCase().match(/[a-z0-9]+/g) || []).filter(Boolean);
-    if (!ww.length) continue;
-    let hit = 0;
-    for (const t of tokens) {
-      if (ww.some((x) => x === t || (t.length > 2 && (x.startsWith(t) || t.startsWith(x))))) hit += 1;
+/** Split on whitespace after Unicode case folding, trimming outer punctuation. */
+export function ocrTokens(text: string): string[] {
+  const out: string[] = [];
+  for (const part of foldText(text).split(/\s+/)) {
+    const token = part.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
+    if (token) out.push(token);
+  }
+  return out;
+}
+
+function tokenHit(tokens: string[], words: string[]): number {
+  let hit = 0;
+  for (const t of tokens) {
+    if (words.some((x) => x === t || (t.length > 2 && (x.startsWith(t) || t.startsWith(x))))) hit += 1;
+  }
+  return hit;
+}
+
+/** Group Tesseract words by block/paragraph/line into combined phrase boxes. */
+export function groupOcrLines(words: OcrWord[]): OcrWord[] {
+  const groups = new Map<string, OcrWord[]>();
+  const order: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    const key =
+      w.block != null && w.par != null && w.line != null
+        ? `${w.block}:${w.par}:${w.line}`
+        : `no-meta:${i}`;
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      order.push(key);
     }
+    groups.get(key)!.push(w);
+  }
+  const out: OcrWord[] = [];
+  for (const key of order) {
+    const group = groups.get(key)!;
+    if (!group.length) continue;
+    const x1 = Math.min(...group.map((w) => w.x));
+    const y1 = Math.min(...group.map((w) => w.y));
+    const x2 = Math.max(...group.map((w) => w.x + w.width));
+    const y2 = Math.max(...group.map((w) => w.y + w.height));
+    const conf = group.reduce((sum, w) => sum + w.conf, 0) / group.length;
+    const meta = group[0];
+    out.push({
+      text: group.map((w) => w.text).join(" "),
+      x: x1,
+      y: y1,
+      width: x2 - x1,
+      height: y2 - y1,
+      conf,
+      block: meta.block,
+      par: meta.par,
+      line: meta.line,
+    });
+  }
+  return out;
+}
+
+/** Rank OCR words/lines against a fuzzy Unicode-aware name query. */
+export function matchOcrWords(words: OcrWord[], query: string, limit = 6): Array<OcrWord & { score: number }> {
+  const tokens = ocrTokens(query);
+  if (!tokens.length) return [];
+  const queryPhrase = tokens.join(" ");
+  const scored: Array<OcrWord & { score: number }> = [];
+  const matchedLineKeys = new Set<string>();
+  const lineKey = (w: OcrWord, index?: number) =>
+    w.block != null && w.par != null && w.line != null ? `${w.block}:${w.par}:${w.line}` : `no-meta:${index ?? -1}`;
+
+  if (tokens.length > 1) {
+    const lines = groupOcrLines(words);
+    for (const line of lines) {
+      const lw = ocrTokens(line.text);
+      if (!lw.length) continue;
+      const hit = tokenHit(tokens, lw);
+      const phrase = lw.join(" ");
+      const exact = phrase === queryPhrase;
+      const allHit = tokens.every((t) => lw.some((x) => x === t || (t.length > 2 && (x.startsWith(t) || t.startsWith(x)))));
+      if (!hit && !exact) continue;
+      if (hit > 0 || exact) {
+        const score = hit * 10 + (exact ? 20 : 0) + (allHit ? 10 : 0) + Math.min(5, Math.max(0, Math.round(line.conf / 25)));
+        scored.push({ ...line, score });
+        if (line.block != null && line.par != null && line.line != null) matchedLineKeys.add(`${line.block}:${line.par}:${line.line}`);
+      }
+    }
+  }
+
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    const ww = ocrTokens(w.text);
+    if (!ww.length) continue;
+    if (matchedLineKeys.has(lineKey(w, i))) continue;
+    const hit = tokenHit(tokens, ww);
     const phrase = ww.join(" ");
-    const queryPhrase = tokens.join(" ");
     const exact = phrase === queryPhrase || ww.some((x) => x === queryPhrase);
     if (!hit && !exact) continue;
     const score = hit * 10 + (exact ? 20 : 0) + Math.min(5, Math.max(0, Math.round(w.conf / 25)));

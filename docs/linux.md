@@ -30,15 +30,15 @@ Optional components:
   python3 -c "import Xlib; print('python-xlib ok')"   # optional
   ```
 
-  On Linux the helper scopes results to the frontmost window's application. It reads `_NET_ACTIVE_WINDOW` / `_NET_WM_PID` through `python-xlib` when available, and otherwise falls back to AT-SPI window roles with the `ACTIVE`/`VISIBLE` states. Every hit includes stable `window` and `control` tokens (X11 pid+xid or AT-SPI object path) alongside `name`, `role`, and screen-pixel `x`/`y`/`width`/`height`. `atspi_find.py --apps` lists running AT-SPI applications, and `atspi_find.py --matches <window> <control> <name>` re-queries the active window and prints `{ok, x, y, width, height}`.
+  On Linux the helper prefers the frontmost window's application. It reads `_NET_ACTIVE_WINDOW` / `_NET_WM_PID` through `python-xlib` only on a real X11 session; on Wayland/XWayland it prefers the AT-SPI window-role node with the `ACTIVE`/`VISIBLE` states. Opendive's own pid (`OPENDIVE_PID`), the helper's process/parent, and Python processes are excluded, and if no active window can be determined it scans apps with distinct per-window tokens. Every hit includes stable `window` and `control` tokens (X11 pid+xid or the owning window's AT-SPI object path) alongside `name`, `role`, and screen-pixel `x`/`y`/`width`/`height`; sibling-window fallback hits carry their own window token. `atspi_find.py --apps` lists running AT-SPI applications, `--matches <window> <control> [name]` verifies a pinned control fresh by token first (with fuzzy case/word name matching when a name is supplied), and `--resolve <query> [--window <token>]` performs a fresh find plus verification in one helper invocation.
 
   This helper is optional. If it is missing or an app does not expose accessibility, `find` and `show_numbers` return no matches and the model falls back to visible-frame targeting (or OCR when tesseract is installed). The core app does not need Python.
-- **OCR fallback for `find` (optional):** `tesseract` with TSV output on `PATH`. When AT-SPI has no match, `find` runs `tesseract --psm 11 tsv` locally on the newest live frame and returns text boxes/click coordinates (marked `source: "ocr"`, not AX-verified). If `tesseract` is not installed the fallback is skipped gracefully with a clear note in the tool result, and the model uses `click box` on the visible frame.
+- **OCR fallback for `find` (optional):** `tesseract` with TSV output on `PATH`. When AT-SPI has no match, `find` runs `tesseract --psm 11 tsv` locally on the newest live frame (1.5 s timeout, abortable on stop) and returns text boxes/click coordinates (marked `source: "ocr"`, not AX-verified). Matching is Unicode-aware and case-folded, and multi-word queries group Tesseract words into line boxes. If `tesseract` is not installed the fallback is skipped gracefully with a clear note in the tool result, and the model uses `click box` on the visible frame.
 - **Diagnostics:** `gdbus`, `xwininfo`.
 
 ## Chrome accessibility (AT-SPI)
 
-Chrome does not expose its accessibility tree to Linux AT-SPI unless accessibility is enabled. Opendive checks at startup and while running whether a Chrome/Chromium process is running and whether it appears in AT-SPI (`atspi_find.py --apps`). It never restarts or reconfigures Chrome for you. If Chrome is running without AT-SPI, Opendive logs a warning once, shows a notice on the bar, and displays a notice card in Settings.
+Chrome does not expose its accessibility tree to Linux AT-SPI unless accessibility is enabled. Opendive checks at startup and while running whether a Chrome/Chromium process is running (from `/proc/*/exe` or `cmdline` basenames) and whether it appears in AT-SPI (`atspi_find.py --apps`) with at least one accessible child/control. It never restarts or reconfigures Chrome for you. If Chrome is running without accessible children, Opendive logs a warning once, shows a notice on the bar, and displays a notice card in Settings. If the AT-SPI helper itself cannot run, the warning says the helper is unavailable instead of blaming Chrome.
 
 Start Chrome with the renderer accessibility flag:
 
@@ -143,14 +143,14 @@ This runs the strict TypeScript build, copies renderer assets into `dist/`, and 
 Run the AppImage:
 
 ```bash
-chmod +x release/Opendive-Linux-0.2.1-x86_64.AppImage
-./release/Opendive-Linux-0.2.1-x86_64.AppImage
+chmod +x release/Opendive-Linux-0.2.2-x86_64.AppImage
+./release/Opendive-Linux-0.2.2-x86_64.AppImage
 ```
 
 If your system does not have FUSE available, try:
 
 ```bash
-./release/Opendive-Linux-0.2.1-x86_64.AppImage --appimage-extract-and-run
+./release/Opendive-Linux-0.2.2-x86_64.AppImage --appimage-extract-and-run
 ```
 
 For the tarball, extract it and run the `opendive` executable inside.
@@ -168,7 +168,7 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 | No matching controls from `find` or `show_numbers` | Run the Python AT-SPI check above. Some apps, including Chrome without accessibility enabled, do not expose a full accessibility tree. For Chrome, see [Chrome accessibility](#chrome-accessibility-at-spi). Install `tesseract` for the OCR fallback in `find`, or use visual frame targeting with `click box`. |
 | `click @"Control"` fails saying the control vanished or changed | The control was re-verified against a fresh active-window query at dispatch time and no longer exists in the same window. Re-inspect the fresh frame and use `show_numbers` or `find` again; the model never clicks stale cached coordinates. |
 | An unlabelled coordinate click asks for review | With confirmation enabled, raw coordinate clicks are previewed when the task context is risky or the point is not near any accessible control returned by the cached active-window list. Approve to proceed; use `find`/`show_numbers` or `click box` for labelled targets. |
-| Chrome warning in Settings or log | Chrome is running without AT-SPI. Restart it yourself with `google-chrome --force-renderer-accessibility` or enable Accessibility mode at `chrome://accessibility`. Opendive does not restart Chrome. |
+| Chrome warning in Settings or log | Chrome is running without accessible AT-SPI controls. Restart it yourself with `google-chrome --force-renderer-accessibility` or enable Accessibility mode at `chrome://accessibility`. If the message says the AT-SPI helper is unavailable, install `python3-gi` and `gir1.2-atspi-2.0`. Opendive does not restart Chrome. |
 | Global shortcuts do nothing | Wayland compositors can reserve shortcuts. Use the bar controls, the tray menu, or `npm run cli -- stop`. |
 | `open` or background launch is rejected | This is intentional. Live and delegated runs use a cursor-only policy: open apps and URLs visibly with the cursor and keyboard. |
 | A click lands on the wrong element | Wait for the next frame, prefer `click box x1 y1 x2 y2` or `find`, and check that the target window is in front. |
