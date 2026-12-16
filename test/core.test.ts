@@ -9,6 +9,7 @@ import { PortalExecutor, VirtualExecutor, launchCommand } from "../src/platform/
 import { nativeLaunchCommand, resolveNativePoint } from "../src/platform/native";
 import { charToKeysym, parseChord, textToKeysyms, KeyError } from "../src/platform/keys";
 import { assessRisk, confirmationQuestion, parseLocalCommand, requiresConfirmation } from "../src/core/policy";
+import { createInstallContext, installHintFor, parseOsRelease } from "../src/core/installHints";
 import { diffGray, roiDiff } from "../src/core/frameDiff";
 import { parseLiveLine, parseLiveLines } from "../src/core/liveCommands";
 import { AgentSession, type FrameProvider } from "../src/core/session";
@@ -633,4 +634,26 @@ test("scroll commands: natural live lines and local scroll parsing", () => {
   assert.deepEqual(parseLocalCommand("scroll down a bit")?.action, { type: "scroll", dy: 3 });
   assert.deepEqual(parseLocalCommand("scroll the page")?.action, { type: "scroll", dy: 3 });
   assert.deepEqual(parseLocalCommand("scroll more")?.action, { type: "scroll", dy: 8 });
+});
+
+test("installHints: OS-specific package manager commands for dependencies", () => {
+  const ubuntu = createInstallContext("linux", 'ID=ubuntu\nID_LIKE=debian\n', ["apt", "dnf"], true);
+  const aptTess = installHintFor("tesseract", ubuntu);
+  assert.ok(aptTess);
+  assert.equal(aptTess.manager, "apt");
+  assert.match(aptTess.command, /apt-get install -y tesseract-ocr/);
+  assert.equal(aptTess.canAutoInstall, true);
+  const aptAtspi = installHintFor("atspi", ubuntu);
+  assert.match(aptAtspi?.command || "", /python3-gi gir1\.2-atspi-2\.0/);
+  const arch = createInstallContext("linux", 'ID=arch\n', ["pacman"], true);
+  assert.match(installHintFor("tesseract", arch)?.command || "", /pacman -S --needed --noconfirm tesseract/);
+  const fedora = createInstallContext("linux", 'ID=fedora\n', ["apt", "dnf"], true);
+  assert.equal(installHintFor("tesseract", fedora)?.manager, "dnf");
+  const mac = createInstallContext("darwin", "", ["brew"], false);
+  assert.match(installHintFor("tesseract", mac)?.command || "", /brew install tesseract/);
+  const win = createInstallContext("win32", "", ["winget"], false);
+  assert.match(installHintFor("tesseract", win)?.command || "", /winget install --id UB-Mannheim\.TesseractOCR -e/);
+  const noPkexec = createInstallContext("linux", 'ID=ubuntu\n', ["apt"], false);
+  assert.equal(installHintFor("tesseract", noPkexec)?.canAutoInstall, false);
+  assert.deepEqual(parseOsRelease('ID="linuxmint"\nID_LIKE="ubuntu debian"\n'), { id: "linuxmint", like: ["ubuntu", "debian"] });
 });

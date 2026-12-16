@@ -9,13 +9,14 @@
  * capture.ts (GStreamer/PipeWire frames), model/ (DeepSeek Flash actor) and
  * core/session.ts (observe -> decide -> gate -> execute).
  */
-import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, safeStorage, screen } from "electron";
+import { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, globalShortcut, ipcMain, nativeImage, safeStorage, screen } from "electron";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
 import { isOfflineDemoSupported, isOfflineShowNumbersCommand, parseOfflineCommand, OFFLINE_DEMO_SAMPLES, PROVIDER_PRESETS, codexAvailability, collectOnboardingChecks, shouldShowOnboarding, summarizeOnboardingChecks, validateApiKey, validateBaseUrl, validateModelName, validatePresetInput, OLLAMA_BASE_URL, OLLAMA_MODEL, isLoopbackUrl, type CodexAvailability, type EnvironmentCheck, type EnvironmentFacts } from "../core/onboarding";
+import { createInstallContext, installHintFor, type PackageManager } from "../core/installHints";
 import { readKeysFile, writeKeysFile, type SafeStorageLike, type StoredKeys } from "../core/keyVault";
 import { sanitizedChildEnv, scrubSecrets, scrubValue, secretValuesFromEnv } from "../core/scrub";
 import { AgentSession } from "../core/session";
@@ -2904,6 +2905,11 @@ function atspiToGrid(hits: AtspiHit[]): AtspiGridHit[] {
 let tesseractChecked = false;
 let tesseractPath: string | null = null;
 
+function resetTesseractCache(): void {
+  tesseractChecked = false;
+  tesseractPath = null;
+}
+
 function findTesseract(): string | null {
   if (tesseractChecked) return tesseractPath;
   tesseractChecked = true;
@@ -4476,7 +4482,38 @@ async function collectOnboardingChecksLive(): Promise<EnvironmentCheck[]> {
       warning: chrome.warning,
     },
   };
-  return collectOnboardingChecks(facts);
+  const checks = collectOnboardingChecks(facts);
+  const managers: PackageManager[] = [];
+  const managerBins: Array<[PackageManager, string]> = [
+    ["apt", "apt-get"],
+    ["dnf", "dnf"],
+    ["pacman", "pacman"],
+    ["zypper", "zypper"],
+    ["apk", "apk"],
+    ["brew", "brew"],
+    ["winget", "winget"],
+    ["choco", "choco"],
+    ["scoop", "scoop"],
+  ];
+  for (const [manager, bin] of managerBins) {
+    if (whichBinary(bin)) managers.push(manager);
+  }
+  let osRelease = "";
+  try {
+    if (process.platform === "linux") osRelease = fs.readFileSync("/etc/os-release", "utf8");
+  } catch {
+    /* ignore missing os-release */
+  }
+  const ctx = createInstallContext(
+    process.platform,
+    osRelease,
+    managers,
+    Boolean(whichBinary("pkexec")),
+    Boolean(process.env.APPIMAGE || process.env.SNAP),
+  );
+  return checks.map((check) =>
+    check.status === "ok" ? check : { ...check, install: installHintFor(check.id, ctx) },
+  );
 }
 
 function settingsPayload(): Record<string, unknown> {
@@ -4723,6 +4760,77 @@ function registerIpc(): void {
   ipcMain.handle("opendive:onboarding-open", () => {
     createOnboardingWindow();
     return true;
+  });
+
+  ipcMain.handle("opendive:clipboard-write", (_evt, text: unknown) => {
+    if (typeof text === "string") clipboard.writeText(text.slice(0, 4000));
+    return true;
+  });
+
+  ipcMain.handle("opendive:install-dependency", async (_evt, id: unknown) => {
+    if (typeof id !== "string") return { ok: false, error: "Unknown dependency." };
+    const managers: PackageManager[] = [];
+    const managerBins: Array<[PackageManager, string]> = [
+      ["apt", "apt-get"],
+      ["dnf", "dnf"],
+      ["pacman", "pacman"],
+      ["zypper", "zypper"],
+      ["apk", "apk"],
+      ["brew", "brew"],
+      ["winget", "winget"],
+      ["choco", "choco"],
+      ["scoop", "scoop"],
+    ];
+    for (const [manager, bin] of managerBins) {
+      if (whichBinary(bin)) managers.push(manager);
+    }
+    let osRelease = "";
+    try {
+      if (process.platform === "linux") osRelease = fs.readFileSync("/etc/os-release", "utf8");
+    } catch {
+      /* ignore */
+    }
+    const ctx = createInstallContext(
+      process.platform,
+      osRelease,
+      managers,
+      Boolean(whichBinary("pkexec")),
+      Boolean(process.env.APPIMAGE || process.env.SNAP),
+    );
+    const hint = installHintFor(id, ctx);
+    if (!hint) return { ok: false, error: "No system package manager was detected for this dependency." };
+    if (!hint.canAutoInstall) {
+      return { ok: false, error: `Automatic install needs a desktop authorization prompt. Copy and run: ${hint.command}`, command: hint.command };
+    }
+    const command = hint.elevated ? "pkexec" : "sh";
+    const args = hint.elevated ? ["sh", "-c", hint.autoCommand] : ["-c", hint.autoCommand];
+    console.error(`[install] ${id} via ${command}`);
+    const result = await new Promise<{ ok: boolean; output?: string; error?: string }>((resolve) => {
+      execFile(
+        command,
+        args,
+        { timeout: 300_000, maxBuffer: 1024 * 1024, env: { ...process.env } },
+        (err, stdout, stderr) => {
+          const tail = `${stdout || ""}\n${stderr || ""}`.trim().slice(-600);
+          if (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            const message =
+              Number(code) === 126 || Number(code) === 127
+                ? "Installation was cancelled or authorization failed."
+                : scrubForLog(err.message);
+            resolve({ ok: false, error: `${message}${tail ? `: ${tail}` : ""}` });
+            return;
+          }
+          resolve({ ok: true, output: tail });
+        },
+      );
+    });
+    if (result.ok) {
+      resetTesseractCache();
+      const checks = await collectOnboardingChecksLive();
+      return { ...result, checks, summary: summarizeOnboardingChecks(checks) };
+    }
+    return result;
   });
 
   ipcMain.on("opendive:onboarding-close", () => {

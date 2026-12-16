@@ -245,6 +245,70 @@
       detail.textContent = check.detail;
       body.appendChild(head);
       body.appendChild(detail);
+      if (check.status !== "ok" && check.install && check.install.command) {
+        const actions = document.createElement("div");
+        actions.className = "check-actions";
+        const note = document.createElement("span");
+        note.className = "install-note";
+        note.textContent = `Install for this system (${check.install.label}): `;
+        actions.appendChild(note);
+        const cmd = document.createElement("code");
+        cmd.className = "install-cmd";
+        cmd.textContent = check.install.command;
+        actions.appendChild(cmd);
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn ghost small";
+        copyBtn.textContent = "Copy command";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await window.opendive.copyText(check.install.command);
+            copyBtn.textContent = "Copied";
+            setTimeout(() => (copyBtn.textContent = "Copy command"), 1600);
+          } catch {
+            showNote("Could not copy to clipboard");
+          }
+        });
+        actions.appendChild(copyBtn);
+        if (check.install.canAutoInstall) {
+          const installBtn = document.createElement("button");
+          installBtn.type = "button";
+          installBtn.className = "btn small";
+          installBtn.textContent = `Install with ${check.install.label}`;
+          installBtn.addEventListener("click", async () => {
+            if (installBtn.disabled) return;
+            installBtn.disabled = true;
+            copyBtn.disabled = true;
+            const original = installBtn.textContent;
+            installBtn.textContent = "Installing...";
+            try {
+              const res = await window.opendive.installDependency(check.id);
+              if (res && res.ok) {
+                showNote(`${check.label} installed.`);
+                if (res.checks) applyChecks({ checks: res.checks, summary: res.summary });
+                else await refreshChecks();
+                return;
+              }
+              showNote((res && res.error) || "Install did not complete.");
+              if (res && res.command) {
+                try {
+                  await window.opendive.copyText(res.command);
+                } catch {
+                  /* ignore */
+                }
+              }
+            } catch (err) {
+              showNote(err instanceof Error ? err.message : "Install did not complete.");
+            } finally {
+              installBtn.disabled = false;
+              copyBtn.disabled = false;
+              installBtn.textContent = original;
+            }
+          });
+          actions.appendChild(installBtn);
+        }
+        body.appendChild(actions);
+      }
       row.appendChild(dot);
       row.appendChild(body);
       el.checks.appendChild(row);

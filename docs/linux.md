@@ -207,3 +207,8 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 ## Privacy note
 
 A shared screen is sent to your configured provider as changed JPEG frames while a live session runs. Close password managers, banking, and private windows before starting, and read [SECURITY.md](../SECURITY.md) and [docs/security.md](./security.md).
+
+
+## Installing missing dependencies from the app
+
+Onboarding checks show an OS-specific install command for each missing item (for example `tesseract-ocr` for OCR). On Ubuntu/Debian it uses apt, on Fedora dnf, on Arch pacman, on openSUSE zypper, on Alpine apk, on macOS Homebrew, and on Windows winget, Chocolatey, or Scoop. Use **Copy command** to run it in a terminal, or **Install with ...** to run the whitelisted package-manager command through the desktop authorization prompt (pkexec on Linux). The checks refresh automatically after install.

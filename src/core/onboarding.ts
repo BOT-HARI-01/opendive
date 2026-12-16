@@ -296,6 +296,7 @@ export interface EnvironmentCheck {
   status: "ok" | "warn" | "fail";
   detail: string;
   required: boolean;
+  install?: import("./installHints").InstallHint | null;
 }
 
 export function collectOnboardingChecks(facts: EnvironmentFacts): EnvironmentCheck[] {

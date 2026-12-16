@@ -247,3 +247,30 @@
 .note[hidden] {
   display: none;
 }
+
+.check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.install-note {
+  opacity: 0.75;
+}
+.install-cmd {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.btn.small {
+  padding: 4px 9px;
+  font-size: 10.5px;
+  border-radius: 8px;
+}
