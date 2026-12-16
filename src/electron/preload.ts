@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("opendive", {
   openSettings: () => ipcRenderer.invoke("opendive:settings-open"),
   settings: () => ipcRenderer.invoke("opendive:settings"),
   saveSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke("opendive:save-settings", patch),
+  enableChromeAccessibility: () => ipcRenderer.invoke("opendive:chrome-enable-accessibility"),
   clearHistory: () => ipcRenderer.invoke("opendive:clear-history"),
   updateState: () => ipcRenderer.invoke("opendive:update-state"),
   checkForUpdates: () => ipcRenderer.invoke("opendive:update-check"),

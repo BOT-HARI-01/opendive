@@ -28,6 +28,7 @@
 
   let running = false;
   let info = null;
+  let chromeAccessibility = null;
   let confirmId = null;
   let toastTimer = null;
   let layoutTimer = null;
@@ -554,6 +555,10 @@
           metaEl.textContent = `Result: ${ev.decision} - ${ev.reason}`;
         }
         break;
+      case "chrome-accessibility":
+        chromeAccessibility = ev.chromeAccessibility || null;
+        if (chromeAccessibility?.warning) statusEl.title = chromeAccessibility.warning;
+        break;
       case "notice":
         if (!running) {
           statusEl.textContent = ev.message;
@@ -587,6 +592,8 @@
       info = await window.opendive.info();
       if (info) {
         applyGlassLevel(info.glassLevel ?? 35);
+        chromeAccessibility = info.chromeAccessibility || null;
+        if (chromeAccessibility?.warning) statusEl.title = chromeAccessibility.warning;
         updateMicTitle();
         if (!info.voiceConfigured && !info.liveConfigured) {
           micBtn.disabled = true;

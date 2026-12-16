@@ -448,6 +448,20 @@ input::placeholder {
   display: none;
 }
 
+.chrome-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chrome-actions .btn[hidden] {
+  display: none;
+}
+
+.note[hidden] {
+  display: none;
+}
+
 .update-progress {
   height: 4px;
   border-radius: 999px;

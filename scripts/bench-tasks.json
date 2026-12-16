@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "note": "Fixed 10 task benchmark from docs/PLAN-v0.3.0.md. The same machine, provider, model, display resolution and network path must be used for every run. Local tasks must execute without a cloud model call. Record raw JSONL and report p50/p95 speech-end to first action, total task time, model calls and retries.",
+  "tasks": [
+    {
+      "id": "local-scroll-down",
+      "phrase": "scroll down",
+      "category": "local",
+      "success": "The active window scrolls down once with the pointer left in place, no model call, first action under 300 ms.",
+      "verifier": "Frame changed after the local scroll and the live model did not repeat the scroll action."
+    },
+    {
+      "id": "local-scroll-up",
+      "phrase": "scroll up",
+      "category": "local",
+      "success": "The active window scrolls up once with the pointer left in place, no model call, first action under 300 ms.",
+      "verifier": "Frame changed after the local scroll and the live model did not repeat the scroll action."
+    },
+    {
+      "id": "local-next-tab",
+      "phrase": "next tab",
+      "category": "local",
+      "success": "The browser switches to the next tab through Ctrl+Tab, no model call.",
+      "verifier": "A different tab title or content is visible in the next settled frame."
+    },
+    {
+      "id": "local-zoom-in",
+      "phrase": "zoom in",
+      "category": "local",
+      "success": "The active page zooms in through Ctrl+plus, no model call.",
+      "verifier": "Page content is visibly larger in the next settled frame."
+    },
+    {
+      "id": "live-open-chrome",
+      "phrase": "open Chrome",
+      "category": "live",
+      "success": "Chrome comes to the foreground through the visible cursor and keyboard path, with no blind background launch.",
+      "verifier": "The Chrome window is active and its accessibility tree answers find after the action."
+    },
+    {
+      "id": "live-open-youtube",
+      "phrase": "open YouTube",
+      "category": "live",
+      "success": "YouTube is open in the active browser window and the model confirms it from a fresh frame.",
+      "verifier": "The page title or a known YouTube control is visible and the model returns a check result."
+    },
+    {
+      "id": "live-search-solar-system",
+      "phrase": "search for the solar system",
+      "category": "live",
+      "success": "The query is typed into a search field and submitted, then results are visible.",
+      "verifier": "The search field no longer holds the raw query and result links appear in the settled frame."
+    },
+    {
+      "id": "live-play-video",
+      "phrase": "play the video",
+      "category": "live",
+      "success": "Playback starts in the current page and the pause control or playing state is visible.",
+      "verifier": "A pause control, progress movement, or playing state is visible in the next settled frame."
+    },
+    {
+      "id": "live-click-search-whatsapp",
+      "phrase": "click search in WhatsApp",
+      "category": "live",
+      "success": "The WhatsApp search control is clicked through an AT-SPI token or a verified box, not a blind coordinate.",
+      "verifier": "The search field receives focus and the control token still verifies at dispatch time."
+    },
+    {
+      "id": "planner-draw-rectangle-excalidraw",
+      "phrase": "draw a rectangle in Excalidraw",
+      "category": "planner",
+      "success": "A rectangle is drawn on the canvas through a delegated multi-step plan with the acting lock held and no duplicate drag.",
+      "verifier": "A rectangle shape appears on the canvas and the planner reports done after a check."
+    }
+  ]
+}

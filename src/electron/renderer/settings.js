@@ -24,7 +24,11 @@
     voiceAsr: $("voiceAsr"),
     captureInfo: $("captureInfo"),
     chromeA11yCard: $("chromeA11yCard"),
+    chromeA11yChip: $("chromeA11yChip"),
     chromeA11yNote: $("chromeA11yNote"),
+    chromeA11yFlag: $("chromeA11yFlag"),
+    chromeA11yConfirm: $("chromeA11yConfirm"),
+    chromeA11yEnable: $("chromeA11yEnable"),
     sessionMeta: $("sessionMeta"),
     historyCount: $("historyCount"),
     clearHistory: $("clearHistory"),
@@ -123,6 +127,37 @@
     node.classList.toggle("set", !!isSet);
   }
 
+  function applyChromeAccessibility(chrome) {
+    if (!el.chromeA11yCard) return;
+    const warning = chrome && chrome.warning ? String(chrome.warning) : "";
+    const running = !!(chrome && chrome.running);
+    const exposed = !!(chrome && chrome.exposed);
+    const helperAvailable = !chrome || chrome.helperAvailable !== false;
+    const forceFlag = !!(chrome && chrome.forceRendererAccessibility);
+    el.chromeA11yCard.hidden = !warning;
+    if (el.chromeA11yNote) el.chromeA11yNote.textContent = warning;
+    if (el.chromeA11yChip) {
+      el.chromeA11yChip.textContent = !helperAvailable
+        ? "Helper missing"
+        : !exposed
+          ? forceFlag
+            ? "Accessibility pending"
+            : "Restart needed"
+          : "Ready";
+    }
+    if (el.chromeA11yFlag) {
+      el.chromeA11yFlag.textContent = running
+        ? forceFlag
+          ? "Detected Chrome process flag: --force-renderer-accessibility is set."
+          : "Detected Chrome process flag: --force-renderer-accessibility is not set."
+        : "";
+    }
+    if (el.chromeA11yConfirm) el.chromeA11yConfirm.hidden = !running || exposed || !helperAvailable;
+    if (el.chromeA11yEnable) {
+      el.chromeA11yEnable.hidden = !warning || !running || exposed || !helperAvailable;
+    }
+  }
+
   function applyState(s) {
     if (!s) return;
     el.version.textContent = s.version || "0.2.1";
@@ -175,12 +210,7 @@
     } else {
       el.sessionMeta.textContent = "clean";
     }
-    const chrome = s.chromeAccessibility;
-    if (el.chromeA11yCard && el.chromeA11yNote) {
-      const warning = chrome && chrome.warning ? String(chrome.warning) : "";
-      el.chromeA11yCard.hidden = !warning;
-      el.chromeA11yNote.textContent = warning;
-    }
+    applyChromeAccessibility(s.chromeAccessibility);
     el.shortcuts.replaceChildren();
     const entries = [
       ["Focus bar", s.shortcuts?.focus],
@@ -273,11 +303,7 @@
     if (!ev) return;
     if (ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
     if (ev.type === "update") applyUpdateState(ev);
-    if (ev.type === "chrome-accessibility" && ev.chromeAccessibility && el.chromeA11yCard && el.chromeA11yNote) {
-      const warning = ev.chromeAccessibility.warning ? String(ev.chromeAccessibility.warning) : "";
-      el.chromeA11yCard.hidden = !warning;
-      el.chromeA11yNote.textContent = warning;
-    }
+    if (ev.type === "chrome-accessibility") applyChromeAccessibility(ev.chromeAccessibility);
   });
   el.save.addEventListener("click", () => void save());
   for (const [, id] of keyInputs) {
@@ -320,6 +346,21 @@
   el.alwaysListen.addEventListener("click", () => {
     alwaysListen = !alwaysListen;
     el.alwaysListen.setAttribute("aria-checked", alwaysListen ? "true" : "false");
+  });
+  el.chromeA11yEnable?.addEventListener("click", async () => {
+    if (!el.chromeA11yEnable || el.chromeA11yEnable.disabled) return;
+    el.chromeA11yEnable.disabled = true;
+    el.chromeA11yEnable.textContent = "Restarting Chrome...";
+    try {
+      const res = await window.opendive.enableChromeAccessibility();
+      if (res && res.chromeAccessibility) applyChromeAccessibility(res.chromeAccessibility);
+      if (res && res.message) showNote(res.message);
+    } catch (err) {
+      showNote(err instanceof Error ? err.message : "Could not restart Chrome");
+    } finally {
+      el.chromeA11yEnable.disabled = false;
+      el.chromeA11yEnable.textContent = "Enable Chrome accessibility";
+    }
   });
   el.clearHistory.addEventListener("click", async () => {
     try {

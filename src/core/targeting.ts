@@ -316,6 +316,10 @@ export function checkPointerTargetsStale(
 export interface ChromeAccessibilityStatus {
   running: boolean;
   exposed: boolean;
+  /** True when a running Chrome main process has --force-renderer-accessibility. */
+  forceRendererAccessibility: boolean;
+  /** False when the AT-SPI helper itself could not be queried. */
+  helperAvailable: boolean;
   warning: string;
   checkedAt: number;
 }
@@ -331,6 +335,9 @@ export const CHROME_ACCESSIBILITY_WARNING =
 
 export const CHROME_HELPER_UNAVAILABLE_WARNING =
   "Chrome is running, but the Linux AT-SPI helper could not run, so accessibility could not be verified. Install python3-gi and gir1.2-atspi-2.0, then check Settings again; Opendive will not restart Chrome automatically.";
+
+export const CHROME_FLAG_WARNING =
+  "Chrome is running with --force-renderer-accessibility, but it has not exposed Linux accessibility (AT-SPI) yet. If controls stay missing, use Enable Chrome accessibility in Settings to restart it, or check chrome://accessibility.";
 
 /** True for Chrome/Chromium executable basenames (including truncated comm fallbacks). */
 export function isChromeProcessName(name: string): boolean {
@@ -359,10 +366,27 @@ export function evaluateChromeAccessibility(
   apps: ChromeAppLike[],
   now = Date.now(),
   helperAvailable = true,
+  forceRendererAccessibility = false,
 ): ChromeAccessibilityStatus {
-  if (!chromeRunning) return { running: false, exposed: true, warning: "", checkedAt: now };
+  if (!chromeRunning) {
+    return {
+      running: false,
+      exposed: true,
+      forceRendererAccessibility: false,
+      helperAvailable: true,
+      warning: "",
+      checkedAt: now,
+    };
+  }
   if (!helperAvailable) {
-    return { running: true, exposed: false, warning: CHROME_HELPER_UNAVAILABLE_WARNING, checkedAt: now };
+    return {
+      running: true,
+      exposed: false,
+      forceRendererAccessibility,
+      helperAvailable: false,
+      warning: CHROME_HELPER_UNAVAILABLE_WARNING,
+      checkedAt: now,
+    };
   }
   const exposed = apps.some(
     (a) => /chrom(e|ium)/i.test(a.name || "") && a.windows > 0 && (a.children ?? 0) > 0,
@@ -370,9 +394,117 @@ export function evaluateChromeAccessibility(
   return {
     running: true,
     exposed,
-    warning: exposed ? "" : CHROME_ACCESSIBILITY_WARNING,
+    forceRendererAccessibility,
+    helperAvailable: true,
+    warning: exposed ? "" : forceRendererAccessibility ? CHROME_FLAG_WARNING : CHROME_ACCESSIBILITY_WARNING,
     checkedAt: now,
   };
+}
+
+export interface ChromeProcRecord {
+  pid: number;
+  /** /proc/<pid>/exe basename or path when readable. */
+  exe?: string;
+  /** /proc/<pid>/cmdline argv (or a NUL/space separated command string). */
+  argv?: string[] | string;
+}
+
+export interface ChromeProcessInfo {
+  pid: number;
+  binary: string;
+  args: string[];
+  forceRendererAccessibility: boolean;
+  userDataDirArgs: string[];
+  profileArgs: string[];
+}
+
+function chromeBaseName(value: string): string {
+  const raw = String(value || "").trim();
+  return raw.split(/[\\/]/).pop() || "";
+}
+
+function optionArgs(args: string[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === name) {
+      if (i + 1 < args.length) {
+        out.push(arg, args[i + 1]);
+        i += 1;
+      }
+    } else if (arg.startsWith(name + "=")) {
+      out.push(arg);
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract Chrome/Chromium browser process records from /proc-like entries.
+ * Renderer, GPU, crashpad and other helper processes are ignored.
+ */
+export function detectChromeProcesses(records: ChromeProcRecord[]): ChromeProcessInfo[] {
+  const out: ChromeProcessInfo[] = [];
+  for (const record of records) {
+    if (!record || !Number.isFinite(record.pid)) continue;
+    const argv = Array.isArray(record.argv)
+      ? record.argv.map((x) => String(x || ""))
+      : String(record.argv || "")
+          .split(/\0|\s+/)
+          .filter(Boolean);
+    const exeName = chromeBaseName(record.exe || "");
+    const arg0 = argv[0] || "";
+    const arg0Name = chromeBaseName(arg0);
+    const exeIsChrome = Boolean(exeName && isChromeProcessName(exeName));
+    const arg0IsChrome = Boolean(arg0Name && isChromeProcessName(arg0Name));
+    if (!exeIsChrome && !arg0IsChrome) continue;
+    const args = argv.slice(1);
+    const typeArg = args.find((arg) => arg.startsWith("--type="));
+    if (typeArg && typeArg.slice("--type=".length).toLowerCase() !== "browser") continue;
+    const binary = exeIsChrome ? String(record.exe) : arg0;
+    if (!binary) continue;
+    const forceRendererAccessibility = args.some(
+      (arg) => arg === "--force-renderer-accessibility" || arg.startsWith("--force-renderer-accessibility="),
+    );
+    out.push({
+      pid: Math.round(record.pid),
+      binary,
+      args,
+      forceRendererAccessibility,
+      userDataDirArgs: optionArgs(args, "--user-data-dir"),
+      profileArgs: optionArgs(args, "--profile-directory"),
+    });
+  }
+  return out;
+}
+
+/** Preserve user-data-dir/profile arguments and add accessibility + restore flags. */
+export function buildChromeRelaunchArgs(args: string[]): string[] {
+  const source = Array.isArray(args) ? args.map(String) : [];
+  // Only profile-related options are preserved; other runtime flags (remote
+  // debugging ports, temporary modes) are intentionally not carried over.
+  const out = [...optionArgs(source, "--user-data-dir"), ...optionArgs(source, "--profile-directory")];
+  out.push("--force-renderer-accessibility", "--restore-last-session");
+  return out;
+}
+
+export type ChromeRelaunchDecision =
+  | { needed: true; pid: number; binary: string; args: string[] }
+  | { needed: false; reason: "not-running" | "already-exposed"; message: string };
+
+/** Decide whether the explicit Settings button should restart Chrome. */
+export function planChromeAccessibilityRelaunch(
+  processes: ChromeProcessInfo[],
+  currentlyExposed: boolean,
+): ChromeRelaunchDecision {
+  if (!processes.length) {
+    return { needed: false, reason: "not-running", message: "Chrome is not running." };
+  }
+  if (currentlyExposed) {
+    return { needed: false, reason: "already-exposed", message: "Chrome already exposes accessibility." };
+  }
+  const main = processes[0];
+  return { needed: true, pid: main.pid, binary: main.binary, args: buildChromeRelaunchArgs(main.args) };
 }
 
 export interface ActionReviewDecision {

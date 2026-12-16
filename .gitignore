@@ -9,3 +9,7 @@ marketing/
 .env.local
 .DS_Store
 *.tsbuildinfo
+
+__pycache__/
+*.pyc
+results/

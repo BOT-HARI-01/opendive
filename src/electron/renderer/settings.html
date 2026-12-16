@@ -131,9 +131,14 @@
         <section class="card" id="chromeA11yCard" style="--i: 4" hidden>
           <div class="card-head">
             <h2>Chrome accessibility</h2>
-            <span class="chip off">Action needed</span>
+            <span class="chip off" id="chromeA11yChip">Action needed</span>
           </div>
           <p class="note" id="chromeA11yNote"></p>
+          <p class="note" id="chromeA11yFlag"></p>
+          <p class="note" id="chromeA11yConfirm">Enabling accessibility restarts Chrome and reopens your tabs. Save anything important in Chrome first.</p>
+          <div class="chrome-actions">
+            <button id="chromeA11yEnable" class="btn primary" type="button">Enable Chrome accessibility</button>
+          </div>
         </section>
 
         <section class="card" style="--i: 4">

@@ -28,20 +28,34 @@ import {
   atspiRectToGrid,
   checkPointerTargetsStale,
   decideActionReview,
+  detectChromeProcesses,
   evaluateChromeAccessibility,
-  isChromeProcessName,
   isRawCoordinateClick,
   parseAtspiApps,
   parseAtspiHits,
   parseAtspiMatch,
+  planChromeAccessibilityRelaunch,
   resolveScreenGeometry,
   type AtspiAppInfo,
   type AtspiGridHit,
   type AtspiHit,
   type AtspiMatchResult,
   type ChromeAccessibilityStatus,
+  type ChromeProcRecord,
+  type ChromeProcessInfo,
   type ScreenGeometry,
 } from "../core/targeting";
+import { AtspiBridge, AtspiBridgeError, type AtspiBridgeRequestInput, type AtspiBridgeResponse, type AtspiOp } from "../core/atspiBridge";
+import {
+  findDuplicateLocalExecution,
+  localActionSignature,
+  localCommandNote,
+  parseLiveLocalCommand,
+  recordLocalExecution,
+  resolveLiveLocalTranscript,
+  type LiveLocalCommand,
+  type LocalExecutionRecord,
+} from "../core/localLane";
 import {
   matchOcrWords,
   ocrWordsToGrid,
@@ -63,6 +77,7 @@ import {
   RawMicStream,
   VoiceError,
   type EarlyTranscriptResult,
+  type EarlyTranscriber,
   type EchoCancelSource,
 } from "../voice";
 import type { Action, ActionRecord, Actor, AgentUiState, ExecResult, Executor, Frame, UiHooks } from "../types";
@@ -162,9 +177,22 @@ let liveLastActThumb: GrayThumb | null = null;
 let liveLastActionBeforeThumb: GrayThumb | null = null;
 let liveLastActionBeforeJpeg: Buffer | null = null;
 let liveModelFrameThumb: GrayThumb | null = null;
-let chromeAccessibility: ChromeAccessibilityStatus = { running: false, exposed: true, warning: "", checkedAt: 0 };
+let chromeAccessibility: ChromeAccessibilityStatus = {
+  running: false,
+  exposed: true,
+  forceRendererAccessibility: false,
+  helperAvailable: true,
+  warning: "",
+  checkedAt: 0,
+};
 let chromeAccessibilityWarned = false;
 let chromeAccessibilityTimer: NodeJS.Timeout | null = null;
+let chromeRestartInProgress = false;
+let atspiBridge: AtspiBridge | null = null;
+let liveLocalListener: ContinuousVoiceListener | null = null;
+let liveLocalToken: object | null = null;
+let liveLocalRestartTimer: NodeJS.Timeout | null = null;
+let liveLocalRecent: LocalExecutionRecord[] = [];
 let liveStarting = false;
 let liveReady = false;
 let liveUserSpeaking = false;
@@ -1086,6 +1114,28 @@ async function handleUtterance(wav: Buffer, early?: Promise<EarlyTranscriptResul
   }
 }
 
+function makeEarlyWhisperTranscriber(): {
+  transcriber: ReturnType<typeof createTranscriber>;
+  early: EarlyTranscriber;
+} | null {
+  if (!(cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel)) return null;
+  try {
+    const transcriber = createTranscriber({
+      provider: "whisper",
+      whisperServerBin: cfg.whisperServerBin,
+      whisperModel: cfg.whisperModel,
+      whisperPort: cfg.whisperPort,
+    });
+    return {
+      transcriber,
+      early: (wav, opts) => transcriber.transcribe(wav, { signal: opts?.signal }),
+    };
+  } catch (err) {
+    console.error("[voice] early whisper unavailable:", err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
 function startListening(): void {
   if (!cfg.voiceConfigured || voicePaused || voiceListener) return;
   if (voiceRestartTimer) {
@@ -1094,25 +1144,13 @@ function startListening(): void {
   }
   // Early transcription during the silence hangover only when local Whisper is
   // the selected ASR backend; network ASR keeps the normal utterance path.
-  let earlyAsr: ReturnType<typeof createTranscriber> | null = null;
-  if (cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel) {
-    try {
-      earlyAsr = createTranscriber({
-        provider: "whisper",
-        whisperServerBin: cfg.whisperServerBin,
-        whisperModel: cfg.whisperModel,
-        whisperPort: cfg.whisperPort,
-      });
-    } catch (err) {
-      console.error("[voice] early whisper unavailable:", err instanceof Error ? err.message : String(err));
-    }
-  }
+  const earlyWhisper = makeEarlyWhisperTranscriber();
   const listener = new ContinuousVoiceListener({
     input: cfg.voiceInput,
     maxMs: cfg.voiceMaxMs,
     silenceMs: cfg.voiceSilenceMs,
     startTimeoutMs: cfg.voiceStartTimeoutMs,
-    earlyTranscribe: earlyAsr ? (wav, opts) => earlyAsr!.transcribe(wav, { signal: opts?.signal }) : undefined,
+    earlyTranscribe: earlyWhisper?.early,
     onSpeech: () => {
       if (voicePaused) return;
       if (running) {
@@ -1649,6 +1687,161 @@ function flushLiveNotes(backend: LiveBackend): void {
   }
 }
 
+function stopLiveLocalLane(): void {
+  liveLocalToken = null;
+  if (liveLocalRestartTimer) {
+    clearTimeout(liveLocalRestartTimer);
+    liveLocalRestartTimer = null;
+  }
+  const listener = liveLocalListener;
+  liveLocalListener = null;
+  try {
+    listener?.stop();
+  } catch {
+    /* ignore */
+  }
+  liveLocalRecent = [];
+}
+
+function startLiveLocalLane(): void {
+  if (liveLocalListener || quitting || voicePaused) return;
+  // The local lane depends on local Whisper. Network-only ASR skips it so no
+  // extra capture process runs without a local recognizer.
+  const whisper = makeEarlyWhisperTranscriber();
+  if (!whisper) return;
+  if (liveLocalRestartTimer) {
+    clearTimeout(liveLocalRestartTimer);
+    liveLocalRestartTimer = null;
+  }
+  const token = {};
+  liveLocalToken = token;
+  const listener = new ContinuousVoiceListener({
+    input: cfg.voiceInput,
+    maxMs: cfg.voiceMaxMs,
+    silenceMs: cfg.voiceSilenceMs,
+    startTimeoutMs: cfg.voiceStartTimeoutMs,
+    earlyTranscribe: whisper.early,
+    onUtterance: (wav, early) => {
+      void handleLiveLocalUtterance(token, wav, early, whisper.transcriber);
+    },
+    onClipping: (ratio) => {
+      console.error("[live] local lane input clipping", ratio.toFixed(2));
+    },
+    onFatal: (err: VoiceError) => {
+      console.error("[live] local command lane fatal:", err.message);
+      if (liveLocalToken !== token) return;
+      liveLocalToken = null;
+      liveLocalListener = null;
+      if (quitting || voicePaused || !liveExecutor || !liveAbort || liveAbort.signal.aborted) return;
+      if (liveLocalRestartTimer) clearTimeout(liveLocalRestartTimer);
+      liveLocalRestartTimer = setTimeout(() => {
+        liveLocalRestartTimer = null;
+        if (!quitting && !voicePaused && liveExecutor && liveAbort && !liveAbort.signal.aborted) {
+          startLiveLocalLane();
+        }
+      }, 2500);
+      liveLocalRestartTimer.unref?.();
+    },
+  });
+  liveLocalListener = listener;
+  listener.start();
+  console.error("[live] local command lane listening on", cfg.voiceInput);
+}
+
+async function handleLiveLocalUtterance(
+  token: object,
+  wav: Buffer,
+  early: Promise<EarlyTranscriptResult | null> | undefined,
+  transcriber: ReturnType<typeof createTranscriber>,
+): Promise<void> {
+  if (liveLocalToken !== token) return;
+  const started = Date.now();
+  const transcript = await resolveLiveLocalTranscript(
+    early,
+    (signal) => transcriber.transcribe(wav, { signal }),
+    liveAbort?.signal,
+  );
+  if (liveLocalToken !== token || !transcript.text) return;
+  const command = parseLiveLocalCommand(transcript.text);
+  if (!command) return;
+  await executeLocalLiveCommand(token, command, transcript.source, Date.now() - started);
+}
+
+async function executeLocalLiveCommand(
+  token: object,
+  command: LiveLocalCommand,
+  transcriptSource: string,
+  transcriptMs: number,
+): Promise<void> {
+  if (liveLocalToken !== token) return;
+  const started = Date.now();
+  if (command.kind === "stop") {
+    liveActionAbort?.abort();
+    liveDelegateAbort?.abort();
+    try {
+      liveDelegateSession?.stop();
+    } catch {
+      /* ignore */
+    }
+    sendBar({ type: "done", summary: "Stopped." });
+    rememberLive("action", `${command.phrase} -> stopped locally`);
+    deliverLiveNote(localCommandNote(command));
+    console.error(`[live] local command stop in ${Date.now() - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`);
+    return;
+  }
+  const executor = liveExecutor;
+  if (!executor) return;
+  let release = tryAcquireLiveAct(`local:${command.kind}`);
+  if (!release) {
+    liveActionAbort?.abort();
+    const deadline = Date.now() + 300;
+    while (!release && Date.now() < deadline) {
+      await sleep(20);
+      if (liveLocalToken !== token) return;
+      release = tryAcquireLiveAct(`local:${command.kind}`);
+    }
+  }
+  const recordAt = Date.now();
+  // Record before awaiting the executor so a fast model duplicate is suppressed
+  // while the local action is still in flight.
+  liveLocalRecent = recordLocalExecution(liveLocalRecent, command.signature, command.summary, recordAt);
+  let succeeded = false;
+  try {
+    if (liveLocalToken !== token) return;
+    const action = command.action;
+    const signal = liveAbort?.signal;
+    let res: ExecResult;
+    if (action.type === "scroll") {
+      // undefined x/y keeps the pointer where the user left it.
+      res = await executor.scroll(undefined, undefined, action.dx ?? 0, action.dy ?? 0, signal);
+    } else if (action.type === "key") {
+      res = await executor.key(action.keys ?? [], signal);
+    } else {
+      return;
+    }
+    const finished = Date.now();
+    succeeded = res.ok;
+    sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: finished - started });
+    if (res.ok) {
+      liveLocalRecent = recordLocalExecution(liveLocalRecent, command.signature, command.summary, finished);
+      liveLastActionAt = finished;
+    }
+    rememberLive("action", `${command.phrase} -> ${res.ok ? "ok locally" : `failed ${res.error || "error"}`}`.slice(0, 600));
+    console.error(
+      `[live] local command ${command.kind} ${res.ok ? "ok" : "failed"} in ${finished - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`,
+    );
+    deliverLiveNote(localCommandNote(command));
+  } catch (err) {
+    console.error("[live] local command failed:", err instanceof Error ? err.message : String(err));
+    deliverLiveNote(`Local command failed: ${command.summary} Do not assume it ran.`);
+  } finally {
+    if (!succeeded) {
+      liveLocalRecent = liveLocalRecent.filter((r) => !(r.at === recordAt && r.signature === command.signature));
+    }
+    release?.();
+  }
+}
+
 async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: string; args: Record<string, unknown> }[]): Promise<void> {
   console.error("[live] tool calls:", JSON.stringify(calls));
   for (const call of calls) {
@@ -1696,12 +1889,21 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         );
         const hasCommands = parsed.commands.length > 0;
         const hasWork = parsed.commands.some((c) => c.kind === "action" || c.kind === "wait");
+        const localDuplicate = findDuplicateLocalExecution(
+          actionCommands.map((c) => localActionSignature(c.action)),
+          liveLocalRecent,
+          Date.now(),
+        );
         if (liveDelegateRunning) {
           output = `Busy: the background planner is working on "${liveDelegateTask.slice(0, 120)}". Wait for its note, or call task op=stop first. You can still talk to the user.`;
           freshFrame = liveBus?.latest()?.jpeg;
         } else if (!hasCommands) {
           output = parsed.rejected.length ? `Rejected lines: ${parsed.rejected.join(" | ")}` : "No executable lines.";
           freshFrame = liveBus?.latest()?.jpeg;
+        } else if (localDuplicate) {
+          output = `Already handled locally: ${localDuplicate.summary} Do not repeat this action.`;
+          freshFrame = liveBus?.latest()?.jpeg;
+          console.error("[live] duplicate act suppressed after local command:", lineText.slice(0, 120));
         } else {
           releaseLock = tryAcquireLiveAct(`call:${cacheKey}`);
           if (!releaseLock) {
@@ -1950,6 +2152,10 @@ function currentScreenGeometry(): ScreenGeometry {
 const atspiCache = new Map<string, { at: number; hits: AtspiHit[] }>();
 const ATSPI_CACHE_TTL_MS = 2000;
 const ATSPI_TIMEOUT_MS = 2500;
+const ATSPI_BRIDGE_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.OPENDIVE_ATSPI_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? Math.min(10_000, Math.max(100, Math.round(raw))) : 1500;
+})();
 
 function atspiScriptPath(): string | null {
   const script = app.isPackaged
@@ -1958,6 +2164,35 @@ function atspiScriptPath(): string | null {
   return fs.existsSync(script) ? script : null;
 }
 
+function isWaylandEnv(): boolean {
+  return Boolean(process.env.WAYLAND_DISPLAY) || (process.env.XDG_SESSION_TYPE || "").trim().toLowerCase() === "wayland";
+}
+
+function getAtspiBridge(): AtspiBridge | null {
+  const script = atspiScriptPath();
+  if (!script) return null;
+  if (!atspiBridge) {
+    atspiBridge = new AtspiBridge({
+      scriptPath: script,
+      timeoutMs: ATSPI_BRIDGE_TIMEOUT_MS,
+      env: { OPENDIVE_PID: String(process.pid) },
+      onLog: (line) => console.error(line),
+    });
+  }
+  return atspiBridge;
+}
+
+function shutdownAtspiBridge(): void {
+  const bridge = atspiBridge;
+  atspiBridge = null;
+  try {
+    bridge?.shutdown();
+  } catch {
+    /* non-fatal during quit */
+  }
+}
+
+/** One-shot helper fallback used only when the persistent bridge cannot start. */
 function execAtspi(args: string[], timeoutMs = ATSPI_TIMEOUT_MS, signal?: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
     if (process.platform !== "linux") return resolve(null);
@@ -1995,10 +2230,65 @@ function execAtspi(args: string[], timeoutMs = ATSPI_TIMEOUT_MS, signal?: AbortS
   });
 }
 
+function legacyAtspiResponse(op: AtspiOp, out: string): AtspiBridgeResponse | null {
+  try {
+    const parsed = JSON.parse(out);
+    if (op === "find" || op === "list") {
+      if (!Array.isArray(parsed)) return null;
+      return { id: null, ok: true, hits: parsed };
+    }
+    if (op === "apps") {
+      if (!Array.isArray(parsed)) return null;
+      return { id: null, ok: true, apps: parsed };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const match = parsed as Record<string, unknown>;
+    const response: AtspiBridgeResponse = { id: null, ok: match.ok === true, match };
+    if (typeof match.error === "string") response.error = match.error;
+    return response;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Try the persistent bridge first; fall back to one-shot execFile only when
+ * the bridge cannot start or transport fails. Aborts and per-request timeouts
+ * return null instead of spawning a second helper.
+ */
+async function atspiRequest(
+  req: AtspiBridgeRequestInput,
+  fallbackArgs: string[],
+  signal?: AbortSignal,
+): Promise<AtspiBridgeResponse | null> {
+  if (process.platform !== "linux") return null;
+  if (!atspiScriptPath()) return null;
+  if (signal?.aborted) return null;
+  const bridge = getAtspiBridge();
+  if (bridge) {
+    try {
+      return await bridge.request(
+        { ...req, pid: process.pid, wayland: req.wayland ?? isWaylandEnv() },
+        { signal, timeoutMs: ATSPI_BRIDGE_TIMEOUT_MS },
+      );
+    } catch (err) {
+      if (signal?.aborted) return null;
+      if (err instanceof AtspiBridgeError) {
+        if (err.code === "aborted" || err.code === "timeout" || err.code === "shutdown") return null;
+      }
+      console.error("[atspi] bridge unavailable, using one-shot helper:", err instanceof Error ? err.message : String(err));
+    }
+  }
+  const out = await execAtspi(fallbackArgs, ATSPI_TIMEOUT_MS, signal);
+  if (out == null) return null;
+  return legacyAtspiResponse(req.op, out);
+}
+
 /** Cached query for find/show_numbers only; fresh requests never read or write the cache. */
 async function atspiQuery(
-  args: string[],
-  opts: { cacheKey?: string; fresh?: boolean; signal?: AbortSignal; timeoutMs?: number } = {},
+  req: AtspiBridgeRequestInput,
+  fallbackArgs: string[],
+  opts: { cacheKey?: string; fresh?: boolean; signal?: AbortSignal } = {},
 ): Promise<AtspiHit[]> {
   if (process.platform !== "linux") return [];
   const key = opts.fresh ? undefined : opts.cacheKey;
@@ -2006,9 +2296,9 @@ async function atspiQuery(
     const cached = atspiCache.get(key);
     if (cached && Date.now() - cached.at < ATSPI_CACHE_TTL_MS) return cached.hits;
   }
-  const out = await execAtspi(args, opts.timeoutMs ?? ATSPI_TIMEOUT_MS, opts.signal);
-  if (out == null) return [];
-  const hits = parseAtspiHits(out);
+  const response = await atspiRequest(req, fallbackArgs, opts.signal);
+  if (!response || !response.ok) return [];
+  const hits = parseAtspiHits(JSON.stringify(response.hits ?? []));
   if (key) {
     atspiCache.set(key, { at: Date.now(), hits });
     if (atspiCache.size > 16) {
@@ -2020,11 +2310,19 @@ async function atspiQuery(
 }
 
 function atspiFind(target: string, fresh = false, signal?: AbortSignal): Promise<AtspiHit[]> {
-  return atspiQuery([target], { cacheKey: `find:${target.trim().toLowerCase()}`, fresh, signal });
+  return atspiQuery(
+    { op: "find", target },
+    [target],
+    { cacheKey: `find:${target.trim().toLowerCase()}`, fresh, signal },
+  );
 }
 
 function atspiList(limit = 48, fresh = false, signal?: AbortSignal): Promise<AtspiHit[]> {
-  return atspiQuery(["--list", String(limit)], { cacheKey: `--list:${limit}`, fresh, signal });
+  return atspiQuery(
+    { op: "list", limit },
+    ["--list", String(limit)],
+    { cacheKey: `--list:${limit}`, fresh, signal },
+  );
 }
 
 /** Always fresh (never cached): confirms a pinned control in its owning window. */
@@ -2039,9 +2337,16 @@ async function atspiMatches(
   const args = ["--matches", windowToken, controlToken];
   const canonicalName = name.trim();
   if (canonicalName) args.push(canonicalName);
-  const out = await execAtspi(args, ATSPI_TIMEOUT_MS, signal);
-  if (out == null) return { ok: false, error: signal?.aborted ? "AT-SPI verification aborted" : "AT-SPI helper unavailable" };
-  return parseAtspiMatch(out);
+  const response = await atspiRequest(
+    { op: "matches", window: windowToken, control: controlToken, name: canonicalName },
+    args,
+    signal,
+  );
+  if (response == null) {
+    return { ok: false, error: signal?.aborted ? "AT-SPI verification aborted" : "AT-SPI helper unavailable" };
+  }
+  const match = response.match ?? { ok: false, error: response.error || "control not found" };
+  return parseAtspiMatch(JSON.stringify(match));
 }
 
 /** Fresh find + verify in a single helper invocation (never cached). */
@@ -2049,9 +2354,16 @@ async function atspiResolve(query: string, windowToken = "", signal?: AbortSigna
   if (process.platform !== "linux") return { ok: false, error: "AT-SPI is Linux-only" };
   const args = ["--resolve", query];
   if (windowToken) args.push("--window", windowToken);
-  const out = await execAtspi(args, ATSPI_TIMEOUT_MS, signal);
-  if (out == null) return { ok: false, error: signal?.aborted ? "AT-SPI lookup aborted" : "AT-SPI helper unavailable" };
-  return parseAtspiMatch(out);
+  const response = await atspiRequest(
+    { op: "resolve", target: query, window: windowToken || undefined },
+    args,
+    signal,
+  );
+  if (response == null) {
+    return { ok: false, error: signal?.aborted ? "AT-SPI lookup aborted" : "AT-SPI helper unavailable" };
+  }
+  const match = response.match ?? { ok: false, error: response.error || "control not found" };
+  return parseAtspiMatch(JSON.stringify(match));
 }
 
 interface AtspiAppsStatus {
@@ -2061,15 +2373,10 @@ interface AtspiAppsStatus {
 
 async function atspiAppsStatus(signal?: AbortSignal): Promise<AtspiAppsStatus> {
   if (process.platform !== "linux") return { available: false, apps: [] };
-  const out = await execAtspi(["--apps"], ATSPI_TIMEOUT_MS, signal);
-  if (out == null) return { available: false, apps: [] };
-  try {
-    const parsed = JSON.parse(out);
-    if (!Array.isArray(parsed)) return { available: false, apps: [] };
-  } catch {
-    return { available: false, apps: [] };
-  }
-  return { available: true, apps: parseAtspiApps(out) };
+  const response = await atspiRequest({ op: "apps" }, ["--apps"], signal);
+  if (!response || !response.ok) return { available: false, apps: [] };
+  const apps = parseAtspiApps(JSON.stringify(response.apps ?? []));
+  return { available: true, apps };
 }
 
 interface AtspiResolution {
@@ -2218,62 +2525,90 @@ function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFin
   });
 }
 
-/** Detect a running Chrome/Chromium process without touching or restarting it. */
-function isChromeProcessRunning(): boolean {
-  if (process.platform !== "linux") return false;
+/** Read /proc entries and detect Chrome/Chromium main browser processes. */
+function readChromeProcesses(): ChromeProcessInfo[] {
+  if (process.platform !== "linux") return [];
+  const records: ChromeProcRecord[] = [];
   try {
     for (const entry of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(entry)) continue;
-      const names: string[] = [];
+      let exe = "";
       try {
-        names.push(path.basename(fs.readlinkSync(`/proc/${entry}/exe`)));
+        exe = fs.readlinkSync(`/proc/${entry}/exe`);
       } catch {
         /* process exited or permission denied */
       }
+      let argv: string[] = [];
       try {
-        const cmd = fs.readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0")[0];
-        if (cmd) names.push(path.basename(cmd));
+        argv = fs.readFileSync(`/proc/${entry}/cmdline`, "utf8").split("\0").filter(Boolean);
       } catch {
         /* process exited or unreadable */
       }
-      if (names.some((name) => isChromeProcessName(name))) return true;
+      if (!exe && !argv.length) continue;
+      records.push({ pid: Number(entry), exe, argv });
     }
   } catch {
-    return false;
+    return [];
   }
-  return false;
+  return detectChromeProcesses(records);
 }
 
 function broadcastChromeAccessibility(): void {
+  const payload = { ...chromeAccessibility };
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.webContents.send("opendive:event", {
       type: "chrome-accessibility",
-      chromeAccessibility: { ...chromeAccessibility },
+      chromeAccessibility: payload,
     });
   }
+  sendBar({ type: "chrome-accessibility", chromeAccessibility: payload });
 }
 
 /**
  * Startup/runtime check: warn once when Chrome is running but does not expose
  * AT-SPI accessibility, and remember the status for Settings. Never restarts
- * or reconfigures Chrome.
+ * or reconfigures Chrome without the explicit Settings button.
  */
 async function checkChromeAccessibility(): Promise<ChromeAccessibilityStatus> {
   if (process.platform !== "linux") {
-    chromeAccessibility = { running: false, exposed: true, warning: "", checkedAt: Date.now() };
+    chromeAccessibility = {
+      running: false,
+      exposed: true,
+      forceRendererAccessibility: false,
+      helperAvailable: true,
+      warning: "",
+      checkedAt: Date.now(),
+    };
     return chromeAccessibility;
   }
-  const running = isChromeProcessRunning();
-  if (!running) {
+  const processes = readChromeProcesses();
+  if (!processes.length) {
     const wasWarning = Boolean(chromeAccessibility.warning);
-    chromeAccessibility = { running: false, exposed: true, warning: "", checkedAt: Date.now() };
+    chromeAccessibility = {
+      running: false,
+      exposed: true,
+      forceRendererAccessibility: false,
+      helperAvailable: true,
+      warning: "",
+      checkedAt: Date.now(),
+    };
     if (chromeAccessibilityWarned || wasWarning) chromeAccessibilityWarned = false;
     broadcastChromeAccessibility();
     return chromeAccessibility;
   }
+  const forceRendererAccessibility = processes.some((p) => p.forceRendererAccessibility);
   const appsStatus = await atspiAppsStatus();
-  const next = evaluateChromeAccessibility(true, appsStatus.apps, Date.now(), appsStatus.available);
-  const changed = next.warning !== chromeAccessibility.warning || next.exposed !== chromeAccessibility.exposed;
+  const next = evaluateChromeAccessibility(
+    true,
+    appsStatus.apps,
+    Date.now(),
+    appsStatus.available,
+    forceRendererAccessibility,
+  );
+  const changed =
+    next.warning !== chromeAccessibility.warning ||
+    next.exposed !== chromeAccessibility.exposed ||
+    next.forceRendererAccessibility !== chromeAccessibility.forceRendererAccessibility;
   chromeAccessibility = next;
   if (next.warning) {
     if (!chromeAccessibilityWarned) {
@@ -2287,6 +2622,126 @@ async function checkChromeAccessibility(): Promise<ChromeAccessibilityStatus> {
   }
   if (changed) broadcastChromeAccessibility();
   return chromeAccessibility;
+}
+
+function chromePidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    return code === "EPERM";
+  }
+}
+
+/**
+ * Explicit user action from Settings. Gracefully stops the running Chrome
+ * main process, relaunches the same binary with its user-data-dir/profile
+ * arguments plus accessibility and restore flags, then re-checks AT-SPI.
+ */
+async function enableChromeAccessibility(): Promise<{
+  ok: boolean;
+  restarted: boolean;
+  message: string;
+  chromeAccessibility: ChromeAccessibilityStatus;
+}> {
+  if (process.platform !== "linux") {
+    return {
+      ok: false,
+      restarted: false,
+      message: "Chrome accessibility setup is Linux-only.",
+      chromeAccessibility: { ...chromeAccessibility },
+    };
+  }
+  if (chromeRestartInProgress) {
+    return {
+      ok: false,
+      restarted: false,
+      message: "Chrome restart is already in progress.",
+      chromeAccessibility: { ...chromeAccessibility },
+    };
+  }
+  chromeRestartInProgress = true;
+  try {
+    await checkChromeAccessibility();
+    if (!chromeAccessibility.helperAvailable) {
+      return {
+        ok: false,
+        restarted: false,
+        message: chromeAccessibility.warning || "The Linux AT-SPI helper is unavailable.",
+        chromeAccessibility: { ...chromeAccessibility },
+      };
+    }
+    const processes = readChromeProcesses();
+    const plan = planChromeAccessibilityRelaunch(processes, chromeAccessibility.exposed);
+    if (!plan.needed) {
+      return {
+        ok: plan.reason === "already-exposed",
+        restarted: false,
+        message: plan.message,
+        chromeAccessibility: { ...chromeAccessibility },
+      };
+    }
+    try {
+      process.kill(plan.pid, "SIGTERM");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await checkChromeAccessibility();
+      return {
+        ok: false,
+        restarted: false,
+        message: `Could not close Chrome gracefully: ${message}`,
+        chromeAccessibility: { ...chromeAccessibility },
+      };
+    }
+    const deadline = Date.now() + 4000;
+    while (chromePidAlive(plan.pid) && Date.now() < deadline) {
+      await sleep(120);
+    }
+    if (chromePidAlive(plan.pid)) {
+      await checkChromeAccessibility();
+      return {
+        ok: false,
+        restarted: false,
+        message: "Chrome did not exit after SIGTERM. Close Chrome manually and try again.",
+        chromeAccessibility: { ...chromeAccessibility },
+      };
+    }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(plan.binary, plan.args, { detached: true, stdio: "ignore" });
+        child.once("spawn", () => {
+          child.unref();
+          resolve();
+        });
+        child.once("error", reject);
+      });
+      console.error("[chrome] relaunched with accessibility:", plan.binary, plan.args.join(" "));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await checkChromeAccessibility();
+      return {
+        ok: false,
+        restarted: false,
+        message: `Could not start Chrome again: ${message}`,
+        chromeAccessibility: { ...chromeAccessibility },
+      };
+    }
+    await sleep(3000);
+    let status = await checkChromeAccessibility();
+    if (status.running && !status.exposed) {
+      await sleep(1500);
+      status = await checkChromeAccessibility();
+    }
+    return {
+      ok: status.exposed,
+      restarted: true,
+      message: status.exposed ? "Chrome restarted with accessibility enabled." : status.warning || "Chrome restarted, accessibility is still not detected.",
+      chromeAccessibility: { ...status },
+    };
+  } finally {
+    chromeRestartInProgress = false;
+  }
 }
 
 /**
@@ -2690,6 +3145,7 @@ async function waitForSettledFrame(
 }
 
 function cleanupLive(): void {
+  stopLiveLocalLane();
   liveReady = false;
   liveUserSpeaking = false;
   liveActionAbort?.abort();
@@ -3057,6 +3513,9 @@ async function startLiveSession(): Promise<void> {
       liveMic = mic;
       mic.start();
     }
+    // Separate capture stream for local commands so the live model audio,
+    // echo cancellation and speech gate stay unchanged.
+    startLiveLocalLane();
     void liveFrameLoop(bus, backend, abort.signal);
     await Promise.race([
       backend.ready,
@@ -3280,6 +3739,7 @@ function registerIpc(): void {
     virtualDefault: cfg.virtual,
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
     shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape", voice: "Ctrl+Shift+M" },
+    chromeAccessibility: { ...chromeAccessibility },
   }));
 
   ipcMain.handle("opendive:start", (_evt, payload: { task?: string; virtual?: boolean } | string) => {
@@ -3313,6 +3773,8 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("opendive:settings", () => settingsPayload());
+
+  ipcMain.handle("opendive:chrome-enable-accessibility", () => enableChromeAccessibility());
 
   ipcMain.handle("opendive:update-state", () => ({ ...updateState, currentVersion: appVersion() }));
 
@@ -3486,6 +3948,7 @@ function registerIpc(): void {
     await stopActive("Application quitting");
     cleanupLive();
     cleanupPlatform();
+    shutdownAtspiBridge();
     setTimeout(() => app.quit(), 80);
     return true;
   });
@@ -3640,12 +4103,18 @@ app.on("before-quit", () => {
   listener?.stop();
   activeAbort?.abort();
   cleanupPlatform();
+  shutdownAtspiBridge();
   removePidFile();
 });
 
 app.on("will-quit", () => {
+  shutdownAtspiBridge();
   globalShortcut.unregisterAll();
   removePidFile();
+});
+
+process.on("exit", () => {
+  shutdownAtspiBridge();
 });
 
 app.on("window-all-closed", () => {

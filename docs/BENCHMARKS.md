@@ -34,21 +34,78 @@ The script runs warmup iterations, checks expected behavior for each case, then 
 
 These timings show that local parse and thumbnail diff work is sub-millisecond on this CPU; they say nothing about microphone capture, portal latency, model round trips, or screen settle time.
 
+## Live path harness (`scripts/bench-live.mjs`)
+
+The v0.3.0 harness measures the local fast path and parses real app logs for speech-end to first action latency. It needs no dependencies beyond Node and the built `dist/`.
+
+```bash
+npm run build
+node scripts/bench-live.mjs
+node scripts/bench-live.mjs --log ~/.local/state/opendive/app.log
+node scripts/bench-live.mjs --simulate
+node scripts/bench-live.mjs --tasks
+```
+
+What each mode does:
+
+- Default: microbenchmarks `parseLocalCommand`, `parseLiveLine`, `assessRisk`, `diffGray` and `roiDiff`, writes one JSONL record per case to `results/bench-live-<timestamp>.jsonl`, and prints a table. Nothing about provider latency is claimed.
+- `--log <path>`: also parses `[live] latency speech->call Nms` and `[live] latency call->result Nms` lines, writes the raw parsed records to the same JSONL, and prints count, p50 and p95 for each metric. Use `OPENDIVE_DEBUG=1 npm start`, run the fixed tasks, and pass the captured app log. Logs can contain transcripts and screen descriptions, so keep them on a test desktop.
+- `--simulate`: deterministic synthetic values for CI smoke checks. The output and JSONL are marked `simulated: true`. Never cite these numbers as measurements.
+- `--tasks`: prints the fixed 10 task list from `scripts/bench-tasks.json`.
+
+Use `--out <dir>` to choose another JSONL directory and `--iterations <n>` to change the microbenchmark count. `results/` is ignored by git.
+
+The fixed task list is `scripts/bench-tasks.json`: scroll down, scroll up, next tab, zoom in, open Chrome, open YouTube, search for the solar system, play the video, click search in WhatsApp, and draw a rectangle in Excalidraw. Categories are `local`, `live`, and `planner`, and each task records a success criterion and a verifier.
+
+### Targets from the v0.3.0 plan
+
+These are goals, not measured results:
+
+| Metric | Target |
+| --- | --- |
+| Local command, speech end to action | p50 under 300 ms |
+| Live voice, speech end to first correct action | p50 under 1.4 s, p95 under 2.5 s |
+| Fixed 10 task success | at least 90 percent |
+| Misclick retries per task | under 0.2 |
+
+### Measured smoke run on this workspace
+
+- Date: 2026-12-16 (09:50 UTC)
+- Environment: Node v24.18.1, linux-x64
+- Command: `node scripts/bench-live.mjs --iterations 30000`
+- Note: local CPU timings only. No live session or provider log was recorded for this run, so the latency table stayed empty. Raw JSONL was written under `results/`.
+
+| Micro benchmark | Iterations | Mean ms/call | Calls/sec |
+| --- | ---: | ---: | ---: |
+| `parseLocalCommand` | 30000 | 0.000836 | 1195614 |
+| `parseLiveLine` | 30000 | 0.000849 | 1177573 |
+| `assessRisk` | 30000 | 0.000555 | 1802972 |
+| `diffGray` (160x90) | 7500 | 0.027084 | 36922 |
+| `roiDiff` (160x90) | 7500 | 0.00059 | 1694270 |
+
+The same run printed an empty latency table:
+
+| Latency metric | Count | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| speech->call | 0 | - | - |
+| call->result | 0 | - | - |
+
+That empty table is the honest result: this workspace run did not exercise a provider. Fill it by running the fixed tasks with a live session and passing the captured log with `--log`. Also record the model ID, provider, display resolution and network path next to any latency table.
+
 ## Unit test suite
 
-`npm test` builds TypeScript, copies renderer assets, and runs three Node test runner suites:
+`npm test` builds TypeScript, copies renderer assets, and runs six Node test runner suites:
 
 ```bash
 npm test
 ```
 
-Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, and voice capture/VAD/ASR/audio gate.
+Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, and live local command decisions.
 
 Measured in this workspace on 2026-12-16 with `npm test`:
 
-- `tests 53`, `pass 53`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 254.427514 (one later run: 270.568)
-- Total wall time for build plus tests: 0.717 s (shell `time`, real; another run 0.773 s)
+- `tests 80`, `pass 80`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 3456.255443
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.

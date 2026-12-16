@@ -22,13 +22,13 @@ import os
 import re
 import sys
 
+ATSPI_IMPORT_ERROR = None
 try:
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi
 except Exception as exc:  # pragma: no cover
-    print(json.dumps({"ok": False, "error": str(exc)}))
-    sys.exit(0)
+    ATSPI_IMPORT_ERROR = str(exc)
 
 STOP = {"the", "a", "an", "on", "in", "of", "to", "at", "for", "please", "that", "this", "it", "button", "icon", "field", "box"}
 SEARCH_ROLES = {
@@ -144,12 +144,17 @@ def fallback_token(seed):
     return "h:" + hashlib.sha1(seed.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def ignored_pids():
+def ignored_pids(extra_pid=None):
     pids = {os.getpid(), os.getppid()}
     for key in ("OPENDIVE_PID",):
         raw = (os.environ.get(key) or "").strip()
         if raw.isdigit():
             pids.add(int(raw))
+    if extra_pid is not None:
+        try:
+            pids.add(int(extra_pid))
+        except Exception:
+            pass
     return pids
 
 
@@ -187,8 +192,10 @@ def app_excluded(app, ignored):
     return is_ignored_pid(node_pid(app), ignored)
 
 
-def is_x11_session():
+def is_x11_session(wayland=False):
     """Only use X11 root properties on a real X11 session, not Wayland/XWayland."""
+    if wayland:
+        return False
     if os.environ.get("OPENDIVE_ATSPI_NO_X11") == "1":
         return False
     if os.environ.get("WAYLAND_DISPLAY"):
@@ -279,11 +286,11 @@ def find_active_atspi_window(desktop, ignored=None):
     return None, None
 
 
-def resolve_active_scope(desktop, ignored=None):
+def resolve_active_scope(desktop, ignored=None, wayland=False):
     """Return (app, window_node, window_token, source). app=None when unknown."""
     if ignored is None:
         ignored = ignored_pids()
-    if is_x11_session():
+    if is_x11_session(wayland):
         active = x11_active_window()
         if active and active.get("pid") and not is_ignored_pid(active["pid"], ignored):
             pid = int(active["pid"])
@@ -389,60 +396,37 @@ def list_apps(desktop, ignored=None):
     return apps
 
 
-def main():
-    raw_args = sys.argv[1:]
-    list_mode = bool(raw_args and raw_args[0] == "--list")
-    apps_mode = bool(raw_args and raw_args[0] == "--apps")
-    matches_mode = bool(raw_args and raw_args[0] == "--matches")
-    resolve_mode = bool(raw_args and raw_args[0] == "--resolve")
-    match_window = ""
-    match_control = ""
-    match_name = ""
-    resolve_window = ""
-    if list_mode:
-        raw_args = raw_args[1:]
-    elif apps_mode:
-        raw_args = raw_args[1:]
-    elif matches_mode:
-        raw_args = raw_args[1:]
-        match_window = raw_args[0] if len(raw_args) > 0 else ""
-        match_control = raw_args[1] if len(raw_args) > 1 else ""
-        match_name = " ".join(raw_args[2:]).strip()
-        raw_args = []
-    elif resolve_mode:
-        raw_args = raw_args[1:]
-        filtered = []
-        i = 0
-        while i < len(raw_args):
-            arg = raw_args[i]
-            if arg == "--window" and i + 1 < len(raw_args):
-                resolve_window = raw_args[i + 1]
-                i += 2
-                continue
-            if arg.startswith("--window="):
-                resolve_window = arg.split("=", 1)[1]
-                i += 1
-                continue
-            filtered.append(arg)
-            i += 1
-        raw_args = filtered
 
-    ignored = ignored_pids()
-    desktop = Atspi.get_desktop(0)
-    if apps_mode:
-        print(json.dumps(list_apps(desktop, ignored)))
-        return
-
-    limit = 48 if list_mode else 12
-    if not matches_mode and raw_args and raw_args[-1].isdigit():
-        limit = min(64, max(1, int(raw_args[-1])))
-        raw_args = raw_args[:-1]
-    query = " ".join(raw_args).strip()
+def run_query(
+    desktop,
+    op,
+    query="",
+    limit=None,
+    match_window="",
+    match_control="",
+    match_name="",
+    resolve_window="",
+    ignored=None,
+    wayland=False,
+):
+    """Run one find/list/matches/resolve query with a fresh active-window scope."""
+    list_mode = op == "list"
+    matches_mode = op == "matches"
+    resolve_mode = op == "resolve"
+    if ignored is None:
+        ignored = ignored_pids()
+    if limit is None:
+        limit = 48 if list_mode else 12
+    try:
+        limit = min(64, max(1, int(limit)))
+    except Exception:
+        limit = 48 if list_mode else 12
+    query = " ".join(str(query or "").split()).strip()
     tokens = [] if (list_mode or matches_mode) else words(query)
     results = []
     seen = set()
     budget = [NODE_BUDGET]
-    scope_app, scope_win, scope_token, scope_source = resolve_active_scope(desktop, ignored)
+    scope_app, scope_win, scope_token, scope_source = resolve_active_scope(desktop, ignored, wayland)
     if scope_app is None:
         # No active-window signal (headless or an app without states): fall back
         # to scanning all apps, still tagging each hit with its own window token.
@@ -685,25 +669,19 @@ def main():
     if matches_mode:
         app, win, err = resolve_match_window(match_window)
         if err:
-            print(json.dumps({"ok": False, "error": err}))
-            return
+            return {"ok": False, "error": err}
         if win is None:
-            print(json.dumps({"ok": False, "error": "window has no accessible node"}))
-            return
+            return {"ok": False, "error": "window has no accessible node"}
         if not match_control:
-            print(json.dumps({"ok": False, "error": "missing control token"}))
-            return
-        found = verify_in_window(app, win, match_window, match_control, match_name)
-        print(json.dumps(found))
-        return
+            return {"ok": False, "error": "missing control token"}
+        return verify_in_window(app, win, match_window, match_control, match_name)
 
     if resolve_mode:
         target_window = resolve_window
         if target_window:
             app, win, err = resolve_match_window(target_window)
             if err:
-                print(json.dumps({"ok": False, "error": err}))
-                return
+                return {"ok": False, "error": err}
             walk(win, target_window, 0, "", results)
         elif scope_app is not None:
             scan_app(scope_app, scope_token, scope_win if scope_source != "fallback" else None, results, skip_active=True)
@@ -719,22 +697,18 @@ def main():
                     continue
                 walk_app_windows(app, results)
         if not results:
-            print(json.dumps({"ok": False, "error": "no accessible control matched \"%s\" in the active window" % query}))
-            return
+            return {"ok": False, "error": 'no accessible control matched "%s" in the active window' % query}
         results.sort(key=lambda r: (-r["score"], r["width"] * r["height"]))
         best = results[0]
         app, win, err = resolve_match_window(best["window"])
         if err or win is None:
-            print(json.dumps({"ok": False, "error": err or "window has no accessible node"}))
-            return
+            return {"ok": False, "error": err or "window has no accessible node"}
         found = verify_in_window(app, win, best["window"], best["control"], best["name"])
         if not found.get("ok"):
-            print(json.dumps(found))
-            return
+            return found
         found["window"] = best["window"]
         found["control"] = best["control"]
-        print(json.dumps(found))
-        return
+        return found
 
     if scope_app is not None:
         scan_app(scope_app, scope_token, scope_win if scope_source != "fallback" else None, results, skip_active=True)
@@ -752,7 +726,145 @@ def main():
 
     if not list_mode:
         results.sort(key=lambda r: (-r["score"], r["width"] * r["height"]))
-    print(json.dumps(results[:limit]))
+    return results[:limit]
+
+
+def serve_loop():
+    """Line-delimited JSON request loop for the persistent bridge."""
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        req_id = None
+        try:
+            req = json.loads(line)
+            if not isinstance(req, dict):
+                raise ValueError("request must be a JSON object")
+            req_id = req.get("id")
+            if ATSPI_IMPORT_ERROR is not None:
+                response = {"id": req_id, "ok": False, "error": ATSPI_IMPORT_ERROR}
+            else:
+                op = str(req.get("op") or "").strip().lower()
+                ignored = ignored_pids(req.get("pid"))
+                wayland = bool(req.get("wayland"))
+                desktop = Atspi.get_desktop(0)
+                if op == "apps":
+                    response = {"id": req_id, "ok": True, "apps": list_apps(desktop, ignored)}
+                elif op == "find":
+                    hits = run_query(
+                        desktop, "find", query=req.get("target") or "",
+                        limit=req.get("limit"), ignored=ignored, wayland=wayland,
+                    )
+                    response = {"id": req_id, "ok": True, "hits": hits}
+                elif op == "list":
+                    hits = run_query(
+                        desktop, "list", limit=req.get("limit"),
+                        ignored=ignored, wayland=wayland,
+                    )
+                    response = {"id": req_id, "ok": True, "hits": hits}
+                elif op == "matches":
+                    result = run_query(
+                        desktop, "matches",
+                        match_window=str(req.get("window") or ""),
+                        match_control=str(req.get("control") or ""),
+                        match_name=str(req.get("name") or ""),
+                        ignored=ignored, wayland=wayland,
+                    )
+                    response = {"id": req_id, "ok": bool(result.get("ok")), "match": result}
+                    if not result.get("ok") and result.get("error"):
+                        response["error"] = result.get("error")
+                elif op == "resolve":
+                    result = run_query(
+                        desktop, "resolve", query=req.get("target") or "",
+                        resolve_window=str(req.get("window") or ""),
+                        ignored=ignored, wayland=wayland,
+                    )
+                    response = {"id": req_id, "ok": bool(result.get("ok")), "match": result}
+                    if not result.get("ok") and result.get("error"):
+                        response["error"] = result.get("error")
+                else:
+                    response = {"id": req_id, "ok": False, "error": "unknown op: %s" % op}
+        except Exception as exc:
+            response = {"id": req_id, "ok": False, "error": str(exc)}
+        sys.stdout.write(json.dumps(response) + "\n")
+        sys.stdout.flush()
+
+
+def main():
+    raw_args = sys.argv[1:]
+    if raw_args and raw_args[0] == "--serve":
+        serve_loop()
+        return
+    if ATSPI_IMPORT_ERROR is not None:
+        print(json.dumps({"ok": False, "error": ATSPI_IMPORT_ERROR}))
+        return
+    list_mode = bool(raw_args and raw_args[0] == "--list")
+    apps_mode = bool(raw_args and raw_args[0] == "--apps")
+    matches_mode = bool(raw_args and raw_args[0] == "--matches")
+    resolve_mode = bool(raw_args and raw_args[0] == "--resolve")
+    match_window = ""
+    match_control = ""
+    match_name = ""
+    resolve_window = ""
+    if list_mode:
+        raw_args = raw_args[1:]
+    elif apps_mode:
+        raw_args = raw_args[1:]
+    elif matches_mode:
+        raw_args = raw_args[1:]
+        match_window = raw_args[0] if len(raw_args) > 0 else ""
+        match_control = raw_args[1] if len(raw_args) > 1 else ""
+        match_name = " ".join(raw_args[2:]).strip()
+        raw_args = []
+    elif resolve_mode:
+        raw_args = raw_args[1:]
+        filtered = []
+        i = 0
+        while i < len(raw_args):
+            arg = raw_args[i]
+            if arg == "--window" and i + 1 < len(raw_args):
+                resolve_window = raw_args[i + 1]
+                i += 2
+                continue
+            if arg.startswith("--window="):
+                resolve_window = arg.split("=", 1)[1]
+                i += 1
+                continue
+            filtered.append(arg)
+            i += 1
+        raw_args = filtered
+
+    ignored = ignored_pids()
+    desktop = Atspi.get_desktop(0)
+    if apps_mode:
+        print(json.dumps(list_apps(desktop, ignored)))
+        return
+
+    limit = 48 if list_mode else 12
+    if not matches_mode and raw_args and raw_args[-1].isdigit():
+        limit = min(64, max(1, int(raw_args[-1])))
+        raw_args = raw_args[:-1]
+    query = " ".join(raw_args).strip()
+    if matches_mode:
+        result = run_query(
+            desktop, "matches", match_window=match_window,
+            match_control=match_control, match_name=match_name,
+            ignored=ignored,
+        )
+        print(json.dumps(result))
+        return
+    if resolve_mode:
+        result = run_query(
+            desktop, "resolve", query=query, limit=limit,
+            resolve_window=resolve_window, ignored=ignored,
+        )
+        print(json.dumps(result))
+        return
+    hits = run_query(
+        desktop, "list" if list_mode else "find",
+        query=query, limit=limit, ignored=ignored,
+    )
+    print(json.dumps(hits))
 
 
 if __name__ == "__main__":

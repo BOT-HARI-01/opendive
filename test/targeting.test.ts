@@ -3,20 +3,23 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { parseLiveLine } from "../src/core/liveCommands";
 import {
   atspiHitsToGrid,
   atspiRectToGrid,
+  buildChromeRelaunchArgs,
   checkPointerTargetsStale,
   decideActionReview,
   decideCoordinateClickReview,
+  detectChromeProcesses,
   evaluateChromeAccessibility,
   isChromeProcessName,
   isRawCoordinateClick,
   parseAtspiApps,
   parseAtspiHits,
   parseAtspiMatch,
+  planChromeAccessibilityRelaunch,
   resolveScreenGeometry,
   shouldUseX11ActiveWindow,
   type AtspiHit,
@@ -168,6 +171,77 @@ test("targeting: Chrome accessibility detection", () => {
   assert.equal(isChromeProcessName("chrome_crashpad_handler"), false);
   assert.equal(isChromeProcessName("electron"), false);
 });
+
+test("targeting: Chrome process detection, relaunch args and decision", () => {
+  const processes = detectChromeProcesses([
+    {
+      pid: 500,
+      exe: "/opt/google/chrome/chrome",
+      argv: ["/opt/google/chrome/chrome", "--user-data-dir=/home/u/.config/google-chrome", "--profile-directory=Default"],
+    },
+    { pid: 501, exe: "/opt/google/chrome/chrome", argv: ["/opt/google/chrome/chrome", "--type=renderer"] },
+    { pid: 502, exe: "/opt/google/chrome/chrome", argv: ["/opt/google/chrome/chrome", "--type=crashpad-handler"] },
+    // comm/cmdline fallback when /proc/<pid>/exe is unreadable
+    { pid: 503, argv: ["/usr/bin/google-chrome-stable", "--user-data-dir=/tmp/chrome", "--profile-directory=Work", "--force-renderer-accessibility"] },
+    { pid: 504, exe: "/usr/lib/chromium-browser/chromium-browser", argv: "chromium-browser --type=gpu-process" },
+    { pid: 505, exe: "/usr/bin/firefox", argv: ["firefox"] },
+  ]);
+  assert.equal(processes.length, 2);
+  assert.deepEqual(
+    processes.map((p) => p.pid),
+    [500, 503],
+  );
+  assert.equal(processes[0].forceRendererAccessibility, false);
+  assert.deepEqual(processes[0].userDataDirArgs, ["--user-data-dir=/home/u/.config/google-chrome"]);
+  assert.equal(processes[1].forceRendererAccessibility, true);
+  assert.deepEqual(processes[1].profileArgs, ["--profile-directory=Work"]);
+
+  assert.deepEqual(
+    buildChromeRelaunchArgs([
+      "/usr/bin/google-chrome",
+      "--user-data-dir=/tmp/chrome",
+      "--profile-directory=Work",
+      "--no-first-run",
+    ]),
+    ["--user-data-dir=/tmp/chrome", "--profile-directory=Work", "--force-renderer-accessibility", "--restore-last-session"],
+  );
+  // Existing accessibility and restore flags are not duplicated.
+  assert.deepEqual(
+    buildChromeRelaunchArgs(["--force-renderer-accessibility", "--restore-last-session", "--user-data-dir=/tmp/c"]),
+    ["--user-data-dir=/tmp/c", "--force-renderer-accessibility", "--restore-last-session"],
+  );
+  assert.deepEqual(buildChromeRelaunchArgs([]), ["--force-renderer-accessibility", "--restore-last-session"]);
+
+  assert.deepEqual(planChromeAccessibilityRelaunch([], false), {
+    needed: false,
+    reason: "not-running",
+    message: "Chrome is not running.",
+  });
+  assert.deepEqual(planChromeAccessibilityRelaunch(processes, true), {
+    needed: false,
+    reason: "already-exposed",
+    message: "Chrome already exposes accessibility.",
+  });
+  const plan = planChromeAccessibilityRelaunch(processes, false);
+  assert.equal(plan.needed, true);
+  if (plan.needed) {
+    assert.equal(plan.pid, 500);
+    assert.equal(plan.binary, "/opt/google/chrome/chrome");
+    assert.deepEqual(plan.args, [
+      "--user-data-dir=/home/u/.config/google-chrome",
+      "--profile-directory=Default",
+      "--force-renderer-accessibility",
+      "--restore-last-session",
+    ]);
+  }
+
+  // A force flag that has not produced AT-SPI controls yet uses its own warning.
+  const flagPending = evaluateChromeAccessibility(true, [], 10, true, true);
+  assert.equal(flagPending.forceRendererAccessibility, true);
+  assert.match(flagPending.warning, /Enable Chrome accessibility in Settings/);
+  assert.doesNotMatch(flagPending.warning, /will not restart/);
+});
+
 
 test("ocr: parse tesseract TSV, match query, convert to grid", () => {
   const tsv = [
@@ -448,6 +522,133 @@ test("atspi helper: active-window scoping, tokens, --list, --matches, --apps wit
     assert.equal(activeApps.length, 1);
     assert.equal(activeApps[0].name, "App Two");
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("atspi helper: --serve line-delimited JSON bridge with mock gi", async (t) => {
+  const script = path.resolve(__dirname, "../../native/linux/atspi_find.py");
+  const probe = spawnSync("python3", ["--version"], { encoding: "utf8" });
+  if (probe.error || probe.status !== 0) {
+    t.skip("python3 is not available");
+    return;
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "opendive-atspi-serve-"));
+  writeMockGi(tmp);
+  const child = spawn("python3", [script, "--serve"], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, PYTHONPATH: tmp, OPENDIVE_ATSPI_NO_X11: "1" },
+  });
+  let buffer = "";
+  const queued: Array<Record<string, unknown>> = [];
+  const waiters: Array<(line: Record<string, unknown>) => void> = [];
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    buffer += chunk;
+    let index = buffer.indexOf("\n");
+    while (index >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      index = buffer.indexOf("\n");
+      if (!line) continue;
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      const waiter = waiters.shift();
+      if (waiter) waiter(parsed);
+      else queued.push(parsed);
+    }
+  });
+  const nextLine = (timeoutMs = 5000): Promise<Record<string, unknown>> => {
+    const ready = queued.shift();
+    if (ready) return Promise.resolve(ready);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("AT-SPI serve response timed out")), timeoutMs);
+      waiters.push((line) => {
+        clearTimeout(timer);
+        resolve(line);
+      });
+    });
+  };
+  const send = (request: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    child.stdin.write(`${JSON.stringify(request)}\n`);
+    return nextLine();
+  };
+  try {
+    const apps = await send({ id: 1, op: "apps" });
+    assert.equal(apps.id, 1);
+    assert.equal(apps.ok, true);
+    assert.deepEqual(
+      (apps.apps as Array<{ name: string }>).map((a) => a.name),
+      ["App One", "App Two"],
+    );
+
+    const list = await send({ id: 2, op: "list", limit: 10 });
+    assert.equal(list.ok, true);
+    const hits = list.hits as AtspiHit[];
+    assert.deepEqual(
+      hits.map((h) => h.name),
+      ["Open"],
+    );
+    assert.equal(hits[0].window, "atspi:111:/org/a11y/atspi/accessible/1");
+
+    const find = await send({ id: 3, op: "find", target: "open" });
+    assert.equal(find.ok, true);
+    assert.equal((find.hits as AtspiHit[]).length, 1);
+
+    const matches = await send({
+      id: 4,
+      op: "matches",
+      window: hits[0].window,
+      control: hits[0].control,
+      name: "Open",
+    });
+    assert.equal(matches.ok, true);
+    const match = matches.match as Record<string, unknown>;
+    assert.equal(match.ok, true);
+    assert.deepEqual([match.x, match.y, match.width, match.height], [10, 20, 80, 30]);
+
+    const wrong = await send({
+      id: 5,
+      op: "matches",
+      window: hits[0].window,
+      control: "/fake/win1/nope",
+      name: "Open",
+    });
+    assert.equal(wrong.ok, false);
+    assert.equal(typeof wrong.error, "string");
+
+    const resolved = await send({ id: 6, op: "resolve", target: "open" });
+    assert.equal(resolved.ok, true);
+    assert.equal((resolved.match as Record<string, unknown>).control, hits[0].control);
+
+    // Requests still scope to the active window and honor the excluded pid.
+    const ignored = await send({ id: 7, op: "list", limit: 10, pid: 111 });
+    assert.equal(ignored.ok, true);
+    assert.ok(!(ignored.hits as AtspiHit[]).some((h) => (h.window || "").startsWith("atspi:111:")));
+
+    const unknown = await send({ id: 8, op: "bogus" });
+    assert.equal(unknown.ok, false);
+    assert.match(String(unknown.error), /unknown op/);
+
+    // Malformed input does not kill the serve loop.
+    child.stdin.write("not json\n");
+    const malformed = await nextLine();
+    assert.equal(malformed.ok, false);
+    assert.equal(malformed.id, null);
+
+    const stillAlive = await send({ id: 9, op: "find", target: "close" });
+    assert.equal(stillAlive.ok, true);
+    assert.deepEqual(
+      (stillAlive.hits as AtspiHit[]).map((h) => h.name),
+      [],
+    );
+  } finally {
+    child.stdin.end();
+    await new Promise<void>((resolve) => {
+      if (child.exitCode !== null) return resolve();
+      child.once("exit", () => resolve());
+      setTimeout(() => resolve(), 1500);
+    });
+    if (child.exitCode === null) child.kill("SIGKILL");
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
