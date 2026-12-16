@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8ff4d?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.0-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.1-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
 
 **Opendive is an open-source Skydive alternative: a real-time voice and screen computer-use agent for the desktop.** It is built with TypeScript, Node.js, and Electron. GNOME Wayland on Ubuntu 24.04 is the validated backend; macOS and Windows builds are experimental.
 
@@ -35,10 +35,10 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.3.0 release.** Linux x64 AppImage and tar.gz are published on the [v0.3.0 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.0); macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.0.
+**Status: v0.3.1 release.** Linux x64 AppImage and tar.gz are published on the [v0.3.1 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.1); macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.1.
 
 ```bash
-# Linux x64: download the v0.3.0 assets, then verify and run
+# Linux x64: download the v0.3.1 assets, then verify and run
 sha256sum -c SHA256SUMS
 chmod +x Opendive-Linux-0.3.0-x86_64.AppImage
 ./Opendive-Linux-0.3.0-x86_64.AppImage
@@ -358,7 +358,7 @@ This table reflects this repository and public project documentation reviewed on
 - [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks, fixed task list, and how to reproduce them. Local smoke numbers are measured; live provider latency and task success remain unfilled until recorded from a live session log.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
 - [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, key storage, scrubbing, and reporting.
-- [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.0.md](./docs/PLAN-v0.3.0.md): architecture notes and v0.3.0 plan.
+- [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.1.md](./docs/PLAN-v0.3.1.md): architecture notes and v0.3.1 plan.
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [SUPPORT.md](./SUPPORT.md), [CHANGELOG.md](./CHANGELOG.md).
 
 ## Development
@@ -399,7 +399,7 @@ opendive/
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
   scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, release-checksums.mjs
   site/                     # landing page, Skydive alternative page, download resolver
-  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.0.md
+  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.1.md
   .github/                  # workflows (ci.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
 ```
 
@@ -408,7 +408,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 ### Status and known limits
 
 - Strict TypeScript build and 113 unit tests across eight suites cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, renderer syntax, AT-SPI targeting and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, and release checksum generation and verification.
-- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.0 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
+- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.1 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
 - macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
 - Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
 - The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential screens before approving.
@@ -417,7 +417,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - Spoken agent replies (TTS) are not implemented yet; `say` and `done` appear as bar text and history.
 - Esc twice to hide the bar is not implemented.
 - No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams.
-- Older `v0.2.x` releases remain published but are superseded by v0.3.0 and do not include the full checksum, Sigstore, and attestation asset set.
+- Older `v0.2.x` releases remain published but are superseded by v0.3.1 and do not include the full checksum, Sigstore, and attestation asset set.
 
 ## Contributing and license
 

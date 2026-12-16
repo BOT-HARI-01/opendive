@@ -367,7 +367,6 @@ export class AtspiBridge {
           this.terminateChild(child, new AtspiBridgeError("timeout", `AT-SPI ${input.op} timed out`));
         }
       }, timeoutMs);
-      timer.unref?.();
       const entry: PendingRequest = {
         resolve: (response) => {
           if (settled) return;

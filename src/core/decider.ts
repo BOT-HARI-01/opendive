@@ -188,7 +188,6 @@ async function fetchWithTimeout(
     timedOut = true;
     controller.abort();
   }, Math.max(1, timeoutMs));
-  timer.unref?.();
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   let abortReject: ((err: Error) => void) | null = null;
@@ -213,13 +212,18 @@ async function fetchWithTimeout(
 
 async function readJsonWithRace(res: Response, timeoutMs: number): Promise<unknown> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const text = await Promise.race([
-    res.text(),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("decider response timeout")), Math.max(1, timeoutMs)).unref?.(),
-    ),
-  ]);
-  return JSON.parse(text);
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    const text = await Promise.race([
+      res.text(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("decider response timeout")), Math.max(1, timeoutMs));
+      }),
+    ]);
+    return JSON.parse(text);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function questionPrompt(question: DeciderQuestion): string {
