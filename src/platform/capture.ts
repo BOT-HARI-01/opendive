@@ -131,6 +131,8 @@ export interface GstCaptureOptions {
   logicalHeight?: number;
   onLog?: (line: string) => void;
   onExit?: (code: number | null, stderrTail: string) => void;
+  /** Optional tap for every captured frame (used by the demo recorder). */
+  onFrame?: (jpeg: Buffer) => void;
 }
 
 export interface CaptureStats {
@@ -208,6 +210,11 @@ export class GstPipeWireCapture {
           width: this.opts.logicalWidth ?? this.width,
           height: this.opts.logicalHeight ?? this.height,
         });
+        try {
+          this.opts.onFrame?.(jpeg);
+        } catch {
+          /* recorder errors must never stop capture */
+        }
       });
     });
 

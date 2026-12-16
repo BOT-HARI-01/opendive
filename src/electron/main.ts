@@ -2577,6 +2577,24 @@ async function startLiveSession(): Promise<void> {
         logicalWidth,
         logicalHeight,
         onLog: (line) => console.error("[live gst]", line),
+        onFrame: (() => {
+          const dir = (process.env.OPENDIVE_RECORD_DIR || "").trim();
+          if (!dir) return undefined;
+          try {
+            fs.mkdirSync(dir, { recursive: true });
+          } catch {
+            return undefined;
+          }
+          const t0 = Date.now();
+          let n = 0;
+          return (jpeg: Buffer) => {
+            const ts = Date.now() - t0;
+            n += 1;
+            void fs.promises
+              .writeFile(path.join(dir, `${String(n).padStart(5, "0")}_${ts}.jpg`), jpeg)
+              .catch(() => {});
+          };
+        })(),
         onExit: (code, tail) => {
           // The capture process died: the agent would otherwise reason from a
           // frozen screen forever. Surface it and restart the live session.
