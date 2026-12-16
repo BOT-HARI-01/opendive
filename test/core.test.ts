@@ -622,3 +622,15 @@ test("roiDiff: ignores a small cursor near the target but catches a changed cont
   for (let y = 0; y < 8; y += 1) for (let x = 2; x < 10; x += 1) replaced[y * w + x] = 220;
   assert.equal(roiDiff(base, replaced, w, h, 32, 64).changed, true);
 });
+
+test("scroll commands: natural live lines and local scroll parsing", () => {
+  const a = parseLiveLine("scroll down a bit");
+  assert.ok(a && a.kind === "action");
+  assert.deepEqual(a.action, { type: "scroll", dx: 0, dy: 3 });
+  const b = parseLiveLine("scroll up 8");
+  assert.ok(b && b.kind === "action");
+  assert.deepEqual(b.action, { type: "scroll", dx: 0, dy: -8 });
+  assert.deepEqual(parseLocalCommand("scroll down a bit")?.action, { type: "scroll", dy: 3 });
+  assert.deepEqual(parseLocalCommand("scroll the page")?.action, { type: "scroll", dy: 3 });
+  assert.deepEqual(parseLocalCommand("scroll more")?.action, { type: "scroll", dy: 8 });
+});

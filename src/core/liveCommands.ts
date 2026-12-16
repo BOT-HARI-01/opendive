@@ -139,8 +139,21 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
     }
     case "scroll": {
       const parts = rest.split(/[\s,]+/).filter(Boolean).map((t) => t.toLowerCase());
-      if (parts.length === 1 && /^(up|down)$/.test(parts[0])) {
-        return { kind: "action", action: { type: "scroll", dx: 0, dy: parts[0] === "down" ? 5 : -5 }, raw };
+      if (parts.length >= 1 && /^(up|down|left|right)$/.test(parts[0])) {
+        const restText = parts.slice(1).join(" ");
+        const numMatch = parts.slice(1).find((t) => /^\d+$/.test(t));
+        let ticks = numMatch ? Number(numMatch) : /a?\s*little|bit|slightly/.test(restText) ? 3 : /more|page/.test(restText) ? 10 : 5;
+        ticks = Math.max(1, Math.min(25, ticks));
+        const dir = parts[0];
+        return {
+          kind: "action",
+          action: {
+            type: "scroll",
+            dx: dir === "left" ? -ticks : dir === "right" ? ticks : 0,
+            dy: dir === "down" ? ticks : dir === "up" ? -ticks : 0,
+          },
+          raw,
+        };
       }
       const v = nums(parts, 4);
       if (!v || !inGrid(v[0], v[1])) return null;

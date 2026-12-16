@@ -527,8 +527,17 @@ export class PortalExecutor implements Executor {
       if (signal?.aborted) return { ok: false, error: "aborted" };
       // Schema ticks are roughly wheel clicks; GNOME's discrete axis uses the
       // same sign convention (positive vertical = down, positive horizontal = right).
-      const vTicks = Math.round(dy);
-      const hTicks = Math.round(dx);
+      // Models sometimes send pixel-like values (e.g. 400). Treat small
+      // numbers as wheel ticks and scale big ones down so a "scroll a bit"
+      // never becomes hundreds of wheel notches.
+      const toTicks = (value: number): number => {
+        const n = Math.round(value);
+        if (!n) return 0;
+        if (Math.abs(n) <= 25) return n;
+        return Math.sign(n) * Math.min(30, Math.max(1, Math.round(Math.abs(n) / 40)));
+      };
+      const vTicks = toTicks(dy);
+      const hTicks = toTicks(dx);
       if (vTicks !== 0) await this.portal.pointerAxisDiscrete(0, vTicks);
       if (hTicks !== 0) await this.portal.pointerAxisDiscrete(1, hTicks);
       return { ok: true, detail: `scroll dx=${hTicks} dy=${vTicks}` };

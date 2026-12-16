@@ -1292,7 +1292,7 @@ Tools:
   click x y | click box x1 y1 x2 y2 | click @"Control name" | double @"Control name" | rightclick @"Control name"
   click @"Control name" window=<token> control=<token>  (pins the exact control from find/show_numbers)
   double x y | rightclick x y | move x y
-  drag x1 y1 x2 y2 | scroll x y dx dy (negative dy scrolls down, e.g. -300)
+  drag x1 y1 x2 y2 | scroll x y dx dy (dx positive scrolls right, dy positive scrolls down; units are wheel ticks: 3 to 5 = a little, 10 to 20 = about a page) | scroll down 5
   type "text" | press KEY+KEY | wait 500
   Target syntax (@) reads the frontmost window through Linux accessibility and re-verifies the exact control at dispatch time; if it vanished or changed, re-inspect the fresh frame and use show_numbers or find.
 - apps(query): Lists installed apps with exact names, ids, and running status.
@@ -1306,6 +1306,7 @@ Targeting & Execution:
 - Cursor only: every action happens through the visible UI with the cursor and keyboard. Never open or launch apps or URLs in the background.
 - Opening a URL: click the browser address bar (or the + button for a new tab), select the existing text (ctrl+a), type the URL, and press Return.
 - Launching an app that is not running: click its icon in the dock, or open the OS app launcher (Activities or the app grid), type the app name, and press Return. If the app is already running, click its window or dock icon instead of launching another copy.
+- Scrolling: put the pointer over the scrollable content first (scroll x y ... moves there), then scroll with scroll x y 0 dy or the short form scroll down 5 / scroll up 5. Use small tick values, never hundreds. If the page did not move, move the pointer over the content area or check whether you are already at the top or bottom.
 - Aim at centers: Estimate a control's full bounding box (left, top, right, bottom) and use click box x1 y1 x2 y2 for buttons, icons, tabs, cards, rows, and avatars. Never click corners, borders, text labels, or card kebab menus by accident. When find(target) returns a match, use its exact box.
 - Ignore the Opendive control bar at the top center and the lime Opendive cursor overlay; the overlay shows where you act, it is not part of the app UI, so read controls by the app content beneath it.
 - Prefer visible UI controls over shortcuts (click + for a new tab; click the address bar or an input box before typing). Use press only for text editing (ctrl+a, BackSpace), submission/dismissal (Return, Escape), or the OS app launcher when an app is not running.
@@ -1728,7 +1729,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
             // frame the model actually saw and the current frame right before
             // dispatch. AX-token clicks are verified separately at dispatch.
             const pointers = actionCommands
-              .filter((c) => c.action.type !== "launch" && (c.action.x != null || c.action.from_x != null))
+              .filter((c) => c.action.type !== "launch" && c.action.type !== "scroll" && (c.action.x != null || c.action.from_x != null))
               .map((c) => ({
                 x: c.action.x ?? c.action.from_x ?? 500,
                 y: c.action.y ?? c.action.from_y ?? 500,
@@ -1778,8 +1779,10 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
                   liveLastActThumb = afterJpeg ? grayThumb(afterJpeg) : null;
                   if (ac.signal.aborted) output += " (interrupted)";
                   else if (looksLikePointerAction && !screenChanged) {
-                    output +=
-                      " Note: no visible change yet. If the screen is still loading, wait for the next frame. Otherwise the click likely hit an edge or missed: locate the target on the fresh frame and retry at its center with click box x1 y1 x2 y2.";
+                    const scrollOnly = actionTypes.every((t) => t === "scroll");
+                    output += scrollOnly
+                      ? " Note: the page did not visibly move. Move the pointer over the scrollable content with scroll x y 0 dy, or check whether the page is already at the top or bottom."
+                      : " Note: no visible change yet. If the screen is still loading, wait for the next frame. Otherwise the click likely hit an edge or missed: locate the target on the fresh frame and retry at its center with click box x1 y1 x2 y2.";
                   }
                 } else {
                   freshFrame = liveBus?.latest()?.jpeg;

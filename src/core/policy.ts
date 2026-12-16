@@ -321,13 +321,16 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     }
   }
 
-  m = /^scroll\s+(up|down)(?:\s+(\d+))?$/i.exec(command);
+  m = /^scroll(?:\s+(up|down|left|right))?(?:\s+the\s+page)?(?:\s+(a\s+bit|a\s+little|slightly|more))?(?:\s+(\d+))?$/i.exec(command);
   if (m) {
-    const ticks = Math.min(20, Math.max(1, Number(m[2] || 3)));
-    return {
-      action: { type: "scroll", dy: m[1].toLowerCase() === "down" ? ticks : -ticks },
-      summary: `Scrolled ${m[1].toLowerCase()} ${ticks} ticks.`,
-    };
+    const dir = (m[1] || "down").toLowerCase();
+    const ticks = Math.min(20, Math.max(1, Number(m[3] || (/more/i.test(m[2] || "") ? 8 : 3))));
+    const dx = dir === "left" ? -ticks : dir === "right" ? ticks : 0;
+    const dy = dir === "down" ? ticks : dir === "up" ? -ticks : 0;
+    const action: { type: "scroll"; dx?: number; dy?: number } = { type: "scroll" };
+    if (dx) action.dx = dx;
+    if (dy) action.dy = dy;
+    return { action, summary: `Scrolled ${dir} ${ticks} ticks.` };
   }
 
   return null;
