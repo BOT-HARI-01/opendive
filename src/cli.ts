@@ -12,6 +12,7 @@ import {
   savePortalState,
 } from "./config";
 import { EventLogger } from "./core/logger";
+import { sanitizedChildEnv, scrubSecrets, secretValuesFromEnv } from "./core/scrub";
 import { StaticFrameProvider, syntheticFrame } from "./core/frames";
 import { AgentSession, type FrameProvider } from "./core/session";
 import { DeepSeekActor, MockActor } from "./model";
@@ -22,7 +23,12 @@ import { createTranscriber, VoiceError, VoiceRecorder } from "./voice";
 import { parseLocalCommand } from "./core/policy";
 import type { Action, Actor, Frame } from "./types";
 
-const VERSION = "0.1.0";
+const VERSION = "0.3.0";
+
+function safeError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return scrubSecrets(message, secretValuesFromEnv());
+}
 
 function parseArgs(argv: string[]): { cmd: string; flags: Record<string, string | boolean> } {
   const [cmd = "help", ...rest] = argv;
@@ -61,7 +67,7 @@ function which(bin: string): string | null {
 
 function runCmd(bin: string, args: string[], timeoutMs = 4000): Promise<{ ok: boolean; code: number | null; out: string }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout: timeoutMs, encoding: "utf8" }, (err, stdout, stderr) => {
+    execFile(bin, args, { timeout: timeoutMs, encoding: "utf8", env: sanitizedChildEnv() }, (err, stdout, stderr) => {
       const code = err && typeof (err as any).code === "number" ? (err as any).code : err ? 1 : 0;
       resolve({ ok: !err, code, out: `${stdout || ""}${stderr || ""}`.trim() });
     });
@@ -222,7 +228,7 @@ async function cmdPortalCapture(flags: Record<string, string | boolean>): Promis
     console.log(`capture done: ${st.frames} frames, ${st.fps.toFixed(2)} fps avg, ${st.bytes} bytes`);
     return st.frames > 0 ? 0 : 1;
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(safeError(err));
     return 1;
   } finally {
     if (capture) await capture.stop();
@@ -436,7 +442,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
     if (virtualExecutor) console.log(`Virtual actions: ${virtualExecutor.actions.length}`);
     return result.ok ? 0 : 1;
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(safeError(err));
     return 1;
   } finally {
     if (capture) await capture.stop();
@@ -472,7 +478,7 @@ async function cmdTranscribe(flags: Record<string, string | boolean>): Promise<n
     console.log(JSON.stringify({ text: res.text, latencyMs: res.latencyMs, model: res.model }, null, 2));
     return 0;
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(safeError(err));
     return 1;
   }
 }
@@ -518,8 +524,8 @@ async function cmdListen(flags: Record<string, string | boolean>): Promise<numbe
     }
     return 0;
   } catch (err) {
-    if (err instanceof VoiceError || err instanceof Error) console.error(err.message);
-    else console.error(String(err));
+    if (err instanceof VoiceError || err instanceof Error) console.error(safeError(err));
+    else console.error(safeError(err));
     return 1;
   }
 }
@@ -534,7 +540,7 @@ function cmdStop(): number {
     console.log(`sent stop signal to pid ${pid}`);
     return 0;
   } catch (err) {
-    console.error(`no running Opendive Electron process found (${err instanceof Error ? err.message : String(err)})`);
+    console.error(`no running Opendive Electron process found (${safeError(err)})`);
     return 1;
   }
 }
@@ -598,7 +604,7 @@ async function main(): Promise<void> {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.stack || err.message : String(err));
+    console.error(safeError(err));
     process.exitCode = 1;
   });
 }

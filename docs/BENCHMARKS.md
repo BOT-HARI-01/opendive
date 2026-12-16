@@ -18,19 +18,19 @@ The script runs warmup iterations, checks expected behavior for each case, then 
 
 ### Measured run on this workspace
 
-- Date: 2026-12-16 (06:47 UTC)
-- Environment: Node v24.18.1, linux-x64
+- Date: 2026-12-16 (18:15 UTC)
+- Environment: Node v24.18.1, linux-x64, 12th Gen Intel Core i5-12450H
 - Command: `node scripts/bench-smoke.mjs` after building `dist/`
 - Note: single smoke run on a shared development machine; not a statistical benchmark.
 
 | Case | Iterations | Mean ms/call | Calls/sec |
 | --- | ---: | ---: | ---: |
-| `parseLocalCommand` (mixed local commands) | 30000 | 0.000724 | 1381143 |
-| `parseLiveLine` (mixed live commands) | 30000 | 0.000849 | 1178149 |
-| `parseLiveLines` (7-line batch) | 10000 | 0.006116 | 163498 |
-| `diffGray` (160x90, cursor-only change) | 5000 | 0.024825 | 40282 |
-| `diffGray` (160x90, dialog change) | 5000 | 0.028311 | 35322 |
-| `roiDiff` (160x90, target region) | 5000 | 0.000627 | 1594351 |
+| `parseLocalCommand` (mixed local commands) | 30000 | 0.00068 | 1470554 |
+| `parseLiveLine` (mixed live commands) | 30000 | 0.000759 | 1316969 |
+| `parseLiveLines` (7-line batch) | 10000 | 0.005637 | 177389 |
+| `diffGray` (160x90, cursor-only change) | 5000 | 0.023364 | 42801 |
+| `diffGray` (160x90, dialog change) | 5000 | 0.026796 | 37319 |
+| `roiDiff` (160x90, target region) | 5000 | 0.000524 | 1908863 |
 
 These timings show that local parse and thumbnail diff work is sub-millisecond on this CPU; they say nothing about microphone capture, portal latency, model round trips, or screen settle time.
 
@@ -70,18 +70,18 @@ These are goals, not measured results:
 
 ### Measured smoke run on this workspace
 
-- Date: 2026-12-16 (09:50 UTC)
-- Environment: Node v24.18.1, linux-x64
+- Date: 2026-12-16 (18:15 UTC)
+- Environment: Node v24.18.1, linux-x64, 12th Gen Intel Core i5-12450H
 - Command: `node scripts/bench-live.mjs --iterations 30000`
 - Note: local CPU timings only. No live session or provider log was recorded for this run, so the latency table stayed empty. Raw JSONL was written under `results/`.
 
 | Micro benchmark | Iterations | Mean ms/call | Calls/sec |
 | --- | ---: | ---: | ---: |
-| `parseLocalCommand` | 30000 | 0.000836 | 1195614 |
-| `parseLiveLine` | 30000 | 0.000849 | 1177573 |
-| `assessRisk` | 30000 | 0.000555 | 1802972 |
-| `diffGray` (160x90) | 7500 | 0.027084 | 36922 |
-| `roiDiff` (160x90) | 7500 | 0.00059 | 1694270 |
+| `parseLocalCommand` | 30000 | 0.000778 | 1285922 |
+| `parseLiveLine` | 30000 | 0.000841 | 1189538 |
+| `assessRisk` | 30000 | 0.001033 | 967981 |
+| `diffGray` (160x90) | 7500 | 0.026772 | 37352 |
+| `roiDiff` (160x90) | 7500 | 0.000584 | 1713336 |
 
 The same run printed an empty latency table:
 
@@ -92,20 +92,37 @@ The same run printed an empty latency table:
 
 That empty table is the honest result: this workspace run did not exercise a provider. Fill it by running the fixed tasks with a live session and passing the captured log with `--log`. Also record the model ID, provider, display resolution and network path next to any latency table.
 
+### Simulated smoke run (not a measurement)
+
+`--simulate` is a deterministic synthetic check for CI and harness smoke tests, not a latency measurement. Never cite these values as real performance. Run on 2026-12-16 at 18:15 UTC with `node scripts/bench-live.mjs --simulate`; output and JSONL are marked `simulated: true`.
+
+| Simulated metric | Iterations | Mean ms/call | Calls/sec |
+| --- | ---: | ---: | ---: |
+| `parseLocalCommand` | 2000 | 0.001333 | 750358 |
+| `parseLiveLine` | 2000 | 0.001281 | 780370 |
+| `assessRisk` | 2000 | 0.001396 | 716131 |
+| `diffGray` (160x90) | 500 | 0.027171 | 36804 |
+| `roiDiff` (160x90) | 500 | 0.000683 | 1464631 |
+
+| Simulated latency metric | Count | p50 ms | p95 ms | Min | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| speech->call (synthetic) | 10 | 980 | 1520 | 720 | 1520 |
+| call->result (synthetic) | 10 | 230 | 340 | 160 | 340 |
+
 ## Unit test suite
 
-`npm test` builds TypeScript, copies renderer assets, and runs seven Node test runner suites:
+`npm test` builds TypeScript, copies renderer assets, and runs eight Node test runner suites:
 
 ```bash
 npm test
 ```
 
-Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, and the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection.
+Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, onboarding renderer checks, and release checksum generation and verification.
 
-Measured in this workspace on 2026-12-16 with `npm test`:
+Measured in this workspace on 2026-12-16 (18:15 UTC) with `npm test`:
 
-- `tests 100`, `pass 100`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 4889.404747
+- `tests 113`, `pass 113`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 3242.618587
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.

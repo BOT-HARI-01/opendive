@@ -36,11 +36,22 @@ Optional components:
 - **OCR fallback for `find` (optional):** `tesseract` with TSV output on `PATH`. When AT-SPI has no match, `find` runs `tesseract --psm 11 tsv` locally on the newest live frame (1.5 s timeout, abortable on stop) and returns text boxes/click coordinates (marked `source: "ocr"`, not AX-verified). Matching is Unicode-aware and case-folded, and multi-word queries group Tesseract words into line boxes. If `tesseract` is not installed the fallback is skipped gracefully with a clear note in the tool result, and the model uses `click box` on the visible frame.
 - **Diagnostics:** `gdbus`, `xwininfo`.
 
+## First-run onboarding
+
+On the first launch, Opendive opens a separate onboarding window before the main work starts. It has two steps and stores `firstRunCompleted` in `~/.config/opendive/settings.json` when you save a provider preset or choose **Skip for now (offline demo)**:
+
+1. **Choose a provider:** one-click presets for Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, custom OpenAI-compatible gateway, ChatGPT via Codex CLI, and Skip for now. Existing saved keys can be kept by leaving the key field blank. Codex CLI is detected on `PATH` and its version is shown, but in-app routing through Codex is not implemented in this build; the preset says so and saves nothing.
+2. **Permissions and environment:** checks Python/AT-SPI, GStreamer `pipewiresrc`, `ffmpeg`, local Whisper, tesseract OCR, the GNOME ScreenCast and RemoteDesktop portals, and Chrome accessibility. Required items are marked `fail` when missing on Linux; optional items are warnings. Use **Refresh checks** after installing something, or click **Enable Chrome accessibility** when Chrome is running without accessible controls.
+
+Skipping onboarding enables offline demo mode with no API key. Supported local commands are `label`, `show numbers`, `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches stay disabled by the cursor-only policy. Reopen onboarding any time from Settings with **Open setup guide**; `OPENDIVE_SKIP_ONBOARDING=1` suppresses the automatic first-run window.
+
+You can also enable offline demo mode from the environment with `OPENDIVE_OFFLINE_DEMO=1`. Keys saved in onboarding or Settings are encrypted with Electron safeStorage when available and fall back to a mode `0600` file with a warning when safeStorage is unavailable; legacy plaintext `keys.json` files are migrated on read.
+
 ## Chrome accessibility (AT-SPI)
 
-Chrome does not expose its accessibility tree to Linux AT-SPI unless accessibility is enabled. Opendive checks at startup and while running whether a Chrome/Chromium process is running (from `/proc/*/exe` or `cmdline` basenames), whether it carries `--force-renderer-accessibility`, and whether it appears in AT-SPI (`atspi_find.py --apps`) with at least one accessible child/control. If Chrome is running without accessible children, Opendive logs a warning once, shows a notice on the bar, and displays a card in Settings. If the AT-SPI helper itself cannot run, the warning says the helper is unavailable instead of blaming Chrome. Opendive never restarts Chrome on its own.
+Chrome does not expose its accessibility tree to Linux AT-SPI unless accessibility is enabled. Opendive checks at startup and while running whether a Chrome/Chromium process is running (from `/proc/*/exe` or `cmdline` basenames), whether it carries `--force-renderer-accessibility`, and whether it appears in AT-SPI (`atspi_find.py --apps`) with at least one accessible child/control. If Chrome is running without accessible children, Opendive logs a warning once, shows a notice on the bar, and displays a card in Settings and onboarding. If the AT-SPI helper itself cannot run, the warning says the helper is unavailable instead of blaming Chrome. Opendive never restarts Chrome on its own.
 
-Settings has an explicit **Enable Chrome accessibility** button for the case where Chrome is running without accessibility. The card tells you that enabling it restarts Chrome and reopens your tabs, so save anything important first. Only after you click the button does Opendive send SIGTERM to the Chrome main process, wait for it to exit, relaunch the same binary with the same `--user-data-dir` and `--profile-directory` arguments plus `--force-renderer-accessibility --restore-last-session`, wait a few seconds, and re-check AT-SPI. If Chrome does not exit after SIGTERM, the button reports that and asks you to close Chrome manually; there is no second, non-graceful kill.
+Settings and onboarding have an explicit **Enable Chrome accessibility** button for the case where Chrome is running without accessibility. The card tells you that enabling it restarts Chrome and reopens your tabs, so save anything important first. Only after you click the button does Opendive send SIGTERM to the Chrome main process, wait for it to exit, relaunch the same binary with the same `--user-data-dir` and `--profile-directory` arguments plus `--force-renderer-accessibility --restore-last-session`, wait a few seconds, and re-check AT-SPI. If Chrome does not exit after SIGTERM, the button reports that and asks you to close Chrome manually; there is no second, non-graceful kill.
 
 Start Chrome with the renderer accessibility flag manually if you prefer:
 
@@ -145,19 +156,33 @@ This runs the strict TypeScript build, copies renderer assets into `dist/`, and 
 Run the AppImage:
 
 ```bash
-chmod +x release/Opendive-Linux-0.2.2-x86_64.AppImage
-./release/Opendive-Linux-0.2.2-x86_64.AppImage
+chmod +x release/Opendive-Linux-0.3.0-x86_64.AppImage
+./release/Opendive-Linux-0.3.0-x86_64.AppImage
 ```
 
 If your system does not have FUSE available, try:
 
 ```bash
-./release/Opendive-Linux-0.2.2-x86_64.AppImage --appimage-extract-and-run
+./release/Opendive-Linux-0.3.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 For the tarball, extract it and run the `opendive` executable inside.
 
-macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run dist:win` (run on Windows). Those builds are experimental and unsigned. Tag-driven CI builds are defined in `.github/workflows/release.yml`.
+Downloaded release assets include `SHA256SUMS`, keyless Sigstore bundles (`*.sigstore.json`), and build provenance attestations (`*.attestation.json`). Verify them before running, especially on a new machine:
+
+```bash
+sha256sum -c SHA256SUMS
+cosign verify-blob \
+  --bundle Opendive-Linux-0.3.0-x86_64.AppImage.sigstore.json \
+  --certificate-identity-regexp 'https://github.com/BOT-HARI-01/opendive/.github/workflows/release.yml@refs/tags/.*' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  Opendive-Linux-0.3.0-x86_64.AppImage
+gh attestation verify Opendive-Linux-0.3.0-x86_64.AppImage --repo BOT-HARI-01/opendive
+```
+
+See [SIGNING.md](./SIGNING.md) for all verification commands and platform caveats. Linux binaries are unsigned and verified by checksums and signatures. macOS builds are ad-hoc signed or unsigned and not notarized because Apple notarization needs a paid Apple Developer account. Windows installers are signed through the free SignPath Foundation only when the repository signing variables and secret are configured; otherwise they stay unsigned.
+
+macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run dist:win` (run on Windows). Those builds are experimental. Tag-driven CI builds are defined in `.github/workflows/release.yml`. Older `v0.2.x` releases remain published but are superseded by v0.3.0.
 
 ## Troubleshooting
 
@@ -173,6 +198,10 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 | Chrome warning in Settings or log | Chrome is running without accessible AT-SPI controls. Click **Enable Chrome accessibility** in Settings, which restarts Chrome and reopens tabs after a confirmation prompt. You can also restart Chrome yourself with `google-chrome --force-renderer-accessibility` or enable Accessibility mode at `chrome://accessibility`. If the message says the AT-SPI helper is unavailable, install `python3-gi` and `gir1.2-atspi-2.0`. Opendive never restarts Chrome without a click. |
 | Global shortcuts do nothing | Wayland compositors can reserve shortcuts. Use the bar controls, the tray menu, or `npm run cli -- stop`. |
 | `open` or background launch is rejected | This is intentional. Live and delegated runs use a cursor-only policy: open apps and URLs visibly with the cursor and keyboard. |
+| Offline demo says it supports local commands only | Offline Skip for now mode accepts `label`, `show numbers`, `scroll`, `type`, `press`, `next tab`, `previous tab`, and zoom commands. Add a provider in Settings or reopen onboarding for full tasks. |
+| Settings says safeStorage is unavailable | Electron safeStorage needs an OS keyring or secret service. Without it, keys stay in `~/.config/opendive/keys.json` with mode `0600`; install and unlock a keyring such as GNOME Keyring for encryption at rest. |
+| Onboarding keeps opening on every launch | Complete a provider preset or click Skip for now so `firstRunCompleted` is saved in `settings.json`. For a temporary skip in tests set `OPENDIVE_SKIP_ONBOARDING=1`. Reopen onboarding from Settings with Open setup guide. |
+| Codex CLI preset says routing is unavailable | This build detects `codex` on `PATH` and shows its version but does not route planner requests through Codex. Use OpenAI Realtime, OpenRouter, Ollama, or a custom gateway instead. |
 | A click lands on the wrong element | Wait for the next frame, prefer `click box x1 y1 x2 y2` or `find`, and check that the target window is in front. |
 
 ## Privacy note

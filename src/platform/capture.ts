@@ -9,6 +9,7 @@
  * session loop can await the first frame captured *after* an action.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { sanitizedChildEnv } from "../core/scrub";
 import type { Frame } from "../types";
 
 const SOI = Buffer.from([0xff, 0xd8]);
@@ -197,7 +198,7 @@ export class GstPipeWireCapture {
     this.startedAt = Date.now();
     this.bus.lastCaptureStartedAt = this.startedAt;
     const binary = this.opts.gstBinary ?? "gst-launch-1.0";
-    const child = spawn(binary, this.pipelineArgs(), { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(binary, this.pipelineArgs(), { stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
     this.child = child;
 
     child.stdout?.on("data", (chunk: Buffer) => {

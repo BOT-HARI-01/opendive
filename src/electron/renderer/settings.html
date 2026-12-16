@@ -5,6 +5,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <title>Opendive Settings</title>
     <link rel="stylesheet" href="settings.css" />
+    <link rel="stylesheet" href="onboarding.css" />
   </head>
   <body>
     <main class="glass" id="glass">
@@ -100,6 +101,23 @@
 
         <section class="card" style="--i: 3">
           <div class="card-head">
+            <h2>One-click providers</h2>
+            <span class="hint" id="actorProviderLabel"></span>
+          </div>
+          <div class="preset-grid" id="settingsPresets" role="listbox" aria-label="Provider presets"></div>
+          <div class="preset-detail" id="settingsPresetDetail">
+            <div class="preset-fields" id="settingsPresetFields"></div>
+            <p class="note" id="settingsPresetCodex" hidden></p>
+            <p class="note error-note" id="settingsPresetError" hidden></p>
+            <div class="chrome-actions">
+              <button id="applyPreset" class="btn primary" type="button">Apply provider</button>
+            </div>
+          </div>
+          <p class="note" id="keyStorageNote">Keys stay on this device.</p>
+        </section>
+
+        <section class="card" style="--i: 3">
+          <div class="card-head">
             <h2>Voice and capture</h2>
             <span class="chip" id="voiceChip">...</span>
           </div>
@@ -155,12 +173,28 @@
 
         <section class="card" style="--i: 5">
           <div class="card-head">
+            <h2>Setup guide</h2>
+            <span class="hint">providers, permissions, Chrome</span>
+          </div>
+          <div class="update-row">
+            <div>
+              <div class="toggle-title">First-run onboarding</div>
+              <div class="toggle-sub">Pick a provider, re-check permissions, or switch to the offline local demo.</div>
+            </div>
+            <div class="update-actions">
+              <button id="openOnboarding" class="btn primary" type="button">Open setup guide</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" style="--i: 5">
+          <div class="card-head">
             <h2>Updates</h2>
             <span class="chip off" id="updateChip">Idle</span>
           </div>
           <div class="update-row">
             <div>
-              <div class="toggle-title">Opendive <span id="version">0.2.1</span></div>
+              <div class="toggle-title">Opendive <span id="version">0.3.0</span></div>
               <div class="toggle-sub" id="updateMessage">Check for a newer release from GitHub.</div>
             </div>
             <div class="update-actions">
@@ -174,7 +208,7 @@
         </section>
 
         <div class="footer-note">
-          <span>Opendive <span id="versionFooter">0.2.1</span></span>
+          <span>Opendive <span id="versionFooter">0.3.0</span></span>
           <span>Keys never leave this machine except to their provider.</span>
         </div>
       </div>

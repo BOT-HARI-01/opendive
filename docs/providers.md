@@ -6,7 +6,25 @@ Opendive has three provider paths:
 2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and custom OpenAI-compatible endpoints are built in.
 3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni.
 
-Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved in the Settings panel are stored in `keys.json` and take precedence over `.env` for that provider. Environment variables are loaded from `.env` only when not already set in the process environment.
+Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved from onboarding or Settings are stored in `keys.json` and take precedence over `.env` for that provider. When Electron safeStorage is available, `keys.json` is an encrypted versioned envelope; legacy plaintext files are migrated on read. If safeStorage is unavailable, keys stay in a mode `0600` plaintext file and Settings shows that encryption is unavailable. Environment variables are loaded from `.env` only when not already set in the process environment.
+
+## Onboarding and one-click provider presets
+
+First-run onboarding opens on launch until it is completed (`firstRunCompleted` in `settings.json`) or skipped with `OPENDIVE_SKIP_ONBOARDING=1`. Reopen it from Settings with **Open setup guide**. Onboarding and Settings share the same presets:
+
+| Preset | Kind | What it configures | Notes |
+| --- | --- | --- | --- |
+| Gemini Live | Live realtime | `geminiApiKey`, `liveProvider: "gemini"`, `offlineDemo: false` | Google AI Studio key, default live provider |
+| OpenAI Realtime | Live realtime | `openaiApiKey`, `liveProvider: "openai"`, `offlineDemo: false` | OpenAI Realtime key |
+| OpenRouter | Live realtime + planner | `openrouterApiKey`, `liveProvider: "openrouter"`, `actorProvider: "openrouter"`, base URL `https://openrouter.ai/api/v1`, model `deepseek/deepseek-chat`, `offlineDemo: false` | One key for OpenRouter realtime, planner, and `openrouter-jev` decider |
+| Ollama (localhost) | Local planner | `actorProvider: "ollama"`, loopback base URL default `http://127.0.0.1:11434/v1`, model default `qwen2.5vl:7b`, `offlineDemo: false` | No key required; model must accept images and tool calls; loopback URLs only |
+| Custom OpenAI-compatible | Planner gateway | `actorProvider: "compatible"`, base URL, model, optional `compatibleApiKey`, `offlineDemo: false` | Non-loopback gateways require a key; loopback gateways do not |
+| ChatGPT via Codex CLI | Detected, unavailable in-app | Nothing is saved | Detection only (`codex` on `PATH` plus `codex --version`). `routeSupported` is false and the UI states that in-app routing is not implemented in this build. |
+| Skip for now | Offline local demo | `offlineDemo: true`, `firstRunCompleted: true` | No key or model needed; runs local commands only |
+
+Preset validation rejects empty or malformed API keys (length 4 to 500, no whitespace or control characters), non-`http`/`https` base URLs, base URLs containing credentials, whitespace or control characters in model names, URLs longer than 300 characters, non-loopback Ollama base URLs, and missing keys for non-loopback custom gateways. Saved keys can be kept without re-entering them, and validation errors never echo submitted keys.
+
+Offline demo mode accepts local commands only: `label`, `show numbers` (AT-SPI numbered badges), `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches remain rejected by the cursor-only policy. `OPENDIVE_OFFLINE_DEMO=1` enables offline demo mode from the environment.
 
 ## Live provider selection
 
@@ -154,6 +172,8 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 | `OPENDIVE_RUNS_DIR` | `runs/` | Output directory for CLI JSONL event logs. |
 | `OPENDIVE_AUTOSTART` | none | Electron test hook: run this task text shortly after launch. |
 | `OPENDIVE_SIMULATE` | `0` | With `OPENDIVE_AUTOSTART`, use the virtual executor. |
+| `OPENDIVE_OFFLINE_DEMO` | `0` | Enable offline local-command demo mode from the environment. |
+| `OPENDIVE_SKIP_ONBOARDING` | `0` | Set to `1` to skip opening first-run onboarding automatically. |
 | `DISPLAY` | session | Standard X11 display variable used by Electron on XWayland. |
 | `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` | session | Read by `doctor` and platform checks. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME` | `~/.config`, `~/.local/share` | Base directories for Opendive config and Whisper discovery. |
@@ -164,8 +184,8 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 
 | File | Purpose |
 | --- | --- |
-| `keys.json` | Keys saved from Settings (`geminiApiKey`, `openaiApiKey`, `openrouterApiKey`, `deepseekApiKey`, `nvidiaApiKey`), never returned to the renderer. |
-| `settings.json` | Live provider preference, model IDs, always-listen, microphone input, glass level. |
+| `keys.json` | Keys saved from onboarding or Settings (`geminiApiKey`, `openaiApiKey`, `openrouterApiKey`, `deepseekApiKey`, `compatibleApiKey`, `nvidiaApiKey`), never returned to the renderer. Encrypted with Electron safeStorage when available (envelope `format: "opendive-keys"`, `version: 1`, base64 `ciphertext`); legacy plaintext files are migrated on read; falls back to mode `0600` plaintext with a warning if safeStorage is unavailable. |
+| `settings.json` | Live provider preference, model IDs, always-listen, microphone input, glass level, actor preset values (`actorProvider`, `actorBaseURL`, `actorModel`), `firstRunCompleted`, and `offlineDemo`. |
 | `live-history.json` | Rolling 24-hour / 40-entry session history (user transcripts, agent replies, action summaries). |
 | `portal-session.json` | Single-use GNOME portal restore token, saved only when pointer and keyboard are both granted. |
 | `opendive.pid` | Running Electron PID used by `npm run cli -- stop`. |
@@ -178,3 +198,4 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 - **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.
 - **Local Whisper:** no network request; audio stays on the machine.
 - **Updater:** packaged builds may check GitHub Releases through `electron-updater`. No other telemetry or hosted backend is used.
+- **Release downloads:** verify checksums, keyless Sigstore bundles, and GitHub build provenance as described in [SIGNING.md](./SIGNING.md). Older `v0.2.x` releases remain published but are superseded by v0.3.0.

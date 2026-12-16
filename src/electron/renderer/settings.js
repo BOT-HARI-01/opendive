@@ -45,11 +45,23 @@
     saveNote: $("saveNote"),
     save: $("save"),
     close: $("close"),
+    openOnboarding: $("openOnboarding"),
+    actorProviderLabel: $("actorProviderLabel"),
+    keyStorageNote: $("keyStorageNote"),
+    settingsPresets: $("settingsPresets"),
+    settingsPresetDetail: $("settingsPresetDetail"),
+    settingsPresetFields: $("settingsPresetFields"),
+    settingsPresetCodex: $("settingsPresetCodex"),
+    settingsPresetError: $("settingsPresetError"),
+    applyPreset: $("applyPreset"),
   };
 
   let alwaysListen = false;
   let saveNoteTimer = 0;
   let saving = false;
+  let currentSettings = null;
+  let selectedPresetId = "openrouter";
+  let presetInitialized = false;
 
   const keyInputs = [
     ["geminiApiKey", "geminiKey"],
@@ -158,8 +170,162 @@
     }
   }
 
+  function settingsPreset(id) {
+    return (currentSettings?.presets || []).find((p) => p.id === id) || null;
+  }
+
+  function presetHasExistingKey(preset) {
+    if (!preset || !currentSettings) return false;
+    const map = {
+      openrouter: "openrouterKeySet",
+      compatible: "compatibleKeySet",
+    };
+    return Boolean(currentSettings[map[preset.id]]);
+  }
+
+  function setPresetError(text) {
+    if (!el.settingsPresetError) return;
+    el.settingsPresetError.hidden = !text;
+    el.settingsPresetError.textContent = text || "";
+  }
+
+  function renderSettingsPresetDetail() {
+    if (!el.settingsPresetFields) return;
+    const preset = settingsPreset(selectedPresetId);
+    setPresetError("");
+    el.settingsPresetFields.replaceChildren();
+    el.settingsPresetCodex.hidden = true;
+    if (!preset) {
+      el.settingsPresetDetail.hidden = true;
+      return;
+    }
+    el.settingsPresetDetail.hidden = false;
+    for (const field of preset.fields || []) {
+      const label = document.createElement("label");
+      label.className = "field";
+      const title = document.createElement("span");
+      title.textContent = field.label + (field.required ? "" : " (optional)");
+      label.appendChild(title);
+      const input = document.createElement("input");
+      input.type = field.kind === "password" ? "password" : "text";
+      input.dataset.field = field.name;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      let value = "";
+      if (field.name === "baseURL") {
+        value =
+          currentSettings.actorProvider === preset.id && currentSettings.actorBaseURL
+            ? currentSettings.actorBaseURL
+            : preset.defaults?.baseURL || "";
+      } else if (field.name === "model") {
+        value =
+          currentSettings.actorProvider === preset.id && currentSettings.actorModel
+            ? currentSettings.actorModel
+            : preset.defaults?.model || "";
+      }
+      input.value = value;
+      if (field.name === "apiKey" && presetHasExistingKey(preset)) {
+        input.placeholder = "Saved key present. Leave blank to keep it, or paste a new key";
+      } else {
+        input.placeholder = field.placeholder || "";
+      }
+      label.appendChild(input);
+      el.settingsPresetFields.appendChild(label);
+    }
+    if (preset.id === "codex") {
+      el.settingsPresetCodex.hidden = false;
+      el.settingsPresetCodex.textContent = currentSettings?.codex?.hint || "Codex CLI detection unavailable.";
+      el.applyPreset.disabled = true;
+      el.applyPreset.textContent = "Not available in-app";
+    } else {
+      el.applyPreset.disabled = false;
+      el.applyPreset.textContent = preset.id === "ollama" ? "Use local Ollama" : preset.id === "openrouter" ? "Use OpenRouter" : "Use custom gateway";
+    }
+  }
+
+  function renderSettingsPresets() {
+    if (!el.settingsPresets) return;
+    el.settingsPresets.replaceChildren();
+    const ids = ["openrouter", "ollama", "compatible", "codex"];
+    for (const id of ids) {
+      const preset = settingsPreset(id);
+      if (!preset) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "preset" + (id === selectedPresetId ? " selected" : "") + (preset.kind === "unavailable" ? " unavailable" : "");
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", id === selectedPresetId ? "true" : "false");
+      const label = document.createElement("span");
+      label.className = "preset-label";
+      label.textContent = preset.label;
+      const meta = document.createElement("span");
+      meta.className = "preset-meta";
+      meta.textContent = preset.id === "codex" && currentSettings?.codex?.installed ? "Detected, routing unavailable" : preset.meta;
+      button.appendChild(label);
+      button.appendChild(meta);
+      button.addEventListener("click", () => {
+        selectedPresetId = id;
+        renderSettingsPresets();
+        renderSettingsPresetDetail();
+      });
+      el.settingsPresets.appendChild(button);
+    }
+  }
+
+  async function applySettingsPreset() {
+    const preset = settingsPreset(selectedPresetId);
+    if (!preset || preset.id === "codex") {
+      setPresetError(currentSettings?.codex?.hint || "Codex CLI routing is not available in this build.");
+      return;
+    }
+    const patch = { preset: preset.id };
+    for (const input of el.settingsPresetFields.querySelectorAll("input[data-field]")) {
+      const name = input.dataset.field;
+      const value = String(input.value || "").trim();
+      if (name === "apiKey") {
+        if (value) patch.apiKey = value;
+      } else if (value) {
+        patch[name] = value;
+      }
+    }
+    if (preset.defaults?.baseURL && !patch.baseURL) patch.baseURL = preset.defaults.baseURL;
+    if (preset.defaults?.model && !patch.model) patch.model = preset.defaults.model;
+    el.applyPreset.disabled = true;
+    try {
+      const res = await window.opendive.saveSettings(patch);
+      if (!res || res.ok === false) {
+        setPresetError(res?.error || "Could not apply provider preset.");
+        return;
+      }
+      currentSettings = res.settings;
+      applyState(res.settings);
+      renderSettingsPresets();
+      renderSettingsPresetDetail();
+      showNote("Provider saved");
+    } catch (err) {
+      setPresetError(err instanceof Error ? err.message : "Could not apply provider preset.");
+    } finally {
+      el.applyPreset.disabled = preset.id === "codex";
+    }
+  }
+
   function applyState(s) {
     if (!s) return;
+    currentSettings = s;
+    if (!presetInitialized) {
+      presetInitialized = true;
+      if (s.actorProvider === "ollama" || s.actorProvider === "compatible") selectedPresetId = s.actorProvider;
+    }
+    renderSettingsPresets();
+    renderSettingsPresetDetail();
+    if (el.actorProviderLabel) {
+      el.actorProviderLabel.textContent = `planner: ${s.actorProvider || "none"}${s.actorConfigured ? "" : " (not configured)"}${s.offlineDemo ? " · offline demo" : ""}`;
+    }
+    if (el.keyStorageNote) {
+      el.keyStorageNote.textContent = s.keyStorage?.encrypted
+        ? "Keys are encrypted at rest with Electron safeStorage."
+        : "safeStorage is unavailable on this system; keys are stored in a permission-restricted (0600) local file.";
+    }
     el.version.textContent = s.version || "0.2.1";
     if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.1";
     if (s.update) applyUpdateState(s.update);
@@ -347,6 +513,10 @@
     alwaysListen = !alwaysListen;
     el.alwaysListen.setAttribute("aria-checked", alwaysListen ? "true" : "false");
   });
+  el.openOnboarding?.addEventListener("click", () => {
+    window.opendive.openOnboarding().catch(() => {});
+  });
+  el.applyPreset?.addEventListener("click", () => void applySettingsPreset());
   el.chromeA11yEnable?.addEventListener("click", async () => {
     if (!el.chromeA11yEnable || el.chromeA11yEnable.disabled) return;
     el.chromeA11yEnable.disabled = true;

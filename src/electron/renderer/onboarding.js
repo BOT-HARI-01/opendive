@@ -1,0 +1,351 @@
+/* Opendive first-run onboarding (context-isolated; talks over preload bridge). */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    subLine: $("subLine"),
+    close: $("close"),
+    providerChip: $("providerChip"),
+    presets: $("presets"),
+    presetDetail: $("presetDetail"),
+    presetDescription: $("presetDescription"),
+    presetFields: $("presetFields"),
+    presetCodex: $("presetCodex"),
+    offlineBox: $("offlineBox"),
+    offlineSamples: $("offlineSamples"),
+    presetError: $("presetError"),
+    summaryChip: $("summaryChip"),
+    checks: $("checks"),
+    chromeBox: $("chromeBox"),
+    chromeNote: $("chromeNote"),
+    chromeFlag: $("chromeFlag"),
+    chromeEnable: $("chromeEnable"),
+    refreshChecks: $("refreshChecks"),
+    saveNote: $("saveNote"),
+    skip: $("skip"),
+    continue: $("continue"),
+  };
+
+  let payload = null;
+  let selectedId = "gemini";
+  let saving = false;
+  let noteTimer = 0;
+
+  function showNote(text) {
+    el.saveNote.textContent = text;
+    el.saveNote.classList.add("show");
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => el.saveNote.classList.remove("show"), 2600);
+  }
+
+  function setError(text) {
+    if (!text) {
+      el.presetError.hidden = true;
+      el.presetError.textContent = "";
+      return;
+    }
+    el.presetError.hidden = false;
+    el.presetError.textContent = text;
+  }
+
+  function hasExistingKey(preset) {
+    if (!preset || !payload || !payload.settings) return false;
+    const map = {
+      gemini: "geminiKeySet",
+      openai: "openaiKeySet",
+      openrouter: "openrouterKeySet",
+      compatible: "compatibleKeySet",
+    };
+    return Boolean(payload.settings[map[preset.id]]);
+  }
+
+  function presetById(id) {
+    return (payload?.presets || []).find((p) => p.id === id) || null;
+  }
+
+  function renderPresets() {
+    el.presets.replaceChildren();
+    const presets = payload?.presets || [];
+    for (const preset of presets) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "preset" + (preset.id === selectedId ? " selected" : "") + (preset.kind === "unavailable" ? " unavailable" : "");
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", preset.id === selectedId ? "true" : "false");
+      const label = document.createElement("span");
+      label.className = "preset-label";
+      label.textContent = preset.label;
+      const meta = document.createElement("span");
+      meta.className = "preset-meta";
+      meta.textContent = preset.meta;
+      button.appendChild(label);
+      button.appendChild(meta);
+      button.addEventListener("click", () => selectPreset(preset.id));
+      el.presets.appendChild(button);
+    }
+  }
+
+  function renderPresetDetail() {
+    const preset = presetById(selectedId);
+    setError("");
+    el.presetFields.replaceChildren();
+    el.presetCodex.hidden = true;
+    el.offlineBox.hidden = true;
+    if (!preset) {
+      el.presetDetail.hidden = true;
+      el.continue.disabled = true;
+      return;
+    }
+    el.presetDetail.hidden = false;
+    el.providerChip.textContent = preset.label;
+    el.providerChip.classList.toggle("off", preset.kind === "unavailable");
+    el.presetDescription.textContent = preset.description;
+
+    const existing = hasExistingKey(preset);
+    if (preset.fields && preset.fields.length) {
+      for (const field of preset.fields) {
+        const label = document.createElement("label");
+        label.className = "field";
+        const title = document.createElement("span");
+        title.textContent = field.label + (field.required ? "" : " (optional)");
+        label.appendChild(title);
+        const input = document.createElement("input");
+        input.type = field.kind === "password" ? "password" : "text";
+        input.dataset.field = field.name;
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        const defaultValue =
+          field.name === "baseURL"
+            ? preset.defaults?.baseURL || ""
+            : field.name === "model"
+              ? preset.defaults?.model || ""
+              : "";
+        input.value = defaultValue;
+        if (field.name === "apiKey" && existing) {
+          input.placeholder = "Saved key present. Leave blank to keep it, or paste a new key";
+        } else {
+          input.placeholder = field.placeholder || "";
+        }
+        label.appendChild(input);
+        el.presetFields.appendChild(label);
+      }
+    }
+
+    if (preset.id === "codex") {
+      const codex = payload?.codex;
+      el.presetCodex.hidden = false;
+      el.presetCodex.textContent = codex?.hint || "Codex CLI detection unavailable.";
+      if (codex?.installed) {
+        el.providerChip.textContent = "Codex CLI detected";
+      }
+      el.continue.disabled = true;
+      el.continue.textContent = "Not available in-app";
+      return;
+    }
+
+    if (preset.id === "skip") {
+      el.offlineBox.hidden = false;
+      el.offlineSamples.replaceChildren();
+      for (const sample of payload?.offlineSamples || []) {
+        const li = document.createElement("li");
+        const code = document.createElement("code");
+        code.textContent = sample.command;
+        li.appendChild(code);
+        li.appendChild(document.createTextNode(" - " + sample.note));
+        el.offlineSamples.appendChild(li);
+      }
+      el.continue.disabled = false;
+      el.continue.textContent = "Start offline demo";
+      return;
+    }
+
+    el.continue.disabled = false;
+    el.continue.textContent = "Save and continue";
+  }
+
+  function selectPreset(id) {
+    selectedId = id;
+    renderPresets();
+    renderPresetDetail();
+  }
+
+  function collectPresetPatch() {
+    const preset = presetById(selectedId);
+    const patch = { preset: selectedId, firstRunCompleted: true };
+    for (const input of el.presetFields.querySelectorAll("input[data-field]")) {
+      const name = input.dataset.field;
+      const value = String(input.value || "").trim();
+      if (name === "apiKey") {
+        if (value) patch.apiKey = value;
+      } else if (value) {
+        patch[name] = value;
+      }
+    }
+    if (preset && preset.defaults) {
+      if (preset.defaults.baseURL && !patch.baseURL) patch.baseURL = preset.defaults.baseURL;
+      if (preset.defaults.model && !patch.model) patch.model = preset.defaults.model;
+    }
+    return patch;
+  }
+
+  async function savePreset(presetId) {
+    if (saving) return;
+    if (presetId) selectPreset(presetId);
+    const preset = presetById(selectedId);
+    if (!preset) return;
+    if (preset.id === "codex") {
+      setError(payload?.codex?.hint || "Codex CLI routing is not available in this build.");
+      return;
+    }
+    let patch;
+    if (preset.id === "skip") {
+      patch = { preset: "skip", firstRunCompleted: true };
+    } else {
+      patch = collectPresetPatch();
+    }
+    saving = true;
+    el.continue.disabled = true;
+    el.skip.disabled = true;
+    try {
+      const res = await window.opendive.saveSettings(patch);
+      if (!res || res.ok === false) {
+        setError(res?.error || "Could not save provider settings.");
+        return;
+      }
+      showNote(preset.id === "skip" ? "Offline demo enabled" : "Saved. You can start using Opendive.");
+      setTimeout(() => window.opendive.closeOnboarding(), 350);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save provider settings.");
+    } finally {
+      saving = false;
+      el.continue.disabled = false;
+      el.skip.disabled = false;
+    }
+  }
+
+  function renderChecks(checks, summary) {
+    el.checks.replaceChildren();
+    for (const check of checks || []) {
+      const row = document.createElement("div");
+      row.className = "check-row " + check.status;
+      const dot = document.createElement("span");
+      dot.className = "check-dot";
+      const body = document.createElement("div");
+      body.className = "check-body";
+      const head = document.createElement("div");
+      head.className = "check-head";
+      const label = document.createElement("span");
+      label.textContent = check.label;
+      const status = document.createElement("span");
+      status.className = "check-status";
+      status.textContent = check.status;
+      head.appendChild(label);
+      head.appendChild(status);
+      const detail = document.createElement("div");
+      detail.className = "check-detail";
+      detail.textContent = check.detail;
+      body.appendChild(head);
+      body.appendChild(detail);
+      row.appendChild(dot);
+      row.appendChild(body);
+      el.checks.appendChild(row);
+    }
+    if (el.summaryChip) {
+      el.summaryChip.textContent = summary?.label || "Checks complete";
+      el.summaryChip.classList.toggle("off", !summary?.ready);
+    }
+    const chrome = (checks || []).find((c) => c.id === "chrome");
+    const chromeStatus = payload?.settings?.chromeAccessibility || {};
+    const showChrome = chrome && (chrome.status !== "ok" || chromeStatus.warning);
+    el.chromeBox.hidden = !showChrome;
+    if (showChrome) {
+      el.chromeNote.textContent = chromeStatus.warning || chrome.detail;
+      const running = Boolean(chromeStatus.running);
+      const exposed = Boolean(chromeStatus.exposed);
+      const forceFlag = Boolean(chromeStatus.forceRendererAccessibility);
+      el.chromeFlag.hidden = !running;
+      el.chromeFlag.textContent = running
+        ? forceFlag
+          ? "Detected Chrome process flag: --force-renderer-accessibility is set."
+          : "Detected Chrome process flag: --force-renderer-accessibility is not set."
+        : "";
+      el.chromeEnable.hidden = !running || exposed || chromeStatus.helperAvailable === false;
+    }
+  }
+
+  function applyChecks(data) {
+    if (!data) return;
+    if (data.checks) {
+      if (payload) payload.checks = data.checks;
+      renderChecks(data.checks, data.summary);
+    }
+    if (data.chromeAccessibility && payload?.settings) {
+      payload.settings.chromeAccessibility = data.chromeAccessibility;
+    }
+  }
+
+  async function refreshChecks() {
+    el.refreshChecks.disabled = true;
+    el.refreshChecks.textContent = "Checking...";
+    try {
+      applyChecks(await window.opendive.onboardingChecks());
+    } catch {
+      if (el.summaryChip) el.summaryChip.textContent = "Checks unavailable";
+    } finally {
+      el.refreshChecks.disabled = false;
+      el.refreshChecks.textContent = "Refresh checks";
+    }
+  }
+
+  async function enableChrome() {
+    if (el.chromeEnable.disabled) return;
+    el.chromeEnable.disabled = true;
+    const original = el.chromeEnable.textContent;
+    el.chromeEnable.textContent = "Restarting Chrome...";
+    try {
+      const res = await window.opendive.enableChromeAccessibility();
+      if (res && res.chromeAccessibility && payload?.settings) {
+        payload.settings.chromeAccessibility = res.chromeAccessibility;
+      }
+      if (res && res.message) showNote(res.message);
+      await refreshChecks();
+    } catch (err) {
+      showNote(err instanceof Error ? err.message : "Could not restart Chrome");
+    } finally {
+      el.chromeEnable.disabled = false;
+      el.chromeEnable.textContent = original;
+    }
+  }
+
+  async function init() {
+    try {
+      payload = await window.opendive.onboarding();
+      if (!payload) throw new Error("No onboarding data");
+      if (payload.codex?.installed) {
+        el.subLine.textContent = `Codex CLI detected at ${payload.codex.path}`;
+      } else if (payload.settings?.firstRunCompleted) {
+        el.subLine.textContent = "Update providers and re-check your environment";
+      }
+      renderPresets();
+      selectPreset("gemini");
+      renderChecks(payload.checks, payload.summary);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load setup checks.");
+      el.continue.disabled = true;
+    }
+  }
+
+  el.continue.addEventListener("click", () => void savePreset());
+  el.skip.addEventListener("click", () => void savePreset("skip"));
+  el.refreshChecks.addEventListener("click", () => void refreshChecks());
+  el.chromeEnable.addEventListener("click", () => void enableChrome());
+  el.close.addEventListener("click", () => window.opendive.closeOnboarding());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") window.opendive.closeOnboarding();
+  });
+  window.opendive.onEvent((ev) => {
+    if (ev && ev.type === "chrome-accessibility" && ev.chromeAccessibility && payload?.settings) {
+      payload.settings.chromeAccessibility = { ...payload.settings.chromeAccessibility, ...ev.chromeAccessibility };
+    }
+  });
+  void init();
+})();

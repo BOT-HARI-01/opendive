@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose a change tied to a clear desktop workflow or measured improvement.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Opendive prioritizes Linux GNOME Wayland reliability and latency. Describe the workflow and how success or speed can be measured.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What task is hard, slow, or unreliable today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should Opendive do instead?
+    validations:
+      required: true
+  - type: textarea
+    id: measure
+    attributes:
+      label: How to measure success
+      description: Which fixed task, latency number, or error case would prove this helps?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Live voice and screen loop
+        - Local commands and latency
+        - AT-SPI targeting, OCR, or Chrome accessibility
+        - Safety, approval, or done verification
+        - Providers and onboarding
+        - Packaging, signing, or updates
+        - Docs and benchmarks
+    validations:
+      required: true

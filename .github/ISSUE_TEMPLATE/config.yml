@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/BOT-HARI-01/opendive/security/advisories/new
+    about: Report vulnerabilities privately. Do not open a public issue.
+  - name: Setup and troubleshooting docs
+    url: https://github.com/BOT-HARI-01/opendive/blob/main/docs/linux.md
+    about: Check Linux dependencies, portal setup, AT-SPI, Chrome accessibility, and AppImage notes.
+  - name: Signing and release verification
+    url: https://github.com/BOT-HARI-01/opendive/blob/main/docs/SIGNING.md
+    about: Verify SHA256SUMS, Sigstore bundles, and build provenance attestations.

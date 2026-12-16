@@ -1,0 +1,249 @@
+.preset-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-height: 58px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.preset:hover {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.preset.selected {
+  border-color: var(--accent-line);
+  background: rgba(200, 255, 77, 0.08);
+}
+
+.preset.unavailable {
+  opacity: 0.78;
+}
+
+.preset-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.preset-meta {
+  font-size: 10px;
+  color: var(--faint);
+  line-height: 1.35;
+}
+
+.preset-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.preset-detail[hidden] {
+  display: none;
+}
+
+.preset-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.preset-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.offline-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.offline-box[hidden] {
+  display: none;
+}
+
+.offline-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.offline-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.offline-list code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  color: var(--text);
+}
+
+.error-note {
+  color: #ffb4a8;
+}
+
+.error-note[hidden] {
+  display: none;
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.check-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 3px;
+  flex: 0 0 8px;
+  background: var(--faint);
+}
+
+.check-row.ok .check-dot {
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(200, 255, 77, 0.4);
+}
+
+.check-row.warn .check-dot {
+  background: #f0c36b;
+}
+
+.check-row.fail .check-dot {
+  background: #ff8b7a;
+}
+
+.check-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.check-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.check-status {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.check-row.ok .check-status {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.check-row.warn .check-status {
+  color: #f0c36b;
+  border-color: rgba(240, 195, 107, 0.45);
+}
+
+.check-row.fail .check-status {
+  color: #ff8b7a;
+  border-color: rgba(255, 139, 122, 0.45);
+}
+
+.check-detail {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--faint);
+}
+
+.chrome-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.chrome-box[hidden] {
+  display: none;
+}
+
+.checks-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.onboarding-actions {
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.skip-btn {
+  height: 34px;
+  border-radius: 10px;
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
+
+.note[hidden] {
+  display: none;
+}

@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { sanitizedChildEnv } from "../core/scrub";
 import type { Action, ExecResult, Executor, MouseButton } from "../types";
 import { charToKeysym, parseChord } from "./keys";
 import { nativeLaunchCommand } from "./native";
@@ -612,7 +613,7 @@ export async function spawnLaunch(target: string): Promise<ExecResult> {
     const { cmd, args } = command;
     const isLauncher = process.platform === "linux" && (cmd === "gtk-launch" || cmd === "xdg-open");
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
+      const child = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], detached: true, env: sanitizedChildEnv() });
       let stderr = "";
       child.stderr?.on("data", (chunk: Buffer) => {
         stderr = (stderr + chunk.toString("utf8")).slice(-300);

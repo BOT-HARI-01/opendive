@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <title>Opendive Setup</title>
+    <link rel="stylesheet" href="settings.css" />
+    <link rel="stylesheet" href="onboarding.css" />
+  </head>
+  <body>
+    <main class="glass" id="glass">
+      <header class="head">
+        <div class="brand">
+          <span class="orb" aria-hidden="true"><span></span></span>
+          <div>
+            <h1>Welcome to Opendive</h1>
+            <p id="subLine" class="sub">Set up in under two minutes</p>
+          </div>
+        </div>
+        <button id="close" class="close" type="button" title="Close (Esc)" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6 L18 18 M18 6 L6 18" /></svg>
+        </button>
+      </header>
+
+      <div class="scroll">
+        <section class="card" style="--i: 0">
+          <div class="card-head">
+            <h2>1. Choose a provider</h2>
+            <span class="chip off" id="providerChip">Not selected</span>
+          </div>
+          <div class="preset-grid" id="presets" role="listbox" aria-label="Provider presets"></div>
+          <div id="presetDetail" class="preset-detail" hidden>
+            <p class="preset-desc" id="presetDescription"></p>
+            <div id="presetFields" class="preset-fields"></div>
+            <p class="note" id="presetCodex" hidden></p>
+            <div id="offlineBox" class="offline-box" hidden>
+              <div class="offline-title">Try local commands with no API key</div>
+              <ul class="offline-list" id="offlineSamples"></ul>
+              <p class="note">Type one of these in the island prompt after closing setup. App and URL launches stay disabled by the cursor-only policy.</p>
+            </div>
+            <p class="note error-note" id="presetError" hidden></p>
+          </div>
+          <p class="note">Keys are stored on this device. When Electron safeStorage is available they are encrypted at rest.</p>
+        </section>
+
+        <section class="card" style="--i: 1">
+          <div class="card-head">
+            <h2>2. Permissions and environment</h2>
+            <span class="chip off" id="summaryChip">Checking...</span>
+          </div>
+          <div class="checks" id="checks"></div>
+          <div class="chrome-box" id="chromeBox" hidden>
+            <p class="note" id="chromeNote"></p>
+            <p class="note" id="chromeFlag"></p>
+            <p class="note">Enabling accessibility restarts Chrome and reopens your tabs. Save anything important in Chrome first.</p>
+            <div class="chrome-actions">
+              <button id="chromeEnable" class="btn primary" type="button">Enable Chrome accessibility</button>
+            </div>
+          </div>
+          <div class="checks-actions">
+            <button id="refreshChecks" class="btn subtle" type="button">Refresh checks</button>
+          </div>
+        </section>
+      </div>
+
+      <footer class="actions onboarding-actions">
+        <span id="saveNote" class="save-note">Changes saved.</span>
+        <div class="action-buttons">
+          <button id="skip" class="btn subtle skip-btn" type="button">Skip for now (offline demo)</button>
+          <button id="continue" class="btn primary" type="button" disabled>Save and continue</button>
+        </div>
+      </footer>
+    </main>
+    <script src="onboarding.js"></script>
+  </body>
+</html>

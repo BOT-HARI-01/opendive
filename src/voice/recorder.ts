@@ -3,6 +3,7 @@
  * PipeWire) and pure TypeScript PCM analysis. No native modules, no Python.
  */
 import { spawn } from "node:child_process";
+import { sanitizedChildEnv } from "../core/scrub";
 
 export class VoiceError extends Error {
   readonly code?: string;
@@ -291,7 +292,7 @@ export class RawMicStream {
     const args = ["-hide_banner", "-loglevel", "error", "-f", inputFormat, "-i", input, "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"];
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
     } catch (err) {
       this.stopped = true;
       this.opts.onFatal?.(new VoiceError(`could not start microphone stream: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
@@ -630,7 +631,7 @@ export class VoiceRecorder {
       ];
       let child: ReturnType<typeof spawn>;
       try {
-        child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+        child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
       } catch (err) {
         reject(new VoiceError(`could not start microphone capture: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
         return;

@@ -61,6 +61,10 @@ export interface AppConfig {
   /** Raw DeepSeek key and endpoint, also used for DeepSeek speech-to-text. */
   deepseekApiKey: string;
   deepseekBaseURL: string;
+  /** Saved custom gateway key (OPENDIVE_API_KEY equivalent from Settings). */
+  compatibleApiKey: string;
+  /** Offline local-command demo mode (no model provider required). */
+  offlineDemo: boolean;
   /** Voice input via ffmpeg + speech-to-text (DeepSeek ASR fast path, NIM fallback). */
   voiceConfigured: boolean;
   voiceAutoSubmit: boolean;
@@ -245,6 +249,7 @@ export function loadConfig(): AppConfig {
     nvidiaBaseURL: nimBaseURL,
     deepseekApiKey: deepseekKey,
     deepseekBaseURL: deepseekBaseURL,
+    compatibleApiKey: genericKey,
     voiceConfigured: voiceAsrProvider !== "none",
     voiceAutoSubmit: boolEnv("OPENDIVE_VOICE_AUTOSTART", true),
     voiceAsrProvider,
@@ -260,6 +265,7 @@ export function loadConfig(): AppConfig {
     openrouterLiveModel: (process.env.OPENDIVE_OPENROUTER_LIVE_MODEL || "google/gemini-3.8-live").trim(),
     liveProvider,
     liveConfigured: liveProvider !== "none",
+    offlineDemo: boolEnv("OPENDIVE_OFFLINE_DEMO", false),
     alwaysListen: boolEnv("OPENDIVE_ALWAYS_LISTEN", true),
     glassLevel: numberEnv("OPENDIVE_GLASS_LEVEL", 35, 0, 100),
     voiceInput: (process.env.OPENDIVE_AUDIO_INPUT || "default").trim(),

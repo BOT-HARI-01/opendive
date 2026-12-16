@@ -58,15 +58,17 @@
           "https://github.com/BOT-HARI-01/opendive",
           "https://dev.to/harivinayak/i-built-opendive-an-open-source-skydive-style-desktop-agent-in-typescript-2n65"
         ],
-        "softwareVersion": "0.2.2",
+        "softwareVersion": "0.3.0",
         "downloadUrl": "https://github.com/BOT-HARI-01/opendive/releases/latest",
         "screenshot": "https://bot-hari-01.github.io/opendive/assets/og-card.png",
         "featureList": [
+          "First-run onboarding and offline local-command demo",
           "Realtime voice input",
           "Native-resolution screen capture",
           "Native mouse and keyboard actions",
           "Gemini Live, OpenAI Realtime and OpenRouter providers",
-          "Local Whisper speech-to-text fallback"
+          "Local Whisper speech-to-text fallback",
+          "SHA256SUMS, keyless Sigstore bundles, and GitHub build provenance"
         ],
         "license": "https://opensource.org/license/mit",
         "codeRepository": "https://github.com/BOT-HARI-01/opendive",
@@ -108,7 +110,7 @@
             "name": "Which desktop platforms does Opendive support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental and unsigned."
+              "text": "Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned."
             }
           }
         ]
@@ -381,7 +383,7 @@ npm start</code></pre>
               <span class="dl-size" data-size-for="win-x64">Resolving...</span>
             </a>
           </div>
-          <p class="download-note reveal">Windows and macOS builds are experimental and unsigned. Linux GNOME Wayland is the primary target.</p>
+          <p class="download-note reveal">Windows and macOS builds are experimental. macOS builds are ad-hoc signed or unsigned; Windows installers are signed through SignPath Foundation only when configured. Linux GNOME Wayland is the primary target. Verify downloads with SHA256SUMS, keyless Sigstore, and GitHub build provenance (<a class="text-link" href="https://github.com/BOT-HARI-01/opendive/blob/main/docs/SIGNING.md">verification guide</a>).</p>
         </div>
       </section>
 
@@ -406,7 +408,7 @@ npm start</code></pre>
             </article>
             <article class="faq-item reveal" style="--delay: 180ms">
               <h3>Which desktop platforms are supported?</h3>
-              <p>Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental and unsigned.</p>
+              <p>Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned.</p>
             </article>
           </div>
         </div>

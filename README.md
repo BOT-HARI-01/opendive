@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8ff4d?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/release-pre--release-orange?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.0-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
 
-**Opendive is an open-source Skydive alternative: a real-time voice and screen computer-use agent for the desktop.** It is built with TypeScript, Node.js, and Electron. GNOME Wayland on Ubuntu 24.04 is the validated backend; macOS and Windows builds are experimental and unsigned.
+**Opendive is an open-source Skydive alternative: a real-time voice and screen computer-use agent for the desktop.** It is built with TypeScript, Node.js, and Electron. GNOME Wayland on Ubuntu 24.04 is the validated backend; macOS and Windows builds are experimental.
 
-Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
+Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. First-run onboarding picks a provider, checks permissions and Chrome accessibility, and offers an offline local-command demo with no key. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
 
-- Publisher: `BOT-HARI-01` | Version: `0.2.2` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.3.0` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website: <https://bot-hari-01.github.io/opendive/>
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
@@ -35,20 +35,23 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.2.2 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.2 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.2); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
+**Status: v0.3.0 release.** Linux x64 AppImage and tar.gz are published on the [v0.3.0 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.0); macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.0.
 
 ```bash
-# Linux x64: download from the v0.2.2 release, then
-chmod +x Opendive-Linux-0.2.2-x86_64.AppImage
-./Opendive-Linux-0.2.2-x86_64.AppImage
+# Linux x64: download the v0.3.0 assets, then verify and run
+sha256sum -c SHA256SUMS
+chmod +x Opendive-Linux-0.3.0-x86_64.AppImage
+./Opendive-Linux-0.3.0-x86_64.AppImage
 ```
+
+Each tag release publishes `SHA256SUMS`, per-artifact keyless Sigstore bundles (`*.sigstore.json`), and GitHub build provenance attestations (`*.attestation.json`). Verify with `cosign verify-blob` and `gh attestation verify` using the commands in [docs/SIGNING.md](./docs/SIGNING.md). Linux binaries are unsigned and verified by checksums and signatures. macOS builds are ad-hoc signed or unsigned and not notarized because Apple notarization requires a paid Apple Developer account. Windows installers are signed through the free SignPath Foundation only when the repository signing variables and secret are configured; otherwise they stay unsigned. No paid signing account or fake secret is used.
 
 | Platform | Assets produced by electron-builder | Command | Status |
 | --- | --- | --- | --- |
-| Linux x64 | `Opendive-Linux-<version>-x86_64.AppImage`, `Opendive-Linux-<version>-x64.tar.gz` | `npm run dist:linux` | Validated target; build locally or from a tag |
-| macOS arm64 | `Opendive-macOS-<version>-arm64.dmg`, `.zip` | `npm run dist:mac` on macOS | Experimental, unsigned |
-| macOS x64 | `Opendive-macOS-<version>-x64.dmg`, `.zip` | `npm run dist:mac` on macOS | Experimental, unsigned |
-| Windows x64 | `Opendive-Setup-<version>-x64.exe` (NSIS) | `npm run dist:win` on Windows | Experimental, unsigned |
+| Linux x64 | `Opendive-Linux-<version>-x86_64.AppImage`, `Opendive-Linux-<version>-x64.tar.gz` | `npm run dist:linux` | Validated target; unsigned binary verified by SHA256SUMS, keyless Sigstore, and build provenance |
+| macOS arm64 | `Opendive-macOS-<version>-arm64.dmg`, `.zip` | `npm run dist:mac` on macOS | Experimental, ad-hoc signed or unsigned, not notarized |
+| macOS x64 | `Opendive-macOS-<version>-x64.dmg`, `.zip` | `npm run dist:mac` on macOS | Experimental, ad-hoc signed or unsigned, not notarized |
+| Windows x64 | `Opendive-Setup-<version>-x64.exe` (NSIS) | `npm run dist:win` on Windows | Experimental; signed via SignPath Foundation only when configured, otherwise unsigned |
 
 Packaging writes to `release/`. Linux build instructions are in [docs/linux.md](./docs/linux.md). AppImages may need `chmod +x` and, when FUSE is unavailable, `--appimage-extract-and-run`.
 
@@ -81,6 +84,8 @@ GNOME portal setup on first launch:
 4. Opendive saves a single-use restore token to `~/.config/opendive/portal-session.json` (mode `0600`) only when pointer and keyboard are both granted. Screen-only grants are rejected and retried once.
 5. To force a fresh consent dialog, quit Opendive and delete `portal-session.json`, or revoke permissions in GNOME Settings.
 
+First launch opens onboarding. Pick Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, a custom OpenAI-compatible gateway, or **Skip for now (offline demo)** to run local commands with no key. Onboarding also checks permissions and Chrome accessibility. Reopen it from Settings with **Open setup guide**. See [docs/linux.md](./docs/linux.md).
+
 The development `npm start` script runs Electron through XWayland with `--ozone-platform=x11 --no-sandbox`. No root, `/dev/uinput`, `ydotool`, or X11-only input path is needed.
 
 Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-base.en.bin` in `~/.local/share/opendive/whisper/`, or set `OPENDIVE_WHISPER_SERVER` / `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand. See [docs/linux.md](./docs/linux.md).
@@ -100,6 +105,8 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 
 `OPENDIVE_LIVE_PROVIDER=auto|gemini|openai|openrouter|none` controls live selection. `auto` prefers Gemini, then OpenRouter, then OpenAI when a key exists. With no live key, Opendive falls back to local Whisper speech-to-text (or DeepSeek/NIM ASR) plus the legacy step planner.
 
+Onboarding and Settings provide one-click presets for Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, and a custom OpenAI-compatible gateway. Preset validation checks keys, base URLs, and model names before saving; OpenRouter configures the live provider and planner together, Ollama is restricted to loopback URLs, and non-loopback custom gateways require a key. **ChatGPT via Codex CLI** is detected honestly: Opendive checks for `codex` on `PATH` and shows its version, but in-app routing through Codex is not implemented in this build and the preset saves nothing. Skipping onboarding enables offline demo mode with local commands only (`label`, `show numbers`, `scroll`, `type`, `press`, next or previous tab, and zoom); app and URL launches stay disabled by the cursor-only policy.
+
 Full environment reference: [docs/providers.md](./docs/providers.md).
 
 ## What leaves your computer
@@ -109,7 +116,8 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Live provider:** while a live session is active, the provider you selected receives microphone audio around speech and changed screen JPEG frames at native resolution, capped at about 1 frame per second. The local speech gate drops silence and steady background audio; on Linux, echo cancellation subtracts speaker output from the microphone before streaming.
 - **Legacy planner and background delegate:** the configured DeepSeek, NVIDIA NIM, or custom OpenAI-compatible endpoint receives task text, recent action history, and a screenshot per step. Live `task` delegation uses the same shared live frames and executor.
 - **Speech-to-text:** local Whisper stays on the machine. If it is unavailable, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
-- **Local files:** keys, settings, session history, and the portal token live in `~/.config/opendive/` with owner-only permissions. Keys are never returned to renderers or logged.
+- **Local files:** keys, settings, session history, and the portal token live in `~/.config/opendive/` with owner-only permissions. Keys saved from onboarding or Settings are encrypted with Electron safeStorage when available; legacy plaintext `keys.json` files are migrated on read, and when safeStorage is unavailable keys fall back to a mode `0600` plaintext file with a warning in logs and Settings. Keys are never returned to renderers or logged.
+- **Log and child-process scrubbing:** logs, CLI errors, UI debug output, and JSONL event logs pass through a scrubbing layer that masks provider key formats, authorization values, query credentials, and literal configured or environment secret values. Child processes for AT-SPI, GStreamer, ffmpeg, Whisper, tesseract, launchers, and probes receive a sanitized environment without secret-named variables.
 - **Updates:** packaged builds can check GitHub Releases through `electron-updater`. There is no telemetry and no hosted Opendive backend; nothing else is uploaded by the app.
 - **Screen content is data:** Opendive treats screen content as untrusted input, but full-screen frames still leave your machine when a model provider is configured. Close password managers and private windows first.
 
@@ -122,10 +130,12 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Action verification:** changed-pixel comparison rejects stale targets whose region changed since the frame the model saw, skips a third identical batch on an unchanged screen, waits for the screen to settle after actions, and returns a fresh frame with each tool result. The live `check(question?)` tool compares the newest frame with the frame before the last action and returns facts (changed pixels, elapsed time, accessible-control changes, and visible controls). A done verifier refuses unverified success claims until `check` or screen evidence confirms them.
 - **Approval preview and semantic risk:** confirmation cards show a compact crop of the latest frame around the target point or box with a highlight and control label. Deterministic policy now inspects accessible control labels, action targets, and OCR labels when the point is not on a known accessible control, plus always-dangerous key chords. An optional typed decider handles ambiguous labelled clicks after typing and non-simple `check` questions without touching the audio hot path.
 - **Portal consent:** screen capture and input require the GNOME portal grant. Restore tokens are saved only for pointer and keyboard grants with mode `0600`.
+- **Onboarding and offline demo:** first-run onboarding stores `firstRunCompleted`, validates provider presets, checks Python/AT-SPI, GStreamer, ffmpeg, Whisper, tesseract, portals, and Chrome accessibility, and can be reopened from Settings. Skip for now enables an offline demo that runs local commands (`label`, `show numbers`, `scroll`, `type`, `press`, tabs, zoom) with no key and keeps launches blocked.
 - **Same-user boundary:** Opendive runs with your user privileges; policy is enforced in-process, not by an OS sandbox.
 
 ## Features
 
+- **First-run onboarding and one-click providers:** a separate glass setup window for provider, permissions, Chrome accessibility, and offline Skip for now. Presets cover Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, and a custom OpenAI-compatible gateway; Codex CLI is detected but in-app routing is explicitly unavailable. Reopen from Settings any time.
 - **Continuous live voice and screen** with Gemini Live (default), OpenAI Realtime, or OpenRouter realtime, including barge-in, server VAD, transcripts, tool-call cancellation, and reconnect handling.
 - **AT-SPI accessibility targeting on Linux:** `find(target)` looks up a named control through the accessibility tree, `show_numbers()` draws numbered badges on clickable controls and returns their click boxes, and `click @"Control name"` resolves a target through a fresh lookup at dispatch time. A small optional Python helper (`native/linux/atspi_find.py`) filters secret-like control names; apps without accessibility fall back to visual frames.
 - **Exact native-resolution capture** through combined XDG ScreenCast v5 and RemoteDesktop v2 portals with GStreamer `pipewiresrc`. Validated at 1920x1080 logical desktop size.
@@ -134,10 +144,12 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Local Whisper speech-to-text** through a loopback `whisper-server` with speculative early transcription during the trailing silence pause (discarded if speech resumes), DeepSeek ASR and NVIDIA NIM Omni fallbacks, plus ffmpeg 16 kHz capture and adaptive VAD.
 - **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` hands a long multi-step job to the DeepSeek/NIM planner while the conversation stays live. With `OPENDIVE_STREAM_PLANNER` on (default for DeepSeek), it streams command lines and dispatches each line as it arrives, re-plans on external screen changes, verifies done claims, and falls back to the step loop if the stream fails before any action. The delegate owns the acting turn and receives a note when it finishes.
 - **Visible control:** a lime beacon cursor with glide, click ripples, labels, and numbered AT-SPI badges; clicks on the bar are blocked; the cursor-only policy prevents hidden background launches.
-- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields, provider and model pickers, microphone source, glass level, today's session log, and a rolling 24-hour local history file.
+- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, microphone source, glass level, today's session log, and a rolling 24-hour local history file.
+- **Security and release integrity:** safeStorage-encrypted keys with plaintext 0600 fallback, log and error scrubbing, sanitized child environments, cursor-only policy, and tag releases with `SHA256SUMS`, keyless Sigstore bundles, GitHub build provenance attestations, and optional free SignPath Foundation Windows signing.
 - **In-app updates in packaged builds:** check GitHub Releases from Settings, download in place, and install on restart while keeping keys, preferences, and history. Source runs report updates as unsupported.
-- **CLI and dry runs:** `doctor`, `run` with `--virtual` or `--model mock`, `portal-capture`, `transcribe`, `listen`, and `stop`; JSONL event logs under `runs/`.
-- **Cross-platform packaging:** electron-builder targets Linux AppImage/tar.gz, macOS dmg/zip (x64 and arm64), and Windows NSIS x64. Linux GNOME Wayland is validated; macOS and Windows bridges are experimental and unsigned.
+- **Benchmark harness and measured results:** fixed 10-task list, raw JSONL microbenchmarks and log parsing via `scripts/bench-live.mjs`, plus [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) with local measured smoke runs and explicit targets.
+- **CLI and dry runs:** `doctor`, `run` with `--virtual` or `--model mock`, `portal-capture`, `transcribe`, `listen`, and `stop`; scrubbed JSONL event logs under `runs/`.
+- **Cross-platform packaging:** electron-builder targets Linux AppImage/tar.gz, macOS dmg/zip (x64 and arm64), and Windows NSIS x64. Linux GNOME Wayland is validated; macOS and Windows bridges are experimental, with macOS ad-hoc signed or unsigned and Windows optionally signed through SignPath Foundation.
 
 ## How it works
 
@@ -267,6 +279,8 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `TYPESAFE_API_KEY` | none | TypeSafe key for the `jev` decider |
 | `TYPESAFE_BASE_URL` | `https://api.typesafe.ai/v1` | TypeSafe System One base URL |
 | `OPENDIVE_STREAM_PLANNER` | on for DeepSeek, off otherwise | Stream line-by-line background planning |
+| `OPENDIVE_OFFLINE_DEMO` | `0` | Enable offline local-command demo mode (`1`) |
+| `OPENDIVE_SKIP_ONBOARDING` | `0` | Set to `1` to skip opening first-run onboarding automatically |
 | `OPENDIVE_DEBUG` | `0` | Echo UI events to stderr |
 
 See [docs/providers.md](./docs/providers.md) for every provider variable, custom endpoint setup, and local config files.
@@ -275,8 +289,8 @@ Files under `~/.config/opendive/`:
 
 | File | Purpose |
 | --- | --- |
-| `keys.json` | Keys added through Settings (mode `0600`, write-only to renderer) |
-| `settings.json` | Provider, model IDs, voice, and capture preferences (mode `0600`) |
+| `keys.json` | Keys added through onboarding or Settings (safeStorage-encrypted envelope when available, legacy plaintext migrated on read, mode `0600` fallback, write-only to renderer) |
+| `settings.json` | Provider, model IDs, voice, capture preferences, actor preset values, `firstRunCompleted`, and `offlineDemo` (mode `0600`) |
 | `live-history.json` | Rolling 24-hour session history (mode `0600`) |
 | `portal-session.json` | Portal restore token (mode `0600`) |
 | `opendive.pid` | Running Electron PID for `opendive stop` |
@@ -290,10 +304,16 @@ An open-source Skydive alternative and computer-use agent for the desktop. It he
 Yes. MIT licensed with source on GitHub. You bring your own model provider key. Local Whisper speech-to-text is optional and free.
 
 **Which providers work?**
-Gemini Live is the default (`gemini-4-live`), with OpenAI Realtime (`gpt-realtime-2.1`) and OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live key is configured, with DeepSeek ASR and NVIDIA NIM fallbacks. The legacy planner and background delegate also support DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and any OpenAI-compatible endpoint through `OPENDIVE_PROVIDER`, `OPENDIVE_BASE_URL`, `OPENDIVE_MODEL`, and `OPENDIVE_API_KEY`.
+Gemini Live is the default (`gemini-4-live`), with OpenAI Realtime (`gpt-realtime-2.1`) and OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live key is configured, with DeepSeek ASR and NVIDIA NIM fallbacks. The legacy planner and background delegate also support DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and any OpenAI-compatible endpoint through `OPENDIVE_PROVIDER`, `OPENDIVE_BASE_URL`, `OPENDIVE_MODEL`, and `OPENDIVE_API_KEY`. Onboarding and Settings have one-click presets for these. Codex CLI is detected on `PATH` and shown, but in-app routing through Codex is not implemented in this build.
+
+**Can I try Opendive without an API key?**
+Yes. Choose **Skip for now (offline demo)** in onboarding or reopen onboarding from Settings. Offline demo mode runs local commands only: `label`, `show numbers`, `scroll`, `type`, `press`, next or previous tab, and zoom. App and URL launches stay disabled by the cursor-only policy.
 
 **Which platforms are supported?**
-Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental and unsigned; the CLI live portal path is Linux-only. Mac and Windows use Electron `desktopCapturer` and native helper scripts.
+Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental; the CLI live portal path is Linux-only. Mac and Windows use Electron `desktopCapturer` and native helper scripts. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. Verify any download with `SHA256SUMS`, keyless Sigstore, and build provenance as described in [docs/SIGNING.md](./docs/SIGNING.md).
+
+**Are keys encrypted?**
+Keys saved from onboarding or Settings are encrypted at rest with Electron safeStorage when the system provides it. Legacy plaintext `keys.json` files are migrated on read. If safeStorage is unavailable, keys stay in a mode `0600` plaintext file and the app warns in logs and Settings. Keys are never returned to renderers or logged.
 
 **Does it need Python?**
 No for the core app. Optional Linux AT-SPI lookup (`find` and `show_numbers`) uses `python3` with PyGObject and the Atspi typelib when available and falls back to visual frames otherwise.
@@ -317,7 +337,7 @@ This table reflects this repository and public project documentation reviewed on
 | | Opendive | OpenAI Skydive | Freefall (verified 2026-12-16) | Opensky |
 | --- | --- | --- | --- | --- |
 | License and source | MIT, source on GitHub | Closed, in the ChatGPT desktop app | MIT, source on GitHub (Freefall LICENSE) | MIT, source on GitHub |
-| Platforms | Linux GNOME Wayland validated; macOS and Windows experimental and unsigned | macOS ChatGPT desktop app (public rollout documented December 2026) | macOS 14+; Windows MSI and Linux AppImage in preview, unsigned (Freefall README) | macOS, Windows, Linux downloads; GNOME Wayland from source |
+| Platforms | Linux GNOME Wayland validated; macOS and Windows experimental (macOS ad-hoc/unsigned, Windows optional SignPath Foundation signing) | macOS ChatGPT desktop app (public rollout documented December 2026) | macOS 14+; Windows MSI and Linux AppImage in preview, unsigned (Freefall README) | macOS, Windows, Linux downloads; GNOME Wayland from source |
 | Voice and screen live loop | Gemini Live, OpenAI Realtime, OpenRouter | Live screen video and microphone audio in ChatGPT | Streams screen frames and voice, starts acting while you speak, and has live mode preview with OpenAI Realtime, Gemini Live, and Gemini Computer Use (Freefall README) | Gemini Live, OpenRouter, OpenAI Realtime, plus local/offline options |
 | Bring your own model | Gemini, OpenAI, OpenRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM, OpenAI-compatible servers, and ChatGPT via Codex CLI (Freefall README) | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
 | Local speech-to-text | Optional local whisper.cpp server; DeepSeek/NIM fallback | Not documented as local in reviewed materials | Optional local whisper.cpp server via `--stt whisper-local`, loopback only (Freefall README) | Optional local Whisper |
@@ -326,16 +346,19 @@ This table reflects this repository and public project documentation reviewed on
 | Background delegate planner | Live `task` delegates long jobs to the DeepSeek/NIM planner | Not documented in reviewed materials | Streaming planner runs each command line as it completes; live `task` hands longer work to the regular planner; MCP and brain servers documented (Freefall README) | Not documented in the public README reviewed |
 | Consequential action approval | Deterministic local gate for live, delegate, and legacy paths with Approve/Deny card | Confirmation before messages and permanent deletes per public docs | Safety gate with rules, risk, confirmation, and a typed decision model; asks before sending, deleting, paying, or entering a password (Freefall README) | Review prompts with Allow once or Cancel |
 | Stop controls | Island Stop, `Ctrl+Shift+Escape`, `opendive stop`, tray Stop | Stop control in the app | Esc twice stops everything, touching the mouse or keyboard pauses, and Esc stops speech (Freefall README) | Stop button/tray, Esc to stop, Esc twice to hide bar |
-| Distribution | Source first; tag-driven CI for AppImage/tar.gz, dmg/zip, NSIS; pre-release and unsigned for non-Linux | Included with eligible ChatGPT plans | macOS DMG, Windows MSI preview (unsigned), Linux AppImage preview, one-line installer with SHA-256 check, and source build via `make app` (Freefall README) | GitHub Releases installers and archives |
+| Distribution | Tag releases for AppImage/tar.gz, dmg/zip, NSIS with `SHA256SUMS`, keyless Sigstore bundles, and GitHub build provenance; Linux binary unsigned and verified by checksums/signatures; older v0.2.x releases superseded | Included with eligible ChatGPT plans | macOS DMG, Windows MSI preview (unsigned), Linux AppImage preview, one-line installer with SHA-256 check, and source build via `make app` (Freefall README) | GitHub Releases installers and archives |
 
 ## Documentation
 
-- [docs/linux.md](./docs/linux.md): dependencies, GNOME portal setup, running from source, echo cancellation, AT-SPI helper, building the AppImage and tar.gz.
-- [docs/providers.md](./docs/providers.md): every provider, environment variable, model default, custom endpoint, and local config file.
-- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks and how to reproduce them.
+- [docs/linux.md](./docs/linux.md): dependencies, first-run onboarding, GNOME portal setup, running from source, echo cancellation, AT-SPI helper, building the AppImage and tar.gz.
+- [docs/providers.md](./docs/providers.md): every provider, onboarding preset, environment variable, model default, custom endpoint, and local config file.
+- [docs/SIGNING.md](./docs/SIGNING.md): how to verify `SHA256SUMS`, keyless Sigstore bundles, and GitHub build provenance, plus macOS and Windows signing caveats.
+- [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md): tag release procedure and verification steps.
+- [docs/PINNED_TESTERS.md](./docs/PINNED_TESTERS.md): pinned distro testing issue template for GNOME Wayland testers.
+- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks, fixed task list, and how to reproduce them. Local smoke numbers are measured; live provider latency and task success remain unfilled until recorded from a live session log.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
-- [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, and reporting.
-- [docs/PLAN.md](./docs/PLAN.md): architecture notes and remaining work.
+- [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, key storage, scrubbing, and reporting.
+- [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.0.md](./docs/PLAN-v0.3.0.md): architecture notes and v0.3.0 plan.
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [SUPPORT.md](./SUPPORT.md), [CHANGELOG.md](./CHANGELOG.md).
 
 ## Development
@@ -348,6 +371,9 @@ npm run dist:mac     # electron-builder dmg + zip (run on macOS)
 npm run dist:win     # electron-builder NSIS (run on Windows)
 npm start            # Electron dynamic island, overlay, live session
 node scripts/bench-smoke.mjs   # local parse and frameDiff timings after build
+node scripts/bench-live.mjs    # live path microbenchmarks and log parser
+node scripts/release-checksums.mjs generate release
+node scripts/release-checksums.mjs verify release
 ```
 
 Preview the landing page:
@@ -364,31 +390,34 @@ opendive/
   src/
     types.ts, config.ts, cli.ts
     live.ts                 # Gemini Live, OpenAI Realtime, OpenRouter backends
-    core/                   # liveCommands.ts, frameDiff.ts, session.ts, policy.ts, frames.ts, logger.ts
+    core/                   # liveCommands.ts, frameDiff.ts, session.ts, policy.ts, frames.ts, logger.ts, keyVault.ts, scrub.ts, onboarding.ts
     model/                  # legacy DeepSeek/NIM actor gateway, schema, prompts, mock
     platform/               # portal.ts, capture.ts, keys.ts, injector.ts, native.ts
     voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM), index.ts
-    electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings)
-  test/                     # core.test.ts, model.test.ts, voice.test.ts, targeting.test.ts, atspiBridge.test.ts, liveLocal.test.ts, phase2.test.ts
+    electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings, onboarding)
+  test/                     # core, model, voice, targeting, atspiBridge, liveLocal, phase2, phase3 suites
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
-  scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs
+  scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, release-checksums.mjs
   site/                     # landing page, Skydive alternative page, download resolver
-  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, PLAN.md
-  .github/workflows/        # ci.yml, release.yml, pages.yml
+  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.0.md
+  .github/                  # workflows (ci.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
 ```
 
 Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) for the latest measured test count and timing recorded on this machine.
 
 ### Status and known limits
 
-- Strict TypeScript build and unit tests cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, and renderer syntax.
-- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel.
-- macOS and Windows native bridges and installers remain experimental and unsigned; `desktopCapturer` and native helpers have not been validated on real hardware here.
-- Live confirmation uses deterministic policy, semantic control-label checks, dangerous key chords, and coordinate review, with an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
-- The confirmation gate can over-block or miss novel risky actions. Review consequential screens before approving.
+- Strict TypeScript build and 113 unit tests across eight suites cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, renderer syntax, AT-SPI targeting and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, and release checksum generation and verification.
+- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.0 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
+- macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
+- Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
+- The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential screens before approving.
+- If Electron safeStorage is unavailable, saved keys fall back to a mode `0600` plaintext file with a warning. Log scrubbing is best-effort pattern and literal replacement.
+- Codex CLI is detected only; in-app routing through Codex is not implemented in this build.
 - Spoken agent replies (TTS) are not implemented yet; `say` and `done` appear as bar text and history.
 - Esc twice to hide the bar is not implemented.
 - No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams.
+- Older `v0.2.x` releases remain published but are superseded by v0.3.0 and do not include the full checksum, Sigstore, and attestation asset set.
 
 ## Contributing and license
 

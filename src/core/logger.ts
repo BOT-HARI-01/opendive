@@ -4,6 +4,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { scrubSecrets, scrubValue, secretValuesFromEnv } from "./scrub";
 
 export class EventLogger {
   readonly dir: string;
@@ -21,15 +22,16 @@ export class EventLogger {
 
   write(type: string, data: Record<string, unknown> = {}): void {
     this.seq += 1;
+    const secrets = secretValuesFromEnv();
     const event = {
       seq: this.seq,
       ts: Date.now(),
       relMs: Date.now() - this.startedAt,
-      type,
-      ...data,
+      type: scrubSecrets(type, secrets),
+      ...scrubValue(data, secrets),
     };
     try {
-      fs.appendFileSync(this.file, JSON.stringify(event) + "\n", "utf8");
+      fs.appendFileSync(this.file, scrubSecrets(JSON.stringify(event), secrets) + "\n", "utf8");
     } catch {
       // Logging must never take down the agent loop.
     }

@@ -9,12 +9,15 @@
  * capture.ts (GStreamer/PipeWire frames), model/ (DeepSeek Flash actor) and
  * core/session.ts (observe -> decide -> gate -> execute).
  */
-import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, screen } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, safeStorage, screen } from "electron";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
+import { isOfflineDemoSupported, isOfflineShowNumbersCommand, parseOfflineCommand, OFFLINE_DEMO_SAMPLES, PROVIDER_PRESETS, codexAvailability, collectOnboardingChecks, shouldShowOnboarding, summarizeOnboardingChecks, validateApiKey, validateBaseUrl, validateModelName, validatePresetInput, OLLAMA_BASE_URL, OLLAMA_MODEL, isLoopbackUrl, type CodexAvailability, type EnvironmentCheck, type EnvironmentFacts } from "../core/onboarding";
+import { readKeysFile, writeKeysFile, type SafeStorageLike, type StoredKeys } from "../core/keyVault";
+import { sanitizedChildEnv, scrubSecrets, scrubValue, secretValuesFromEnv } from "../core/scrub";
 import { AgentSession } from "../core/session";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
 import { diffGray, type FrameDiff } from "../core/frameDiff";
@@ -98,7 +101,7 @@ import { DeepSeekActor, MockActor } from "../model";
 import { FrameBus, GstPipeWireCapture } from "../platform/capture";
 import { LocalLaunchExecutor, PortalExecutor, VirtualExecutor, listInstalledApps } from "../platform/injector";
 import { NativeExecutor } from "../platform/native";
-import { PortalSession } from "../platform/portal";
+import { PortalSession, portalCapabilities } from "../platform/portal";
 import {
   createEchoCancelSource,
   createTranscriber,
@@ -163,6 +166,7 @@ const APP_ICON = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
 let bar: BrowserWindow | null = null;
 let overlay: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
+let onboardingWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let liveProviderPreference = "auto";
 let running = false;
@@ -376,12 +380,83 @@ function resolveLiveProvider(preference: string): "gemini" | "openai" | "openrou
   return has.gemini ? "gemini" : has.openrouter ? "openrouter" : has.openai ? "openai" : "none";
 }
 
+const activeSafeStorage: SafeStorageLike = {
+  isEncryptionAvailable() {
+    try {
+      if (!app.isReady()) return false;
+      return safeStorage.isEncryptionAvailable();
+    } catch {
+      return false;
+    }
+  },
+  encryptString(plainText: string) {
+    return safeStorage.encryptString(plainText);
+  },
+  decryptString(encrypted: Buffer) {
+    return safeStorage.decryptString(encrypted);
+  },
+};
+let keysEncryptedAtRest = false;
+
+/** Secrets currently held in config/env, used only to redact output. */
+function currentSecrets(): string[] {
+  return [
+    ...secretValuesFromEnv(),
+    cfg.geminiApiKey,
+    cfg.openaiApiKey,
+    cfg.openrouterApiKey,
+    cfg.deepseekApiKey,
+    cfg.nvidiaApiKey,
+    cfg.compatibleApiKey,
+    cfg.apiKey,
+    cfg.typesafeApiKey,
+  ];
+}
+
+function scrubForLog(input: unknown): string {
+  return scrubSecrets(input, currentSecrets());
+}
+
+// Catch-all: scrub every stderr log line in the Electron main process.
+const originalConsoleError = console.error.bind(console);
+console.error = (...args: unknown[]) => {
+  const safe = args.map((arg) => (typeof arg === "string" ? scrubForLog(arg) : arg instanceof Error ? scrubForLog(arg.message) : arg));
+  originalConsoleError(...safe);
+};
+
+function readStoredKeys(): StoredKeys {
+  try {
+    const result = readKeysFile(KEYS_FILE, activeSafeStorage);
+    keysEncryptedAtRest = result.encrypted;
+    if (result.error) console.error("[keys] " + result.error);
+    if (result.warning) console.error("[keys] " + result.warning);
+    if (result.migrated) console.error("[keys] migrated plaintext keys file to safeStorage encryption");
+    return result.keys;
+  } catch {
+    console.error("[keys] could not read keys file");
+    return {};
+  }
+}
+
+function saveStoredKeys(keys: StoredKeys): void {
+  try {
+    const result = writeKeysFile(KEYS_FILE, keys, activeSafeStorage);
+    keysEncryptedAtRest = result.encrypted;
+    if (result.plaintextFallback) {
+      console.error("[keys] safeStorage unavailable; keys saved in a mode 0600 plaintext file");
+    }
+  } catch {
+    console.error("[keys] could not write keys file");
+  }
+}
+
 function applyStoredSettings(): void {
-  const keys = readJsonFile(KEYS_FILE);
+  const keys = readStoredKeys();
   if (typeof keys.geminiApiKey === "string" && keys.geminiApiKey.trim()) cfg.geminiApiKey = keys.geminiApiKey.trim();
   if (typeof keys.openaiApiKey === "string" && keys.openaiApiKey.trim()) cfg.openaiApiKey = keys.openaiApiKey.trim();
   if (typeof keys.openrouterApiKey === "string" && keys.openrouterApiKey.trim()) cfg.openrouterApiKey = keys.openrouterApiKey.trim();
   if (typeof keys.deepseekApiKey === "string" && keys.deepseekApiKey.trim()) cfg.deepseekApiKey = keys.deepseekApiKey.trim();
+  if (typeof keys.compatibleApiKey === "string" && keys.compatibleApiKey.trim()) cfg.compatibleApiKey = keys.compatibleApiKey.trim();
   if (typeof keys.nvidiaApiKey === "string" && keys.nvidiaApiKey.trim()) cfg.nvidiaApiKey = keys.nvidiaApiKey.trim();
   const settings = readJsonFile(SETTINGS_FILE);
   if (typeof settings.liveProvider === "string" && ["auto", "gemini", "openai", "openrouter", "none"].includes(settings.liveProvider)) {
@@ -402,6 +477,18 @@ function applyStoredSettings(): void {
   if (typeof settings.voiceInput === "string" && settings.voiceInput.trim()) cfg.voiceInput = settings.voiceInput.trim();
   if (typeof settings.glassLevel === "number" && Number.isFinite(settings.glassLevel)) {
     cfg.glassLevel = Math.max(0, Math.min(100, Math.round(settings.glassLevel)));
+  }
+  if (typeof settings.offlineDemo === "boolean") cfg.offlineDemo = settings.offlineDemo;
+  if (typeof settings.actorProvider === "string" && ["deepseek", "nim", "openrouter", "ollama", "compatible", "none"].includes(settings.actorProvider)) {
+    cfg.provider = settings.actorProvider as typeof cfg.provider;
+  }
+  if (typeof settings.actorBaseURL === "string" && settings.actorBaseURL.trim()) {
+    const checked = validateBaseUrl(settings.actorBaseURL, { required: false });
+    if (checked.ok && checked.value) cfg.baseURL = checked.value;
+  }
+  if (typeof settings.actorModel === "string" && settings.actorModel.trim()) {
+    const checked = validateModelName(settings.actorModel);
+    if (checked.ok) cfg.model = checked.value;
   }
   cfg.liveProvider = resolveLiveProvider(liveProviderPreference);
   cfg.liveConfigured = cfg.liveProvider !== "none";
@@ -434,22 +521,28 @@ function refreshDerivedConfig(): void {
   refreshVoiceAsrProvider();
   cfg.deepseekConfigured = cfg.deepseekApiKey.trim().length > 0;
   cfg.nvidiaConfigured = cfg.nvidiaApiKey.trim().length > 0;
-  if (cfg.provider === "deepseek" && cfg.deepseekApiKey.trim()) {
+  if (cfg.provider === "deepseek") {
     cfg.apiKey = cfg.deepseekApiKey.trim();
-    cfg.actorConfigured = true;
-  } else if (cfg.provider === "nim" && cfg.nvidiaApiKey.trim()) {
+    cfg.actorConfigured = cfg.apiKey.length > 0;
+  } else if (cfg.provider === "nim") {
     cfg.apiKey = cfg.nvidiaApiKey.trim();
-    cfg.actorConfigured = true;
-  } else if (cfg.provider === "openrouter" && cfg.openrouterApiKey.trim() && !(process.env.OPENDIVE_API_KEY || "").trim()) {
-    cfg.apiKey = cfg.openrouterApiKey.trim();
-    cfg.actorConfigured = Boolean(cfg.baseURL && cfg.model);
+    cfg.actorConfigured = cfg.apiKey.length > 0;
+  } else if (cfg.provider === "openrouter") {
+    cfg.apiKey = cfg.compatibleApiKey.trim() || cfg.openrouterApiKey.trim();
+    cfg.actorConfigured = Boolean(cfg.apiKey && cfg.baseURL && cfg.model);
   } else if (cfg.provider === "ollama") {
+    // Local Ollama ignores the key, but the OpenAI client requires a non-empty one.
+    cfg.apiKey = cfg.compatibleApiKey.trim() || "ollama";
     cfg.actorConfigured = Boolean(cfg.baseURL && cfg.model);
   } else if (cfg.provider === "compatible") {
+    const loopback = isLoopbackUrl(cfg.baseURL);
+    cfg.apiKey = cfg.compatibleApiKey.trim() || (loopback ? "not-needed" : "");
     cfg.actorConfigured = Boolean(cfg.apiKey && cfg.baseURL && cfg.model);
+  } else {
+    cfg.apiKey = "";
+    cfg.actorConfigured = false;
   }
 }
-applyStoredSettings();
 const pendingConfirms = new Map<number, (approved: boolean) => void>();
 
 /**
@@ -518,7 +611,7 @@ class DesktopCapturerFrames {
 }
 
 function sendBar(event: Record<string, unknown>): void {
-  if (process.env.OPENDIVE_DEBUG === "1") console.error("[ui]", JSON.stringify(event));
+  if (process.env.OPENDIVE_DEBUG === "1") console.error("[ui]", scrubForLog(JSON.stringify(event)));
   if (bar && !bar.isDestroyed()) bar.webContents.send("opendive:event", event);
 }
 
@@ -527,8 +620,9 @@ function sendOverlay(event: Record<string, unknown>): void {
 }
 
 function setState(state: AgentUiState, detail?: string): void {
-  sendBar({ type: "state", state, detail });
-  sendOverlay({ type: "status", state, detail });
+  const safeDetail = detail === undefined ? undefined : scrubForLog(detail);
+  sendBar({ type: "state", state, detail: safeDetail });
+  sendOverlay({ type: "status", state, detail: safeDetail });
 }
 
 function setBarFocusable(focusable: boolean): void {
@@ -1010,9 +1104,32 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
     let capture: GstPipeWireCapture | null = null;
     let nativeFrames: DesktopCapturerFrames | null = null;
     try {
+      const offlineRequested = !virtual && cfg.offlineDemo;
+      const offlineAction = offlineRequested ? parseOfflineCommand(task) : null;
+      const offlineShowNumbers = offlineRequested && isOfflineShowNumbersCommand(task);
+      if (offlineRequested && !offlineAction && !offlineShowNumbers) {
+        throw new Error(
+          "Offline demo supports local commands only: label, show numbers, scroll, type, press, next or previous tab, and zoom. App and URL launches stay disabled by the cursor-only policy. Add a provider in Settings for full tasks.",
+        );
+      }
+      if (offlineShowNumbers) {
+        setState("working", "Finding accessible controls...");
+        const items = atspiToGrid(await atspiList(48)).slice(0, 48);
+        if (!items.length) {
+          const message = "No accessible controls found in the active window. Install python3-gi and gir1.2-atspi-2.0, or open an app that exposes AT-SPI controls.";
+          setState("error", message);
+          sendBar({ type: "error", message });
+          return;
+        }
+        sendOverlay({ type: "numbers", items: items.map((it) => ({ n: it.n, x: it.click_x, y: it.click_y })) });
+        setState("idle");
+        const summary = `Showing ${items.length} numbered accessible controls for a few seconds.`;
+        sendBar({ type: "done", summary });
+        return;
+      }
       // Instant local launches (open <app>, URLs) skip the model and the
       // desktop portal entirely.
-      if (!virtual) {
+      if (!virtual && !offlineAction) {
         const local = parseLocalCommand(task);
         if (local && local.action.type === "launch") {
           setState("working", `Opening ${local.action.target}...`);
@@ -1044,7 +1161,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
         return;
       }
 
-      if (!cfg.actorConfigured) {
+      if (!cfg.actorConfigured && !offlineAction) {
         throw new Error(
           "No actor provider is configured. Add DEEPSEEK_API_KEY, NVIDIA_API_KEY, OPENDIVE_API_KEY, or select OPENDIVE_PROVIDER=openrouter|ollama|compatible in .env (gitignored), then restart Opendive - or tick Simulate for a dry run.",
         );
@@ -1073,16 +1190,18 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
         const display = screen.getPrimaryDisplay();
         const scale = process.platform === "win32" ? display.scaleFactor || 1 : 1;
         const helpersDir = app.isPackaged ? path.join(process.resourcesPath, "native") : path.join(app.getAppPath(), "native");
-        const nativeActor = new DeepSeekActor({
-          apiKey: cfg.apiKey,
-          baseURL: cfg.baseURL,
-          model: cfg.model,
-          maxTokens: 512,
-          temperature: 0.1,
-          timeoutMs: 60_000,
-          maxRetries: 2,
-          extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
-        });
+        const nativeActor = offlineAction
+          ? new MockActor([offlineAction, { type: "done", summary: "Offline demo complete." }])
+          : new DeepSeekActor({
+              apiKey: cfg.apiKey,
+              baseURL: cfg.baseURL,
+              model: cfg.model,
+              maxTokens: 512,
+              temperature: 0.1,
+              timeoutMs: 60_000,
+              maxRetries: 2,
+              extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+            });
         const nativeExecutor = new NativeExecutor({
           platform: process.platform,
           width: Math.round(display.size.width * scale),
@@ -1131,22 +1250,29 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
       if (!first) {
         throw new Error(`No screen frame captured. GStreamer: ${capture.stats().stderrTail.slice(-240) || "no output"}`);
       }
-      setState("working", `actor: ${cfg.provider}:${cfg.model}`);
-      sendBar({ type: "actor", provider: cfg.provider, model: cfg.model });
-      const actor = new DeepSeekActor({
-        apiKey: cfg.apiKey,
-        baseURL: cfg.baseURL,
-        model: cfg.model,
-        maxTokens: 512,
-        temperature: 0.1,
-        timeoutMs: 60_000,
-        maxRetries: 2,
-        extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
-      });
+      if (offlineAction) {
+        setState("working", "Offline local command");
+        sendBar({ type: "actor", provider: "offline", model: "local-demo" });
+      } else {
+        setState("working", `actor: ${cfg.provider}:${cfg.model}`);
+        sendBar({ type: "actor", provider: cfg.provider, model: cfg.model });
+      }
+      const actor = offlineAction
+        ? new MockActor([offlineAction, { type: "done", summary: "Offline demo complete." }])
+        : new DeepSeekActor({
+            apiKey: cfg.apiKey,
+            baseURL: cfg.baseURL,
+            model: cfg.model,
+            maxTokens: 512,
+            temperature: 0.1,
+            timeoutMs: 60_000,
+            maxRetries: 2,
+            extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+          });
       const executor = new PortalExecutor(portal, { logicalWidth, logicalHeight });
-      await runSession({ actor, executor, frames: bus, task, abort, label: "live" });
+      await runSession({ actor, executor, frames: bus, task, abort, label: offlineAction ? "offline-demo" : "live" });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = scrubForLog(err instanceof Error ? err.message : String(err));
       console.error("[task] error:", message);
       if (message.includes("cancelled") || abort.signal.aborted) {
         setState("stopped", abort.signal.aborted ? "Stopped by user" : "Permission cancelled");
@@ -1524,7 +1650,7 @@ Tools:
 - show_numbers(): Badges clickable accessible controls in the frontmost window and returns them with click boxes and window/control tokens. Use it when several controls are visible and you want to pick the right one without guessing pixels; click the returned box for that number or use its tokens with click @"Name" window=... control=...
 - find(target): Finds a named control in the active window through Linux accessibility (native windows, dialogs, buttons, fields). Returns its click box in the 0-1000 grid plus window/control tokens; click the box center. When no accessible control matches it may fall back to OCR text boxes on the live frame (not AX-verified). Apps that do not expose accessibility (some browsers) return no match, then use click box on the visible frame.
 - check(question?): Verifies the last action with facts. Returns JSON {changed, sinceActionMs, controls} using the newest frame (waiting up to 600 ms) compared with the frame before the last action, plus up to 12 visible clickable controls. Call check before saying or finishing a mutating task, and only claim success when changed is true or the fresh frame and controls confirm it.
-- task(op, text): Delegates long multi-step work across screens to the background planner (op=delegate | status | stop). Keep quick actions on act. While a task runs, do not touch the screen unless the user interrupts—if they cancel or redirect, call task(op="stop") immediately.
+- task(op, text): Delegates long multi-step work across screens to the background planner (op=delegate | status | stop). Keep quick actions on act. While a task runs, do not touch the screen unless the user interrupts; if they cancel or redirect, call task(op="stop") immediately.
 - say(text): Speaks a brief confirmation when finished.
 
 Targeting & Execution:
@@ -2530,7 +2656,7 @@ function execAtspi(args: string[], timeoutMs = ATSPI_TIMEOUT_MS, signal?: AbortS
           timeout: timeoutMs,
           maxBuffer: 512 * 1024,
           signal,
-          env: { ...process.env, OPENDIVE_PID: String(process.pid) },
+          env: sanitizedChildEnv(process.env, { OPENDIVE_PID: String(process.pid) }),
         },
         (err, stdout) => {
           if (err) return done(null);
@@ -2840,7 +2966,7 @@ function ocrWordsOnFrame(frame: Frame, signal?: AbortSignal, timeoutMs = 1500): 
       finish({ available: true, words: [], error: "OCR aborted" });
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"] });
+    const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"], env: sanitizedChildEnv() });
     child = proc;
     timer = setTimeout(() => {
       killChild();
@@ -2923,6 +3049,12 @@ function broadcastChromeAccessibility(): void {
   const payload = { ...chromeAccessibility };
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.webContents.send("opendive:event", {
+      type: "chrome-accessibility",
+      chromeAccessibility: payload,
+    });
+  }
+  if (onboardingWin && !onboardingWin.isDestroyed()) {
+    onboardingWin.webContents.send("opendive:event", {
       type: "chrome-accessibility",
       chromeAccessibility: payload,
     });
@@ -3081,7 +3213,7 @@ async function enableChromeAccessibility(): Promise<{
     }
     try {
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(plan.binary, plan.args, { detached: true, stdio: "ignore" });
+        const child = spawn(plan.binary, plan.args, { detached: true, stdio: "ignore", env: sanitizedChildEnv() });
         child.once("spawn", () => {
           child.unref();
           resolve();
@@ -4244,7 +4376,111 @@ async function checkForUpdates(silent = false): Promise<void> {
   }
 }
 
+function whichBinary(bin: string): string | null {
+  if (bin.includes("/")) {
+    try {
+      fs.accessSync(bin, fs.constants.X_OK);
+      return bin;
+    } catch {
+      return null;
+    }
+  }
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+    if (!dir) continue;
+    const full = path.join(dir, bin);
+    try {
+      fs.accessSync(full, fs.constants.X_OK);
+      if (fs.statSync(full).isFile()) return full;
+    } catch {
+      /* keep looking */
+    }
+  }
+  return null;
+}
+
+let codexCache: { at: number; path: string | null; version: string | null } | null = null;
+
+function detectCodex(): CodexAvailability {
+  if (!codexCache || Date.now() - codexCache.at > 30_000) {
+    const found = whichBinary("codex");
+    let version: string | null = null;
+    if (found) {
+      try {
+        const res = spawnSync(found, ["--version"], {
+          timeout: 1500,
+          encoding: "utf8",
+          env: sanitizedChildEnv(),
+        });
+        const out = `${res.stdout || ""}${res.stderr || ""}`.trim().split(/\r?\n/)[0] || "";
+        version = out ? out.slice(0, 80) : null;
+      } catch {
+        version = null;
+      }
+    }
+    codexCache = { at: Date.now(), path: found, version };
+  }
+  return codexAvailability(codexCache.path, codexCache.version);
+}
+
+function probeCommand(bin: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    try {
+      execFile(bin, args, { timeout: 4000, encoding: "utf8", env: sanitizedChildEnv() }, (err, stdout, stderr) => {
+        resolve({ ok: !err, out: `${stdout || ""}${stderr || ""}`.trim() });
+      });
+    } catch {
+      resolve({ ok: false, out: "" });
+    }
+  });
+}
+
+async function collectOnboardingChecksLive(): Promise<EnvironmentCheck[]> {
+  const py = await probeCommand("python3", [
+    "-c",
+    "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi",
+  ]);
+  const gstInspect = whichBinary("gst-inspect-1.0");
+  const gstLaunch = whichBinary("gst-launch-1.0");
+  let gstreamer = false;
+  if (gstInspect && gstLaunch) {
+    const probe = await probeCommand(gstInspect, ["pipewiresrc"]);
+    gstreamer = probe.ok && /PipeWire|pipewiresrc/i.test(probe.out);
+  }
+  let portalFact: EnvironmentFacts["portal"] = { available: false };
+  if (process.platform === "linux") {
+    try {
+      const caps = await portalCapabilities();
+      portalFact = {
+        available: caps.screenCastVersion >= 4 && caps.remoteDesktopVersion >= 1,
+        detail: `ScreenCast v${caps.screenCastVersion}, RemoteDesktop v${caps.remoteDesktopVersion}, sources=${caps.availableSourceTypes}, cursors=${caps.availableCursorModes}`,
+      };
+    } catch (err) {
+      portalFact = { available: false, detail: scrubForLog(err instanceof Error ? err.message : String(err)) };
+    }
+  } else {
+    portalFact = { available: false, detail: `Linux GNOME portal not used on ${process.platform}; macOS and Windows use the experimental Electron path.` };
+  }
+  const chrome = await checkChromeAccessibility();
+  const facts: EnvironmentFacts = {
+    platform: process.platform,
+    pythonAtspi: py.ok,
+    gstreamer,
+    ffmpeg: Boolean(whichBinary("ffmpeg")),
+    whisper: Boolean(cfg.whisperServerBin && cfg.whisperModel),
+    tesseract: Boolean(whichBinary("tesseract")),
+    portal: portalFact,
+    chrome: {
+      running: chrome.running,
+      exposed: chrome.exposed,
+      helperAvailable: chrome.helperAvailable,
+      warning: chrome.warning,
+    },
+  };
+  return collectOnboardingChecks(facts);
+}
+
 function settingsPayload(): Record<string, unknown> {
+  const storedSettings = readJsonFile(SETTINGS_FILE);
   return {
     version: appVersion(),
     update: { ...updateState, currentVersion: appVersion() },
@@ -4259,6 +4495,16 @@ function settingsPayload(): Record<string, unknown> {
     openaiKeySet: cfg.openaiApiKey.trim().length > 0,
     openrouterKeySet: cfg.openrouterApiKey.trim().length > 0,
     deepseekKeySet: cfg.deepseekApiKey.trim().length > 0,
+    compatibleKeySet: cfg.compatibleApiKey.trim().length > 0,
+    actorProvider: cfg.provider,
+    actorConfigured: cfg.actorConfigured,
+    actorBaseURL: cfg.baseURL,
+    actorModel: cfg.model,
+    presets: PROVIDER_PRESETS,
+    codex: detectCodex(),
+    keyStorage: { encrypted: keysEncryptedAtRest },
+    firstRunCompleted: storedSettings.firstRunCompleted === true,
+    offlineDemo: cfg.offlineDemo,
     voiceAsrProvider: cfg.voiceAsrProvider,
     whisperModel: cfg.whisperModel ? path.basename(cfg.whisperModel) : "",
     voiceConfigured: cfg.voiceConfigured,
@@ -4326,6 +4572,55 @@ function createSettingsWindow(): void {
     settingsWin = null;
   });
   void settingsWin.loadFile(path.join(__dirname, "renderer", "settings.html"));
+}
+
+function createOnboardingWindow(): void {
+  if (onboardingWin && !onboardingWin.isDestroyed()) {
+    onboardingWin.show();
+    onboardingWin.focus();
+    return;
+  }
+  const display = screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const width = 600;
+  const height = Math.min(820, Math.max(660, area.height - 70));
+  onboardingWin = new BrowserWindow({
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + Math.max(20, Math.round((area.height - height) / 2)),
+    width,
+    height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    show: false,
+    title: "Opendive Setup",
+    icon: APP_ICON,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+  onboardingWin.setAlwaysOnTop(true, "floating");
+  onboardingWin.once("ready-to-show", () => {
+    onboardingWin?.show();
+    onboardingWin?.focus();
+    broadcastChromeAccessibility();
+  });
+  onboardingWin.on("closed", () => {
+    onboardingWin = null;
+  });
+  void onboardingWin.loadFile(path.join(__dirname, "renderer", "onboarding.html"));
 }
 
 function registerIpc(): void {
@@ -4402,6 +4697,38 @@ function registerIpc(): void {
     return true;
   });
 
+  ipcMain.handle("opendive:onboarding", async () => {
+    const checks = await collectOnboardingChecksLive();
+    return {
+      version: appVersion(),
+      presets: PROVIDER_PRESETS,
+      codex: detectCodex(),
+      checks,
+      summary: summarizeOnboardingChecks(checks),
+      offlineSamples: OFFLINE_DEMO_SAMPLES,
+      settings: settingsPayload(),
+    };
+  });
+
+  ipcMain.handle("opendive:onboarding-checks", async () => {
+    const checks = await collectOnboardingChecksLive();
+    return {
+      checks,
+      summary: summarizeOnboardingChecks(checks),
+      codex: detectCodex(),
+      chromeAccessibility: { ...chromeAccessibility },
+    };
+  });
+
+  ipcMain.handle("opendive:onboarding-open", () => {
+    createOnboardingWindow();
+    return true;
+  });
+
+  ipcMain.on("opendive:onboarding-close", () => {
+    if (onboardingWin && !onboardingWin.isDestroyed()) onboardingWin.close();
+  });
+
   ipcMain.handle("opendive:settings", () => settingsPayload());
 
   ipcMain.handle("opendive:chrome-enable-accessibility", () => enableChromeAccessibility());
@@ -4437,10 +4764,39 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle("opendive:save-settings", async (_evt, patch: Record<string, unknown>) => {
-    if (!patch || typeof patch !== "object") return { ok: false, error: "invalid settings" };
+  ipcMain.handle("opendive:save-settings", async (_evt, patchRaw: Record<string, unknown>) => {
+    if (!patchRaw || typeof patchRaw !== "object") return { ok: false, error: "invalid settings" };
+    let patch: Record<string, unknown> = { ...patchRaw };
     const settings = readJsonFile(SETTINGS_FILE);
-    const keys = readJsonFile(KEYS_FILE);
+    const keys = readStoredKeys();
+    let keysChanged = false;
+
+    if (typeof patch.preset === "string") {
+      const presetId = patch.preset.trim();
+      const hasExistingKey =
+        presetId === "gemini"
+          ? cfg.geminiApiKey.trim().length > 0
+          : presetId === "openai"
+            ? cfg.openaiApiKey.trim().length > 0
+            : presetId === "openrouter"
+              ? cfg.openrouterApiKey.trim().length > 0
+              : cfg.compatibleApiKey.trim().length > 0;
+      const validatedPreset = validatePresetInput(
+        presetId,
+        {
+          apiKey: typeof patch.apiKey === "string" ? patch.apiKey : "",
+          baseURL: typeof patch.baseURL === "string" ? patch.baseURL : typeof patch.actorBaseURL === "string" ? patch.actorBaseURL : "",
+          model: typeof patch.model === "string" ? patch.model : typeof patch.actorModel === "string" ? patch.actorModel : "",
+          hasExistingKey,
+        },
+        detectCodex().path,
+      );
+      if (!validatedPreset.ok || !validatedPreset.patch) {
+        return { ok: false, error: validatedPreset.error || "Invalid provider preset" };
+      }
+      patch = { ...patch, ...validatedPreset.patch };
+    }
+
     const modelKeys = ["geminiLiveModel", "openaiRealtimeModel", "openrouterLiveModel"] as const;
     for (const key of modelKeys) {
       const value = patch[key];
@@ -4461,21 +4817,82 @@ function registerIpc(): void {
       ["openaiApiKey", "openaiApiKey"],
       ["openrouterApiKey", "openrouterApiKey"],
       ["deepseekApiKey", "deepseekApiKey"],
+      ["compatibleApiKey", "compatibleApiKey"],
     ];
     for (const [field, cfgField] of keyFields) {
       const value = patch[field];
       if (typeof value === "string" && value.trim()) {
-        const clean = value.trim();
-        if (clean.includes("\n") || clean.length > 500) return { ok: false, error: `Invalid key for ${field}` };
-        keys[field] = clean;
-        (cfg as any)[cfgField] = clean;
+        const checked = validateApiKey(value);
+        if (!checked.ok) return { ok: false, error: `${checked.error} (${field})` };
+        keys[field] = checked.value;
+        (cfg as any)[cfgField] = checked.value;
+        keysChanged = true;
       }
     }
+
+    const actorProviders = ["deepseek", "nim", "openrouter", "ollama", "compatible", "none"];
+    if (typeof patch.actorProvider === "string") {
+      const clean = patch.actorProvider.trim().toLowerCase();
+      if (!actorProviders.includes(clean)) return { ok: false, error: "Unsupported actor provider." };
+      cfg.provider = clean as typeof cfg.provider;
+      settings.actorProvider = clean;
+    }
+    const targetActor = cfg.provider;
+    if (typeof patch.actorBaseURL === "string") {
+      const requireUrl = targetActor === "ollama" || targetActor === "compatible";
+      const checked = validateBaseUrl(patch.actorBaseURL, {
+        required: requireUrl,
+        loopbackOnly: targetActor === "ollama",
+      });
+      if (!checked.ok) return { ok: false, error: checked.error };
+      if (checked.value) {
+        cfg.baseURL = checked.value;
+        settings.actorBaseURL = checked.value;
+      }
+    }
+    if (typeof patch.actorModel === "string") {
+      const requireModel = targetActor === "ollama" || targetActor === "compatible";
+      if (requireModel || patch.actorModel.trim()) {
+        const checked = validateModelName(patch.actorModel);
+        if (!checked.ok) return { ok: false, error: checked.error };
+        cfg.model = checked.value;
+        settings.actorModel = checked.value;
+      }
+    }
+    if (targetActor === "ollama") {
+      if (!isLoopbackUrl(cfg.baseURL)) {
+        cfg.baseURL = OLLAMA_BASE_URL;
+        settings.actorBaseURL = OLLAMA_BASE_URL;
+      }
+      if (!cfg.model) {
+        cfg.model = OLLAMA_MODEL;
+        settings.actorModel = OLLAMA_MODEL;
+      }
+    }
+    if (targetActor === "compatible") {
+      if (!cfg.baseURL) return { ok: false, error: "Base URL is required for a custom OpenAI-compatible gateway." };
+      if (!cfg.model) return { ok: false, error: "Model name is required for a custom OpenAI-compatible gateway." };
+      if (!isLoopbackUrl(cfg.baseURL) && !cfg.compatibleApiKey.trim()) {
+        return { ok: false, error: "API key is required for a non-loopback custom gateway." };
+      }
+    }
+
     let providerChanged = false;
-    if (typeof patch.liveProvider === "string" && ["auto", "gemini", "openai", "openrouter", "none"].includes(patch.liveProvider)) {
+    if (typeof patch.liveProvider === "string") {
+      if (!["auto", "gemini", "openai", "openrouter", "none"].includes(patch.liveProvider)) {
+        return { ok: false, error: "Unsupported live provider." };
+      }
       liveProviderPreference = patch.liveProvider;
       settings.liveProvider = patch.liveProvider;
     }
+    if (typeof patch.offlineDemo === "boolean") {
+      cfg.offlineDemo = patch.offlineDemo;
+      settings.offlineDemo = patch.offlineDemo;
+    }
+    if (typeof patch.firstRunCompleted === "boolean") {
+      settings.firstRunCompleted = patch.firstRunCompleted;
+    }
+
     const nextLive = resolveLiveProvider(liveProviderPreference);
     providerChanged = nextLive !== cfg.liveProvider;
     cfg.liveProvider = nextLive;
@@ -4512,7 +4929,7 @@ function registerIpc(): void {
       }
     }
     writeJsonFile(SETTINGS_FILE, settings);
-    writeJsonFile(KEYS_FILE, keys);
+    if (keysChanged) saveStoredKeys(keys);
     if (providerChanged && !voicePaused) {
       cleanupLive();
       const listener = voiceListener;
@@ -4651,6 +5068,7 @@ function registerShortcuts(): void {
 }
 
 app.whenReady().then(() => {
+  applyStoredSettings();
   setupUpdater();
   registerIpc();
   createWindows();
@@ -4658,6 +5076,11 @@ app.whenReady().then(() => {
   if (app.isPackaged) setTimeout(() => void checkForUpdates(true), 4500);
   writePidFile();
   setState("idle");
+  if (shouldShowOnboarding(readJsonFile(SETTINGS_FILE), process.env)) {
+    setTimeout(() => {
+      if (!quitting) createOnboardingWindow();
+    }, 300);
+  }
   setTimeout(() => {
     if (cfg.liveConfigured) {
       sendBar({ type: "notice", message: `Live voice + screen: ${cfg.liveProvider}:${liveModelName()}` });

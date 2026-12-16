@@ -12,6 +12,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { sanitizedChildEnv } from "../core/scrub";
 import type { ExecResult, Executor, MouseButton } from "../types";
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -127,7 +128,7 @@ export class NativeExecutor implements Executor {
     const child = spawn(
       "powershell.exe",
       ["-NoProfile", "-STA", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Stream"],
-      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: sanitizedChildEnv() },
     );
     this.winChild = child;
     this.winBuffer = "";
@@ -232,7 +233,7 @@ export class NativeExecutor implements Executor {
       let stdout = "";
       let stderr = "";
       let settled = false;
-      const child = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
       const finish = (result: ExecResult) => {
         if (settled) return;
         settled = true;
@@ -318,7 +319,7 @@ export class NativeExecutor implements Executor {
     try {
       const { bin, args } = nativeLaunchCommand(this.opts.platform, target);
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: true });
+        const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: true, env: sanitizedChildEnv() });
         child.once("error", (err) => reject(new Error(`could not launch ${bin}: ${err.message}`)));
         child.once("spawn", () => {
           child.unref();
