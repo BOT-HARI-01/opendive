@@ -256,15 +256,24 @@
         cmd.className = "install-cmd";
         cmd.textContent = check.install.command;
         actions.appendChild(cmd);
+        const copyIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="9" y="9" width="10" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 5H7a2 2 0 0 0-2 2v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+        const checkIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const downIcon = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
-        copyBtn.className = "btn ghost small";
-        copyBtn.textContent = "Copy command";
+        copyBtn.className = "btn ghost small icon-only";
+        copyBtn.title = "Copy install command";
+        copyBtn.setAttribute("aria-label", "Copy install command");
+        copyBtn.innerHTML = copyIcon;
         copyBtn.addEventListener("click", async () => {
           try {
             await window.opendive.copyText(check.install.command);
-            copyBtn.textContent = "Copied";
-            setTimeout(() => (copyBtn.textContent = "Copy command"), 1600);
+            copyBtn.innerHTML = checkIcon;
+            copyBtn.title = "Copied";
+            setTimeout(() => {
+              copyBtn.innerHTML = copyIcon;
+              copyBtn.title = "Copy install command";
+            }, 1600);
           } catch {
             showNote("Could not copy to clipboard");
           }
@@ -273,14 +282,15 @@
         if (check.install.canAutoInstall) {
           const installBtn = document.createElement("button");
           installBtn.type = "button";
-          installBtn.className = "btn small";
-          installBtn.textContent = `Install with ${check.install.label}`;
+          installBtn.className = "btn small icon-only";
+          installBtn.title = `Install with ${check.install.label}`;
+          installBtn.setAttribute("aria-label", `Install with ${check.install.label}`);
+          installBtn.innerHTML = downIcon;
           installBtn.addEventListener("click", async () => {
             if (installBtn.disabled) return;
             installBtn.disabled = true;
             copyBtn.disabled = true;
-            const original = installBtn.textContent;
-            installBtn.textContent = "Installing...";
+            installBtn.textContent = "...";
             try {
               const res = await window.opendive.installDependency(check.id);
               if (res && res.ok) {
@@ -302,7 +312,7 @@
             } finally {
               installBtn.disabled = false;
               copyBtn.disabled = false;
-              installBtn.textContent = original;
+              installBtn.innerHTML = downIcon;
             }
           });
           actions.appendChild(installBtn);
