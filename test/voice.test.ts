@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  ContinuousVoiceListener,
   DeepSeekTranscriber,
+  LiveAudioGate,
   NimTranscriber,
   TRANSCRIBE_PROMPT,
   VoiceActivityCollector,
@@ -14,6 +17,7 @@ import {
   createTranscriber,
   encodeWav,
   rms16le,
+  type EarlyTranscriptResult,
 } from "../src/voice";
 import { encodeWav as encodeWavFromRecorder } from "../src/voice/recorder";
 
@@ -319,4 +323,219 @@ test("voice recorder: missing ffmpeg binary fails cleanly", async () => {
     () => rec.record(),
     (err: unknown) => err instanceof VoiceError && (err.code === "spawn" || err.code === "capture"),
   );
+});
+
+test("voice: LiveAudioGate drops steady background and forwards speech only", () => {
+  const frame = (amp: number) => toneFrame(amp, 320); // 20 ms at 16 kHz
+  // Steady loud playback from the start (for example a video on speakers).
+  const background = new LiveAudioGate();
+  const outBg = background.push(repeated(frame(3000), 40));
+  assert.equal(outBg.length, 0);
+  assert.equal(background.speaking, false);
+
+  // Quiet room, then a louder spoken burst, then silence.
+  const gate = new LiveAudioGate();
+  gate.push(repeated(silenceFrame(320), 15)); // 300 ms pre-roll window
+  const speech = gate.push(repeated(frame(8000), 10)); // 200 ms of speech
+  assert.ok(speech.length >= 10 * 640);
+  assert.equal(gate.speaking, true);
+  const tail = gate.push(repeated(silenceFrame(320), 30)); // 600 ms silence
+  // Trailing silence is forwarded just long enough for the server VAD, then dropped.
+  assert.ok(tail.length > 0 && tail.length <= 26 * 640);
+  assert.equal(gate.speaking, false);
+  assert.equal(gate.push(repeated(silenceFrame(320), 10)).length, 0);
+});
+
+function fakeListenerChild(): { child: any; spawnFn: any } {
+  const child = new EventEmitter() as any;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.exitCode = null;
+  child.killed = false;
+  child.kill = () => {
+    child.killed = true;
+    child.exitCode = 0;
+    return true;
+  };
+  return { child, spawnFn: ((..._args: unknown[]) => child) as any };
+}
+
+const flushMicrotasks = async () => {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+test("voice early: starts during silence hangover and reuses the transcript", async () => {
+  const { child, spawnFn } = fakeListenerChild();
+  const earlyCalls: { wav: Buffer; signal?: AbortSignal }[] = [];
+  const utterances: { wav: Buffer; early?: Promise<EarlyTranscriptResult | null> }[] = [];
+  const listener = new ContinuousVoiceListener({
+    spawnProcess: spawnFn,
+    sampleRate: 16000,
+    frameMs: 30,
+    speechThreshold: 500,
+    speechFramesNeeded: 2,
+    silenceMs: 600,
+    maxMs: 5000,
+    startTimeoutMs: 3000,
+    preRollMs: 60,
+    earlyTranscribe: async (wav, opts) => {
+      earlyCalls.push({ wav, signal: opts?.signal });
+      return { text: "open mail", latencyMs: 5, model: "whisper-tiny" };
+    },
+    onUtterance: (wav, early) => {
+      utterances.push({ wav, early });
+    },
+  });
+  try {
+    listener.start();
+    const feed = (chunk: Buffer) => child.stdout.emit("data", chunk);
+    for (let i = 0; i < 4; i += 1) {
+      feed(toneFrame(3000));
+      await flushMicrotasks();
+    }
+    assert.equal(earlyCalls.length, 0);
+    // Six quiet frames (180 ms) cross the early threshold for a 600 ms stop.
+    for (let i = 0; i < 6; i += 1) {
+      feed(silenceFrame());
+      await flushMicrotasks();
+    }
+    assert.equal(earlyCalls.length, 1);
+    assert.ok(earlyCalls[0].wav.length <= 44 + 3 * 16000 * 2);
+    assert.equal(earlyCalls[0].signal?.aborted, false);
+    for (let i = 6; i < 20; i += 1) feed(silenceFrame());
+    assert.equal(utterances.length, 1);
+    assert.ok(utterances[0].early);
+    const early = await utterances[0].early;
+    assert.equal(early?.text, "open mail");
+    assert.equal(early?.model, "whisper-tiny");
+  } finally {
+    listener.stop();
+  }
+});
+
+test("voice early: discards resumed attempts, caps at two, and resets per utterance", async () => {
+  const { child, spawnFn } = fakeListenerChild();
+  const signals: AbortSignal[] = [];
+  const utterances: { early?: Promise<EarlyTranscriptResult | null> }[] = [];
+  const listener = new ContinuousVoiceListener({
+    spawnProcess: spawnFn,
+    sampleRate: 16000,
+    frameMs: 30,
+    speechThreshold: 500,
+    speechFramesNeeded: 2,
+    silenceMs: 600,
+    maxMs: 8000,
+    startTimeoutMs: 4000,
+    preRollMs: 60,
+    earlyTranscribe: (_wav, opts) => {
+      const signal = opts?.signal;
+      if (signal) signals.push(signal);
+      return new Promise<EarlyTranscriptResult>((_resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new Error("aborted"));
+          return;
+        }
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    },
+    onUtterance: (_wav, early) => {
+      utterances.push({ early });
+    },
+  });
+  try {
+    listener.start();
+    const feed = (chunk: Buffer) => child.stdout.emit("data", chunk);
+    const speech = async (frames: number) => {
+      for (let i = 0; i < frames; i += 1) {
+        feed(toneFrame(3000));
+        await flushMicrotasks();
+      }
+    };
+    const quiet = async (frames: number) => {
+      for (let i = 0; i < frames; i += 1) {
+        feed(silenceFrame());
+        await flushMicrotasks();
+      }
+    };
+    await speech(4);
+    await quiet(6);
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, false);
+    await speech(3);
+    assert.equal(signals[0].aborted, true);
+    await quiet(6);
+    assert.equal(signals.length, 2);
+    await speech(3);
+    assert.equal(signals[1].aborted, true);
+    await quiet(6);
+    assert.equal(signals.length, 2);
+    await quiet(20);
+    assert.equal(utterances.length, 1);
+    assert.equal(utterances[0].early, undefined);
+    // The next utterance starts with a fresh attempt budget.
+    await speech(4);
+    await quiet(6);
+    assert.equal(signals.length, 3);
+  } finally {
+    listener.stop();
+  }
+});
+
+test("voice early: skips early transcription for clips longer than 3 seconds", async () => {
+  const { child, spawnFn } = fakeListenerChild();
+  let earlyCalls = 0;
+  const utterances: { early?: Promise<EarlyTranscriptResult | null> }[] = [];
+  const listener = new ContinuousVoiceListener({
+    spawnProcess: spawnFn,
+    sampleRate: 16000,
+    frameMs: 30,
+    speechThreshold: 500,
+    speechFramesNeeded: 2,
+    silenceMs: 600,
+    maxMs: 10000,
+    startTimeoutMs: 3000,
+    preRollMs: 60,
+    earlyTranscribe: async () => {
+      earlyCalls += 1;
+      return { text: "should not run" };
+    },
+    onUtterance: (_wav, early) => {
+      utterances.push({ early });
+    },
+  });
+  try {
+    listener.start();
+    const feed = (chunk: Buffer) => child.stdout.emit("data", chunk);
+    feed(toneFrame(3000));
+    feed(toneFrame(3000));
+    feed(repeated(toneFrame(3000), 105));
+    for (let i = 0; i < 6; i += 1) {
+      feed(silenceFrame());
+      await flushMicrotasks();
+    }
+    assert.equal(earlyCalls, 0);
+    for (let i = 6; i < 20; i += 1) feed(silenceFrame());
+    assert.equal(utterances.length, 1);
+    assert.equal(utterances[0].early, undefined);
+    assert.equal(earlyCalls, 0);
+  } finally {
+    listener.stop();
+  }
+});
+
+test("voice: LiveAudioGate forwards quiet speech and rejects sub-floor noise", () => {
+  const frame = (amp: number) => toneFrame(amp, 320); // 20 ms at 16 kHz
+  const gate = new LiveAudioGate();
+  gate.push(repeated(silenceFrame(320), 15));
+  // RMS 300 is about -41 dBFS: quiet speech must still open the gate.
+  const quiet = gate.push(repeated(frame(300), 8));
+  assert.ok(quiet.length >= 8 * 640);
+  assert.equal(gate.speaking, true);
+  // A steady tone at 1200 already playing sets the adaptive floor (~2400);
+  // a 300-amplitude voice under it must stay gated and not stream.
+  const noisy = new LiveAudioGate();
+  assert.equal(noisy.push(repeated(frame(1200), 40)).length, 0);
+  const out = noisy.push(repeated(frame(300), 10));
+  assert.equal(out.length, 0);
+  assert.equal(noisy.speaking, false);
 });

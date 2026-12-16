@@ -39,7 +39,10 @@ export function loadDotEnv(file: string, override = false): void {
   }
 }
 
-export type ProviderId = "deepseek" | "nim" | "none";
+export type ProviderId = "deepseek" | "nim" | "openrouter" | "ollama" | "compatible" | "none";
+
+export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+export const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 
 export interface AppConfig {
   repoRoot: string;
@@ -119,31 +122,56 @@ export function loadConfig(): AppConfig {
   const configDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opendive");
   const deepseekKey = (process.env.DEEPSEEK_API_KEY || "").trim();
   const nvidiaKey = (process.env.NVIDIA_API_KEY || "").trim();
+  const openrouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  const genericKey = (process.env.OPENDIVE_API_KEY || "").trim();
   const requested = (process.env.OPENDIVE_PROVIDER || "auto").trim().toLowerCase();
 
   // Auto prefers DeepSeek Flash when a key is present, otherwise NVIDIA NIM
-  // (Nemotron 3 Nano Omni actor). Explicit "deepseek" or "nim" always wins.
+  // (Nemotron 3 Nano Omni actor). Explicit providers always win.
   let provider: ProviderId;
   if (requested === "deepseek") provider = "deepseek";
   else if (requested === "nim" || requested === "nvidia") provider = "nim";
-  else provider = deepseekKey ? "deepseek" : nvidiaKey ? "nim" : "none";
+  else if (requested === "openrouter") provider = "openrouter";
+  else if (requested === "ollama") provider = "ollama";
+  else if (requested === "compatible" || requested === "custom" || requested === "openai" || requested === "openai-compatible") {
+    provider = "compatible";
+  } else provider = deepseekKey ? "deepseek" : nvidiaKey ? "nim" : "none";
 
   const deepseekBaseURL = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim();
   const deepseekModel = (process.env.OPENDIVE_MODEL || "deepseek-flash").trim();
   const nimBaseURL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").trim();
   const nimModel = (process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim();
+  const explicitBaseURL = (process.env.OPENDIVE_BASE_URL || "").trim().replace(/\/+$/, "");
+  const explicitModel = (process.env.OPENDIVE_MODEL || "").trim();
+  const openrouterBaseURL = explicitBaseURL || OPENROUTER_DEFAULT_BASE_URL;
+  const ollamaBaseURL = explicitBaseURL || OLLAMA_DEFAULT_BASE_URL;
+  const compatibleBaseURL = explicitBaseURL;
 
   let apiKey = "";
   let baseURL = deepseekBaseURL;
   let model = deepseekModel;
   if (provider === "deepseek") {
     apiKey = deepseekKey;
-    baseURL = deepseekBaseURL;
+    baseURL = explicitBaseURL || deepseekBaseURL;
     model = deepseekModel;
   } else if (provider === "nim") {
     apiKey = nvidiaKey;
     baseURL = nimBaseURL;
     model = nimModel;
+  } else if (provider === "openrouter") {
+    apiKey = genericKey || openrouterKey;
+    baseURL = openrouterBaseURL;
+    model = explicitModel || "deepseek/deepseek-chat";
+  } else if (provider === "ollama") {
+    // Local Ollama ignores the key, but the OpenAI client requires a non-empty one.
+    apiKey = genericKey || "ollama";
+    baseURL = ollamaBaseURL;
+    model = explicitModel || "qwen2.5vl:7b";
+  } else if (provider === "compatible") {
+    const loopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(compatibleBaseURL);
+    apiKey = genericKey || (loopback ? "not-needed" : "");
+    baseURL = compatibleBaseURL;
+    model = explicitModel || "gpt-4o-mini";
   }
 
   // Local whisper.cpp (server keeps the model loaded so clips take ~0.3-0.5 s).
@@ -179,7 +207,7 @@ export function loadConfig(): AppConfig {
   // planner loop path.
   const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   const openaiApiKey = (process.env.OPENAI_API_KEY || "").trim();
-  const openrouterApiKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  const openrouterApiKey = openrouterKey;
   const liveRequested = (process.env.OPENDIVE_LIVE_PROVIDER || "auto").trim().toLowerCase();
   let liveProvider: "gemini" | "openai" | "openrouter" | "none" = "none";
   if (liveRequested === "gemini") liveProvider = geminiApiKey ? "gemini" : "none";
@@ -242,7 +270,16 @@ export function loadConfig(): AppConfig {
     saveFrames: boolEnv("OPENDIVE_SAVE_FRAMES", false),
     deepseekConfigured: deepseekKey.length > 0,
     nvidiaConfigured: nvidiaKey.length > 0,
-    actorConfigured: apiKey.length > 0,
+    actorConfigured:
+      provider === "deepseek"
+        ? deepseekKey.length > 0
+        : provider === "nim"
+          ? nvidiaKey.length > 0
+          : provider === "ollama"
+            ? baseURL.length > 0 && model.length > 0
+            : provider === "openrouter" || provider === "compatible"
+              ? apiKey.length > 0 && baseURL.length > 0 && model.length > 0
+              : false,
   };
 }
 

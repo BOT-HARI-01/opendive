@@ -254,7 +254,7 @@ export class AgentSession {
 
         // ---------- safety gate ----------
         if (confirmEnabled && requiresConfirmation(action, task, this.history)) {
-          const question = confirmationQuestion(action, task);
+          const question = confirmationQuestion(action, task, this.history);
           this.setStatus("waiting_for_user", question);
           this.log("confirmation.requested", { step, action, question });
           let approved = false;
@@ -337,7 +337,7 @@ export class AgentSession {
     step: number,
   ): Promise<{ status: "ok" | "stopped" | "error"; error?: string }> {
     if (confirmEnabled && requiresConfirmation(action, task, this.history)) {
-      const question = confirmationQuestion(action, task);
+      const question = confirmationQuestion(action, task, this.history);
       this.setStatus("waiting_for_user", question);
       const approved = (await this.opts.ui?.confirm?.(question, signal)) === true;
       if (signal.aborted) return { status: "stopped" };

@@ -1,105 +1,80 @@
-# Security Policy
+# Security
 
-Opendive is a deliberately powerful tool: it can see your desktop and inject pointer and keyboard input into your session. That power is why this policy exists. Please read it before running live tasks, and especially before pointing Opendive at a desktop that contains private accounts or data you cannot lose.
+Opendive is a desktop agent: it reads your screen and can click, type, and press keys through the GNOME desktop portal. It has no telemetry and no hosted backend.
 
-## Threat model
+## What leaves your computer
 
-Opendive runs as your normal user with no root privileges. After you approve the GNOME portal dialog, it can:
+- Live mode sends microphone audio and changed screen frames to the live provider you configure (Gemini Live by default, or OpenAI Realtime / OpenRouter).
+- The legacy planner and the background delegate send screenshots and task text to the configured OpenAI-compatible actor (DeepSeek or NVIDIA NIM).
+- API keys stay in your local config (`~/.config/opendive`). Nothing is uploaded except the model requests above.
 
-- capture the monitor you shared and send JPEG frames to the configured model endpoint,
-- capture microphone audio only while voice listening is active and send the WAV clip to the configured NVIDIA NIM endpoint for transcription,
-- move the pointer, click, drag, scroll, and type into whichever app has focus,
-- launch whitelisted applications, URLs, domains, and simple desktop IDs,
-- read and act on everything visible on the shared screen.
+Additional detail:
 
-Untrusted content on screen (web pages, emails, documents, chat messages) can try to influence the model. Opendive treats screen content as data in its prompt and enforces consequential-action approval outside the model, but prompt injection remains a residual risk in any computer-use agent.
+- **Live audio path:** a local speech gate forwards audio only around speech and drops idle or steady background audio. On Linux, echo cancellation pairs the default microphone with the default speaker so video or music playback is subtracted before streaming. Raw audio is never written to disk by the live path.
+- **Live screen path:** changed JPEG frames at the native logical desktop resolution are sent at up to about 1 frame per second while a live session is active. Changed-pixel checks ignore cursor-sized noise. Frame capture stays in memory in a three-frame ring buffer unless you explicitly run a probe or save path.
+- **Live provider endpoints:** Gemini Live (`generativelanguage.googleapis.com`), OpenAI Realtime (`api.openai.com`), or OpenRouter (`openrouter.ai`). The selected provider also receives tool calls and tool results.
+- **Speech-to-text:** local whisper.cpp runs on `127.0.0.1` and makes no external request. When local Whisper is unavailable, one WAV clip per utterance is sent to DeepSeek ASR (`api.deepseek.com`) or NVIDIA NIM (`integrate.api.nvidia.com`), depending on configuration.
+- **Custom endpoints:** if you set `DEEPSEEK_BASE_URL` or `NVIDIA_BASE_URL`, the actor, delegate, or fallback ASR requests go to that endpoint instead. You are responsible for that endpoint's privacy and retention behavior.
+- **Updates:** packaged builds can check GitHub Releases through `electron-updater` and download an update only after you ask. No telemetry payload is sent. Running from source reports updates as unsupported.
+- **Screen content is sensitive:** full desktop frames leave the machine whenever a model provider is configured. Close password managers, banking, private browsing windows, and notification previews before starting a live session. There is no target-app masking or screen redaction yet.
+
+## Controls
+
+- Actions classified as consequential (send, submit, delete, pay, publish, and similar) pause for confirmation in the control bar.
+- Press the Stop control or stop the live session to cancel pending work immediately.
+- Commands run outside the model: nothing on the screen can instruct Opendive to ignore the safety gate.
+
+Additional controls:
+
+- **Where the gate applies:** the deterministic local policy in `src/core/policy.ts` checks live `act` batches, the live background delegate, and the legacy `AgentSession`. Gated actions include Enter/Return in a risky context, a click after typing in that context, and obviously destructive typed shell commands (`rm -rf`, `sudo`, `dd if=`, `mkfs`, recursive `chmod`/`chown`, shutdown/reboot, stopping system services, piping `curl` or `wget` into a shell).
+- **Stop paths:** island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop` (`SIGUSR1`), tray Stop session, or quitting the app. Pending confirmations resolve as denied, live action batches abort between commands and during waits, and held pointer buttons or modifier keys are released in `finally` blocks. Pressing Esc twice to hide the bar is not implemented.
+- **Voice pause:** the microphone button or `Ctrl+Shift+M` pauses voice and ends the live session, stopping the microphone stream and cleaning up the transient echo-cancel module.
+- **Cursor-only policy:** live and delegated runs reject background app and URL launches. Every action must happen visibly through the cursor and keyboard. Clicks landing on the Opendive control bar rectangle are rejected so the model cannot press its own controls.
+- **Action verification:** the screen-change check rejects a pointer action if the target region changed since the frame the model saw, skips a third identical action batch on an unchanged screen, waits for the screen to settle after actions, and returns a fresh frame with each tool result.
+- **Portal consent:** capture and input require a combined XDG ScreenCast and RemoteDesktop session. GNOME asks for approval; Opendive cannot open the session without it. **Allow Remote Interaction** is off by default in GNOME. Screen-only grants (`devices=0`) are rejected and retried once with a fresh dialog. The single-use restore token is stored in `~/.config/opendive/portal-session.json` with mode `0600` only when pointer and keyboard are both granted (`devices & 3 === 3`). Delete that file or revoke permissions in GNOME Settings to reset access.
+- **No privileged helpers:** Opendive does not use root, `/dev/uinput`, `ydotool`, or an X11-only `xdotool` path on Wayland.
+
+## Keys, local files, and logs
+
+- `.env` is gitignored and should be mode `0600`. It is read by the app process only.
+- Keys saved from Settings live in `~/.config/opendive/keys.json` with mode `0600` inside a mode `0700` directory. Key fields are write-only to renderers: the UI receives only a `configured` boolean, never the key value.
+- Settings, rolling 24-hour session history, and the portal token use mode `0600`. Session history contains user transcripts, assistant text, and action summaries and can be cleared from Settings.
+- `runs/<timestamp>-<label>/events.jsonl` contains action types, coordinates, text previews, timings, and errors for CLI and typed runs. It never contains API keys, but it can contain task text and typed text. Treat `runs/` as private and delete it when done.
+- Keys are never logged, written into prompts, returned to renderers, or included in error messages. Provider errors are truncated.
+
+## Electron hardening
+
+- The bar, overlay, and settings renderers load local files with `contextIsolation: true`, `nodeIntegration: false`, and a narrow preload bridge.
+- A Content Security Policy restricts scripts and styles to local files.
+- The fullscreen overlay is click-through and cannot receive keyboard focus.
+- The Settings window is frameless and reuses the same context-isolated preload.
+- The development `npm start` script passes `--no-sandbox` because the npm Electron download does not provide a setuid `chrome-sandbox` helper on the validated machine. Packaged builds should keep the Chromium sandbox enabled where the distribution supports it.
 
 ## Supported versions
 
-Only the latest released version receives security fixes. The project is pre-1.0; fixes land on `main` and ship in the next release. There are no long-term support branches.
-
-| Version | Supported |
-| --- | --- |
-| 0.1.x | Yes |
-
-## Reporting a vulnerability
-
-**Please do not report security vulnerabilities through public GitHub issues.**
-
-Report privately through GitHub private vulnerability reporting:
-
-https://github.com/BOT-HARI-01/opendive/security/advisories/new
-
-Include a description of the issue, reproduction steps, the affected version, and the desktop environment. You can expect an acknowledgement within a reasonable time frame (target: 72 hours), an assessment, and either a fix timeline or a reason the report is not considered a vulnerability. Please give us a reasonable window to fix the issue before public disclosure.
-
-## Security design
-
-### Consent and the portal boundary
-
-- Capture and input require a combined XDG ScreenCast and RemoteDesktop portal session. GNOME shows a dialog; Opendive cannot open a session without your approval.
-- Remote control / input must be enabled in that dialog. GNOME labels the switch **Allow Remote Interaction** and leaves it off by default. If GNOME returns `devices=0` (screen sharing without input), Opendive closes the session and reports that remote control was not enabled. It does not pretend input is available.
-- `persist: true` returns a single-use restore token. Opendive stores it in `~/.config/opendive/portal-session.json` with mode 0600 inside a mode 0700 directory only when pointer and keyboard were granted. If a saved token restores a screen-only grant, Opendive discards it and shows one fresh dialog. If the portal rejects the token or permissions are revoked, GNOME prompts again.
-- Delete `~/.config/opendive/portal-session.json` or revoke screen recording and remote control permissions in GNOME Settings to reset access.
-- Opendive does not use XTEST as a primary input path on GNOME Wayland, does not require `/dev/uinput`, and does not run `ydotool` or any root helper.
-
-### Model and API keys
-
-- `DEEPSEEK_API_KEY` is read from the environment or the gitignored `.env` file. It is never written to logs, events, prompts, or UI.
-- DeepSeek error messages are truncated and checked in tests to confirm the key does not appear.
-- Screen frames are sent only to the configured model endpoint (`DEEPSEEK_BASE_URL`, default `https://api.deepseek.com`). No telemetry or other network destination is used.
-- Frames and prompts leave your machine for the model call. Do not share a monitor containing data you are not willing to send to that provider.
-- Voice clips are sent to NVIDIA NIM (`NVIDIA_BASE_URL`, model from `OPENDIVE_VOICE_ASR_MODEL`) only after you start listening from the bar, `Ctrl+Shift+M`, or `opendive listen`. The app does not write microphone audio to disk; only `opendive listen --save path.wav` saves a clip, and only when you pass that flag. There is no wake-word or always-on listening mode.
-
-### Approval gate outside the model
-
-`src/core/policy.ts` runs in the local process. It requires explicit UI approval before:
-
-- pressing Enter or Return in a risky context (`send`, `submit`, `delete`, `remove`, `purchase`, `pay`, `checkout`, `order`, `publish`, `post`, `transfer`, `book`, `subscribe`, `confirm`, `sign`, `archive`, `reset`, and similar words in the task or recently typed text),
-- clicking after typing in that risky context, which catches pressing Send after composing a message,
-- typing obviously destructive shell commands (`rm -rf`, `sudo`, `dd if=`, `mkfs`, recursive `chmod` or `chown`, shutdown or reboot, stopping system services, piping `curl` or `wget` into a shell).
-
-A denied action is recorded, shown to the model on the next step, and counted. Three denials stop the task. The gate is enforced by the executor and UI, not by prompt text. The prompt asks the model to cooperate as a second layer only.
-
-### Input release and abort
-
-- Pointer buttons, drag buttons, held modifier keys, and key chords are released in `finally` blocks, including on abort or executor error.
-- Abort is checked before each action and between typed characters, drag steps, and repeated clicks.
-- Stop paths: the bar Stop button, `Ctrl+Shift+Escape` (best effort), `opendive stop` (`SIGUSR1`), and window quit. Pending confirmation requests resolve as denied on stop.
-
-### Launch restrictions
-
-- Launch targets are limited to a fixed application map, `https://` URLs, domain-shaped targets, and simple one-token desktop IDs passed to `gtk-launch`.
-- All launches use `spawn(cmd, args)` with arrays. No shell is involved.
-- Unknown targets, paths, spaces, shell metacharacters, and flags are rejected.
-
-### Electron shell
-
-- The bar and overlay renderers load only local files, use `contextIsolation: true`, `nodeIntegration: false`, and a narrow preload bridge.
-- Content Security Policy restricts scripts and styles to local files.
-- The fullscreen overlay is click-through (`setIgnoreMouseEvents(true)`) and cannot receive keyboard focus.
-- The dev start script passes `--no-sandbox` because the npm Electron download does not provide a setuid `chrome-sandbox` helper on this machine. Packaged builds should enable the Chromium sandbox where the distribution supports it. The renderer loads only bundled local content.
-
-### Logging
-
-- Every run writes `runs/<timestamp>-<label>/events.jsonl` with action types, coordinates, text previews for prompts and events, timings, and errors.
-- Event logs never contain API keys. They can contain task text and typed text, so treat the `runs/` directory as private and it is gitignored.
-- Error messages from the model API are truncated to 300 characters. Request bodies and images are never logged.
-
-## Hardening recommendations
-
-1. Use a dedicated desktop user or VM for untrusted tasks and test accounts for browser automation.
-2. Close password managers, banking, and private windows before sharing a monitor. Prefer sharing a single purpose-built monitor when possible.
-3. Review the approval card before clicking Approve. The model can make mistakes even when it is trying to help.
-4. Never paste API keys into the task input. Put them in `.env` or the environment only.
-5. Keep `OPENDIVE_CONFIRM=1`. `--no-confirm` and `OPENDIVE_CONFIRM=0` are for tests only.
-6. Remove `~/.config/opendive/portal-session.json` when you want to force fresh portal consent.
-7. Stop long-running tasks when you leave the machine.
+Only the latest release on `main` receives security fixes. This project is pre-1.0; there are no long-term support branches.
 
 ## Known limitations
 
-- Approval rules are deterministic regex heuristics. They can miss novel risky actions and can over-block benign ones.
-- Opendive has no pointer or typing takeover detection yet. Stop manually while a task runs.
-- The model receives full-shared-monitor screenshots. Redaction or target-app masking is not implemented.
-- The Electron overlay and bar run through XWayland. A malicious local process running as your user can interact with your X session regardless of Opendive.
-- Same-user agents cannot be sandboxed by policy alone. Anything running as your user can read your files and control your session.
-- The model provider processes your screenshots and prompts under its own terms.
+- Confirmation rules are deterministic regex heuristics. They can miss novel risky actions and over-block benign ones.
+- The live action path has no local semantic risk classifier beyond the typed-command checks and the heuristic gate.
+- There is no OS-enforced sandbox around the agent process; it runs with your user privileges and can read files that user can read.
+- There is no target-app window masking, screen redaction, or privacy blur before frames are sent to a provider.
+- AT-SPI lookup filters secret-like control names, but accessibility data and visible screen content can still contain private information.
+- Prompt injection through untrusted screen content remains a residual risk in any computer-use agent. Keep consequential actions gated and review approvals.
+
+## Hardening recommendations
+
+1. Use a dedicated desktop user or a VM for untrusted tasks and test accounts for browser automation.
+2. Close password managers, banking, and private windows before sharing a screen. Prefer a single-purpose monitor when possible.
+3. Review the approval card before clicking Approve. The model can make mistakes even when acting in good faith.
+4. Never paste API keys into the task input. Put them in `.env`, the environment, or the write-only Settings fields.
+5. Keep `OPENDIVE_CONFIRM=1`. `--no-confirm` and `OPENDIVE_CONFIRM=0` are for tests only.
+6. Delete `~/.config/opendive/portal-session.json` when you want to force fresh portal consent.
+7. Do not run long unattended tasks against accounts or data you cannot afford to lose.
+
+## Reporting
+
+Please open a private security advisory on GitHub for vulnerabilities, including steps to reproduce and the affected version.
+
+Use GitHub private vulnerability reporting: <https://github.com/BOT-HARI-01/opendive/security/advisories/new>. Do not open a public issue for a vulnerability. Include the affected version, desktop environment, steps to reproduce, and any relevant log lines with private text redacted. You can expect an acknowledgement within a reasonable time frame (target: 72 hours) and a fix timeline or assessment.

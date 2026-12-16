@@ -370,6 +370,20 @@
   });
 
   startBtn.addEventListener("click", startTask);
+  // The island is non-focusable so hovering it never steals keyboard focus
+  // from the app the agent is driving. Clicking the prompt opts into focus.
+  prompt.addEventListener("mousedown", () => {
+    window.opendive.barInteractive?.(true);
+    requestAnimationFrame(() => prompt.focus());
+  });
+  prompt.addEventListener("focus", () => window.opendive.barInteractive?.(true));
+  prompt.addEventListener("blur", () => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== prompt && !shell.contains(document.activeElement)) {
+        window.opendive.barInteractive?.(false);
+      }
+    });
+  });
   prompt.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();

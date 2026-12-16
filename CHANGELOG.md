@@ -6,15 +6,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **AT-SPI accessibility targeting on Linux:** `find(target)` and `show_numbers()` backed by an optional Python helper (`native/linux/atspi_find.py`) that filters secret-like control names and returns click boxes in the 0 to 1000 grid, with visual fallback. Live `click @"Control name"`, `double @"..."`, and `rightclick @"..."` resolve controls through a fresh AT-SPI lookup at dispatch time.
+- **`check(question?)` verification tool:** compares the newest frame with the frame before the last action, waits up to 600 ms for a fresh frame, and returns `{changed, sinceActionMs, controls}` facts the live model must verify before claiming success.
+- **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` runs the legacy DeepSeek/NIM planner on shared live frames and executor under an acting-turn lock and reports a note when finished.
+- **Live confirmation gate:** live `act` batches and delegated runs now pause for Approve or Deny on consequential actions through the deterministic local policy.
+- **Echo cancellation and speech gate:** Linux transient PulseAudio/PipeWire `module-echo-cancel` source (`OPENDIVE_LIVE_AEC=0` disables it) plus `LiveAudioGate` that forwards only audio around speech.
+- **Pixel-aware frame loop:** grayscale thumbnail diff, stale-target ROI rejection, wait-for-settled-frame, duplicate batch guard, activity pacing, idle keepalive, Gemini Live session resumption, and answered-call caching across reconnects.
+- **`click box x1 y1 x2 y2`** live command to aim at a target rectangle center.
+- **Generic legacy actor providers:** `OPENDIVE_PROVIDER=openrouter|ollama|compatible` with `OPENDIVE_API_KEY`, `OPENDIVE_BASE_URL`, and `OPENDIVE_MODEL`; CLI `--model` and `--provider` accept the new values.
+- **Built-in local commands** for `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`, with wake-word and polite filler stripping.
+- **Speculative local Whisper transcription** during the trailing silence pause, discarded if speech resumes.
+- **Tag-driven release workflow** for Linux AppImage/tar.gz, macOS dmg/zip (arm64 and x64), and Windows NSIS builds, with artifacts attached to the tag release.
+- **Docs and trust material:** restructured README with comparison table, plus `docs/linux.md`, `docs/providers.md`, `docs/BENCHMARKS.md`, `docs/demo-script.md`, expanded `SECURITY.md` and `docs/security.md`, and `scripts/bench-smoke.mjs`.
+
+### Changed
+
+- **Cursor-only policy:** live, delegated, and local launch paths reject background app and URL launches; the model must act visibly through the cursor and keyboard.
+- Linux installed-app listing reports running status from `/proc`; desktop entries launch through `gtk-launch`.
+- Bar prompt focuses only after an explicit click and returns keyboard focus to the target app while acting.
+- OpenRouter tool name `desktop` is treated as `act`; tool-call cancellations and interrupted turns are handled.
+
+### Security
+
+- Live confirmation gate applies the same local policy as the legacy planner and background delegate.
+- Expanded risk rules cover more consequential wording, closing shortcuts in risky or close tasks, risky click targets, and destructive commands, with a readable action summary in the approval prompt.
+- Stale-target checks prevent clicking a target that changed since the model saw its frame.
+- Expanded security notes cover update checks, AT-SPI secret-name filtering, audio gating, and the cursor-only policy.
+
+### Fixed
+
+- Replayed tool calls after a reconnect no longer repeat side effects.
+- Live frame updates ignore cursor-sized noise and return settled frames after actions.
+- Renderer microphone path applies the same local speech gate as the Linux ffmpeg path.
+
 ### Planned
 
-- Streamed multi-action batches or line-streamed commands to reduce model round trips.
-- Change-gated frame upload and wait-for-stable when the screen is static.
+- Semantic local risk classification beyond regex rules.
 - Best-effort pointer and typing takeover detection.
-- AT-SPI semantic action lane.
-- Wake-word listening, spoken agent replies (TTS), and non-English speech.
+- Spoken agent replies (TTS), wake-word listening, and non-English speech tuning.
+- Esc twice hide gesture.
+- Dynamic installed-app discovery on macOS and Windows.
 - Optional NIM verifier and tier-2 safety guard off the hot path.
-- KDE Plasma and wlroots adapters, AppImage packaging.
+- KDE Plasma and wlroots adapters.
+
+## [0.2.0] - 2026-12-15
+
+Realtime live voice and screen release for GNOME Wayland.
+
+### Added
+
+- **Realtime live path (`src/live.ts`):** Gemini Live (default `gemini-4-live`), OpenAI Realtime (`gpt-realtime-2.1`), and OpenRouter realtime (`google/gemini-3.8-live`) with continuous microphone PCM, changed screen JPEG frames, server VAD, barge-in, transcripts, and tool calls.
+- **Live tools and line grammar:** `act(lines)`, `apps(query)`, `say(text)` with click, double, right click, move, drag, scroll, type, press, open, wait, done, and note lines on a 0 to 1000 grid.
+- **Portal desktop control:** combined XDG ScreenCast v5 and RemoteDesktop v2 session, GStreamer `pipewiresrc` capture at native logical resolution, interpolated pointer glide, keysym typing, chords, click ripples, and the lime beacon overlay.
+- **Dynamic island and settings:** hover-expanded control bar with task input, live status, today's session history, confirmation card, glass settings panel with write-only keys, and rolling 24-hour `live-history.json`.
+- **Speech:** local whisper.cpp server on loopback with DeepSeek ASR and NVIDIA NIM Omni fallbacks, ffmpeg 16 kHz capture, and adaptive VAD.
+- **Live CLI and dry runs:** `doctor`, `run` (`--virtual`, `--model mock`, `--image`), `portal-capture`, `transcribe`, `listen`, and `stop`, with JSONL logs under `runs/`.
+- **In-app updates:** packaged builds check GitHub Releases through `electron-updater` and install on restart.
+- **Cross-platform packaging:** electron-builder targets Linux AppImage/tar.gz, macOS dmg/zip (x64 and arm64), and Windows NSIS x64; experimental Electron `desktopCapturer` and JXA/PowerShell bridges for macOS and Windows.
+- **Site and workflows:** landing page, Skydive alternative page, GitHub Pages deployment, and CI workflow.
 
 ## [0.1.0] - 2026-12-15
 

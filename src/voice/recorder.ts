@@ -117,13 +117,16 @@ export class VoiceActivityCollector {
   private stopReason?: "silence" | "max-duration" | "no-speech";
   private speechStarted = false;
   private recentRms: number[] = [];
+  private resumes = 0;
 
   constructor(opts: VoiceActivityOptions = {}) {
     this.sampleRate = opts.sampleRate ?? 16000;
     const frameMs = opts.frameMs ?? 30;
     this.frameSamples = Math.round((this.sampleRate * frameMs) / 1000);
     this.frameBytes = this.frameSamples * 2;
-    this.threshold = opts.speechThreshold ?? 650;
+    // -45 dBFS (RMS ~185 on int16) like Freefall's EnergyVAD, so quiet speech
+    // still reaches the model; the adaptive noise floor raises it when needed.
+    this.threshold = opts.speechThreshold ?? 185;
     this.loudNeeded = Math.max(1, opts.speechFramesNeeded ?? 3);
     this.silenceSamplesLimit = Math.round(((opts.silenceMs ?? 400) * this.sampleRate) / 1000);
     this.maxSamples = Math.round(((opts.maxMs ?? 15000) * this.sampleRate) / 1000);
@@ -188,8 +191,12 @@ export class VoiceActivityCollector {
       }
     } else {
       this.collected.push(frame);
-      if (loud) this.silentSamples = 0;
-      else this.silentSamples += this.frameSamples;
+      if (loud) {
+        if (this.silentSamples > 0) this.resumes += 1;
+        this.silentSamples = 0;
+      } else {
+        this.silentSamples += this.frameSamples;
+      }
       if (this.silentSamples >= this.silenceSamplesLimit) {
         this.stopped = true;
         this.stopReason = "silence";
@@ -222,6 +229,21 @@ export class VoiceActivityCollector {
 
   get reason(): string | undefined {
     return this.stopReason;
+  }
+
+  /** How many times speech resumed after a pause in the current utterance. */
+  get speechResumes(): number {
+    return this.resumes;
+  }
+
+  /** Trailing silence duration in the current utterance, in milliseconds. */
+  get trailingSilenceMs(): number {
+    return (this.silentSamples / this.sampleRate) * 1000;
+  }
+
+  /** Duration of the collected utterance PCM so far, in milliseconds. */
+  get utteranceMs(): number {
+    return (this.collected.length * this.frameSamples * 1000) / this.sampleRate;
   }
 
   /** Collected utterance PCM (empty until speech starts). */
@@ -313,15 +335,39 @@ export class RawMicStream {
   }
 }
 
+export interface EarlyTranscriptResult {
+  text: string;
+  latencyMs?: number;
+  model?: string;
+}
+
+/** Fast transcript call started during the silence hangover. */
+export type EarlyTranscriber = (
+  wav: Buffer,
+  opts?: { signal?: AbortSignal },
+) => Promise<EarlyTranscriptResult>;
+
 export interface ContinuousVoiceOptions extends VoiceRecorderOptions {
-  /** Called with a WAV clip whenever one utterance ends. */
-  onUtterance: (wav: Buffer) => void;
+  /** Called with a WAV clip whenever one utterance ends, plus an optional early transcript promise. */
+  onUtterance: (wav: Buffer, early?: Promise<EarlyTranscriptResult | null>) => void;
   /** Called when speech starts so the UI can show "Hearing you...". */
   onSpeech?: () => void;
   /** Called when the capture process exits or fails unexpectedly. */
   onFatal?: (err: VoiceError) => void;
   /** Called when input is heavily clipped so gain can be lowered. */
   onClipping?: (ratio: number) => void;
+  /**
+   * Optional fast transcriber (local Whisper) started once trailing silence is
+   * close to the end threshold. Discarded attempts are aborted if the user
+   * keeps speaking; at most two attempts run per utterance.
+   */
+  earlyTranscribe?: EarlyTranscriber;
+  /** Start early transcription this many ms before the silence stop threshold. */
+  earlyTranscribeLeadMs?: number;
+  /** Only early-transcribe utterances up to this duration. */
+  earlyTranscribeMaxMs?: number;
+  /** Test seam: override child_process.spawn (defaults to Node's spawn). */
+  spawnProcess?: typeof spawn;
 }
 
 /**
@@ -337,11 +383,77 @@ export class ContinuousVoiceListener {
   private stopped = false;
   private stderrTail = "";
   private lastClipNotify = 0;
+  private earlyAttempts = 0;
+  private earlyCurrent: {
+    controller: AbortController;
+    promise: Promise<EarlyTranscriptResult | null>;
+    resumeCountAtStart: number;
+  } | null = null;
 
   constructor(opts: ContinuousVoiceOptions) {
     this.opts = opts;
     this.sampleRate = opts.sampleRate ?? 16000;
     this.collector = this.makeCollector();
+  }
+
+  /** Start the next early attempt while quiet, or discard it if speech resumed. */
+  private maybeStartEarlyTranscription(): void {
+    const o = this.opts;
+    if (!o.earlyTranscribe) return;
+    const collector = this.collector;
+    if (!collector.isSpeaking || collector.done || !collector.speechDetected) return;
+    if (this.earlyCurrent && collector.speechResumes !== this.earlyCurrent.resumeCountAtStart) {
+      this.discardEarly();
+    }
+    if (this.earlyCurrent || this.earlyAttempts >= 2) return;
+    const silenceMs = o.silenceMs ?? 400;
+    const leadMs = Math.max(0, o.earlyTranscribeLeadMs ?? 140);
+    const frameMs = (collector.frameSamples * 1000) / this.sampleRate;
+    // About six quiet blocks or 140 ms before the silence stop, whichever is earlier.
+    const triggerMs = Math.max(frameMs, Math.min(silenceMs - leadMs, frameMs * 6));
+    if (collector.trailingSilenceMs < triggerMs) return;
+    if (collector.utteranceMs > (o.earlyTranscribeMaxMs ?? 3000)) return;
+    const wav = encodeWav(collector.pcm(), this.sampleRate, 1);
+    const controller = new AbortController();
+    const resumeCountAtStart = collector.speechResumes;
+    this.earlyAttempts += 1;
+    const transcribe = o.earlyTranscribe;
+    const promise = Promise.resolve()
+      .then(() => transcribe(wav, { signal: controller.signal }))
+      .then((res): EarlyTranscriptResult | null => {
+        if (controller.signal.aborted) return null;
+        return { text: String(res?.text ?? ""), latencyMs: res?.latencyMs, model: res?.model };
+      })
+      .catch(() => null);
+    this.earlyCurrent = { controller, promise, resumeCountAtStart };
+  }
+
+  private discardEarly(): void {
+    const current = this.earlyCurrent;
+    this.earlyCurrent = null;
+    if (!current) return;
+    try {
+      current.controller.abort();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private earlyForUtteranceEnd(): Promise<EarlyTranscriptResult | null> | undefined {
+    const current = this.earlyCurrent;
+    if (!current) return undefined;
+    if (this.collector.speechResumes !== current.resumeCountAtStart) {
+      this.discardEarly();
+      return undefined;
+    }
+    // Detach without aborting: the handler may await the in-flight transcript.
+    this.earlyCurrent = null;
+    return current.promise;
+  }
+
+  private resetEarly(): void {
+    this.discardEarly();
+    this.earlyAttempts = 0;
   }
 
   private makeCollector(): VoiceActivityCollector {
@@ -378,7 +490,8 @@ export class ContinuousVoiceListener {
     ];
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+      const spawnFn = o.spawnProcess ?? spawn;
+      child = spawnFn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
     } catch (err) {
       this.stopped = true;
       o.onFatal?.(new VoiceError(`could not start microphone capture: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
@@ -399,13 +512,18 @@ export class ContinuousVoiceListener {
       while (pending.length > 0 && !this.stopped) {
         const ev = this.collector.push(pending);
         if (ev.speechStarted) this.opts.onSpeech?.();
-        if (!ev.done) break;
+        if (!ev.done) {
+          this.maybeStartEarlyTranscription();
+          break;
+        }
         const hadSpeech = this.collector.speechDetected;
         const pcm = this.collector.pcm();
+        const early = hadSpeech ? this.earlyForUtteranceEnd() : undefined;
+        this.resetEarly();
         pending = this.collector.drainRemainder();
         this.collector = this.makeCollector();
         if (hadSpeech) {
-          this.opts.onUtterance(encodeWav(pcm, this.sampleRate, 1));
+          this.opts.onUtterance(encodeWav(pcm, this.sampleRate, 1), early);
         }
       }
     });
@@ -429,6 +547,7 @@ export class ContinuousVoiceListener {
 
   stop(): void {
     this.stopped = true;
+    this.resetEarly();
     const child = this.child;
     this.child = null;
     if (!child) return;
@@ -606,5 +725,112 @@ export class VoiceRecorder {
         fail(new VoiceError("microphone capture timed out", "timeout"));
       }, wallTimeoutMs);
     });
+  }
+}
+
+export interface LiveAudioGateOptions {
+  sampleRate?: number;
+  frameMs?: number;
+  /** Minimum RMS (int16 scale) for a frame to count as speech. Default ~-45 dBFS. */
+  speechThreshold?: number;
+  /** Consecutive loud frames required to open the gate. */
+  openFrames?: number;
+  /** Trailing silence forwarded before the gate closes. */
+  closeSilenceMs?: number;
+  /** Audio kept from just before speech onset. */
+  preRollMs?: number;
+}
+
+/**
+ * Streaming speech gate for realtime sessions. Feed it continuous 16 kHz mono
+ * PCM16; it returns only the frames around speech (pre-roll, speech, and a
+ * short trailing silence) and drops idle or steady background audio instead of
+ * streaming it to the model. An adaptive noise floor raises the threshold when
+ * music or a video is playing nearby, so constant sound stays gated.
+ */
+export class LiveAudioGate {
+  private readonly sampleRate: number;
+  private readonly frameBytes: number;
+  private readonly preRollFrames: number;
+  private readonly openFrames: number;
+  private readonly warmupFrames: number;
+  private readonly closeSilenceFrames: number;
+  private readonly threshold: number;
+  private readonly recentRms: number[] = [];
+  private preRoll: Buffer[] = [];
+  private remainder: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  private gateOpen = false;
+  private loudRun = 0;
+  private silentFrames = 0;
+  private noiseFloor = 0;
+  private effectiveThreshold = 650;
+  private totalFrames = 0;
+
+  constructor(opts: LiveAudioGateOptions = {}) {
+    this.sampleRate = opts.sampleRate ?? 16000;
+    const frameMs = opts.frameMs ?? 20;
+    this.frameBytes = Math.round((this.sampleRate * frameMs) / 1000) * 2;
+    const frameMsActual = (this.frameBytes / 2 / this.sampleRate) * 1000;
+    this.preRollFrames = Math.max(1, Math.ceil((opts.preRollMs ?? 300) / frameMsActual));
+    this.openFrames = Math.max(1, opts.openFrames ?? 2);
+    this.closeSilenceFrames = Math.max(1, Math.ceil((opts.closeSilenceMs ?? 500) / frameMsActual));
+    // ~200 ms of audio to estimate the idle noise floor before opening.
+    this.warmupFrames = Math.max(1, Math.ceil(200 / frameMsActual));
+    // -45 dBFS (RMS ~185 on int16) like Freefall's EnergyVAD, so quiet speech
+    // still reaches the model; the adaptive noise floor raises it when needed.
+    this.threshold = opts.speechThreshold ?? 185;
+  }
+
+  /** True while speech is being forwarded. */
+  get speaking(): boolean {
+    return this.gateOpen;
+  }
+
+  push(chunk: Buffer): Buffer {
+    if (!chunk.length) return Buffer.alloc(0);
+    const data = this.remainder.length > 0 ? Buffer.concat([this.remainder, chunk]) : chunk;
+    const out: Buffer[] = [];
+    let offset = 0;
+    while (offset + this.frameBytes <= data.length) {
+      const frame = Buffer.from(data.subarray(offset, offset + this.frameBytes));
+      offset += this.frameBytes;
+      this.totalFrames += 1;
+      const rms = rms16le(frame);
+      if (!this.gateOpen) {
+        this.recentRms.push(rms);
+        if (this.recentRms.length > 50) this.recentRms.shift();
+        if (this.recentRms.length >= 5) {
+          const sorted = [...this.recentRms].sort((a, b) => a - b);
+          this.noiseFloor = sorted[Math.floor(sorted.length * 0.2)];
+        }
+        this.effectiveThreshold = Math.max(this.threshold, this.noiseFloor * 2.0);
+        const loud = rms >= this.effectiveThreshold;
+        this.loudRun = loud ? this.loudRun + 1 : 0;
+        this.preRoll.push(frame);
+        if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
+        // Do not open while the noise floor is still being measured; the
+        // pre-roll keeps any speech from that window.
+        if (this.totalFrames >= this.warmupFrames && this.loudRun >= this.openFrames) {
+          this.gateOpen = true;
+          this.silentFrames = 0;
+          for (const buffered of this.preRoll) out.push(buffered);
+          this.preRoll = [];
+        }
+      } else {
+        out.push(frame);
+        if (rms >= this.effectiveThreshold) this.silentFrames = 0;
+        else this.silentFrames += 1;
+        if (this.silentFrames >= this.closeSilenceFrames) {
+          this.gateOpen = false;
+          this.loudRun = 0;
+          this.silentFrames = 0;
+          // Reset the rolling window so the first idle frames after speech
+          // adapt the noise floor again.
+          this.recentRms.length = 0;
+        }
+      }
+    }
+    this.remainder = Buffer.from(data.subarray(offset));
+    return out.length ? Buffer.concat(out) : Buffer.alloc(0);
   }
 }

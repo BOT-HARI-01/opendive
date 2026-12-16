@@ -9,7 +9,6 @@
  * session loop can await the first frame captured *after* an action.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
 import type { Frame } from "../types";
 
 const SOI = Buffer.from([0xff, 0xd8]);
@@ -48,7 +47,6 @@ export class FrameBus {
   private waiters: FrameWaiter[] = [];
   private pushed = 0;
   private bytes = 0;
-  private lastHash = "";
   private lastPushAt = 0;
   lastCaptureStartedAt = 0;
 
@@ -56,7 +54,6 @@ export class FrameBus {
 
   push(jpeg: Buffer, width: number, height: number, logical?: { width: number; height: number }): Frame {
     const now = Date.now();
-    const hash = createHash("sha1").update(jpeg).digest("hex");
     const frame: Frame = {
       id: this.nextId++,
       jpeg,
@@ -70,7 +67,6 @@ export class FrameBus {
     if (this.frames.length > this.retain) this.frames.shift();
     this.pushed += 1;
     this.bytes += jpeg.length;
-    this.lastHash = hash;
     this.lastPushAt = now;
 
     const remaining: FrameWaiter[] = [];
@@ -88,11 +84,6 @@ export class FrameBus {
 
   latest(): Frame | null {
     return this.frames.length ? this.frames[this.frames.length - 1] : null;
-  }
-
-  /** Hash of the most recently pushed JPEG (for change-gating decisions). */
-  latestHash(): string {
-    return this.lastHash;
   }
 
   /** Wait until a frame newer than afterId exists (or null: any frame). */

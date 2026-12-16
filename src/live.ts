@@ -27,6 +27,8 @@ export type LiveEvent =
   | { kind: "user_transcript"; text: string; final: boolean }
   | { kind: "agent_text"; text: string; final: boolean }
   | { kind: "tool_call"; calls: LiveToolCall[] }
+  | { kind: "tool_cancel"; ids: string[] }
+  | { kind: "interrupted" }
   | { kind: "turn_complete" }
   | { kind: "closed"; reason?: string }
   | { kind: "error"; message: string };
@@ -46,11 +48,22 @@ export interface LiveBackend {
   close(): void;
 }
 
+let fallbackCallSeq = 0;
+/** Unique id for providers that omit a call id; never reused across messages. */
+function nextCallId(): string {
+  fallbackCallSeq += 1;
+  return `call_${Date.now().toString(36)}_${fallbackCallSeq}`;
+}
+
 export interface LiveOptions {
   apiKey: string;
   model: string;
   prompt: string;
   tools: LiveTool[];
+  /** Provider session-resumption handle from a previous connection. */
+  resumeHandle?: string;
+  /** Called with each fresh resumption handle so reconnects keep context. */
+  onResumeHandle?: (handle: string) => void;
 }
 
 /** Linear resample of mono PCM16LE. */
@@ -207,6 +220,7 @@ export class GeminiLiveBackend extends BaseLive {
         outputAudioTranscription: {},
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 260 } },
         contextWindowCompression: { slidingWindow: {} },
+        sessionResumption: this.opts.resumeHandle ? { handle: this.opts.resumeHandle } : {},
         tools: [
           {
             functionDeclarations: this.opts.tools.map((t) => ({
@@ -231,6 +245,10 @@ export class GeminiLiveBackend extends BaseLive {
       this.emit({ kind: "error", message: String(msg.error.message || "Gemini Live error") });
       return;
     }
+    const resumption = msg.sessionResumptionUpdate;
+    if (resumption?.newHandle && resumption.resumable !== false) {
+      this.opts.onResumeHandle?.(String(resumption.newHandle));
+    }
     const activity = msg.voiceActivity?.type;
     if (activity === "ACTIVITY_START") this.emit({ kind: "speech_start" });
     if (activity === "ACTIVITY_END") this.emit({ kind: "speech_end" });
@@ -248,14 +266,24 @@ export class GeminiLiveBackend extends BaseLive {
             args = {};
           }
         } else if (c.args && typeof c.args === "object") args = c.args;
-        parsed.push({ id: String(c.id || c.callId || `call_${parsed.length}`), name: String(c.name), args });
+        parsed.push({ id: String(c.id || c.callId || nextCallId()), name: String(c.name), args });
       }
       if (parsed.length) this.emit({ kind: "tool_call", calls: parsed });
     }
+    const cancelled = msg.toolCallCancellation?.ids;
+    if (Array.isArray(cancelled) && cancelled.length) {
+      this.emit({ kind: "tool_cancel", ids: cancelled.map(String) });
+    }
     const sc = msg.serverContent;
     if (!sc) return;
+    if (sc.interrupted === true) {
+      // The server discarded the model's in-progress turn.
+      this.emit({ kind: "interrupted" });
+      return;
+    }
     if (typeof sc.inputTranscription?.text === "string" && sc.inputTranscription.text) {
-      this.emit({ kind: "user_transcript", text: sc.inputTranscription.text, final: !!sc.turnComplete });
+      const finished = sc.inputTranscription.finished === true || !!sc.turnComplete;
+      this.emit({ kind: "user_transcript", text: sc.inputTranscription.text, final: finished });
     }
     if (typeof sc.outputTranscription?.text === "string" && sc.outputTranscription.text) {
       this.emit({ kind: "agent_text", text: sc.outputTranscription.text, final: false });
@@ -376,7 +404,7 @@ export class OpenAiStyleLiveBackend extends BaseLive {
             } catch {
               args = {};
             }
-            parsed.push({ id: String(item.call_id || item.id || `call_${parsed.length}`), name: item.name, args });
+            parsed.push({ id: String(item.call_id || item.id || nextCallId()), name: item.name, args });
           }
         }
         this.emit({ kind: "agent_text", text: "", final: true });

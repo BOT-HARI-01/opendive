@@ -5,10 +5,30 @@
 import type { Action, ActionRecord } from "../types";
 
 export const RISKY_WORD_RE =
-  /\b(send|submit|delete|remove|erase|purchase|buy|pay|payment|checkout|order|publish|post|tweet|transfer|book|subscribe|unsubscribe|drop|truncate|confirm|sign|archive|reset)\b/i;
+  /\b(send|submit|delete|remove|erase|purchase|buy|pay|payment|checkout|order|publish|post|tweet|transfer|book|subscribe|unsubscribe|drop|truncate|confirm|sign|archive|reset|message|msg|messaging|reply|respond|email|e-mail|mail|text|sms|dm|chat|whatsapp|telegram|signal|slack|discord|comment|share|upload|invite|contact|tell|inform|notify|ping|wipe|clear|discard|overwrite|replace|uninstall|refund|withdraw|allow|grant|approve|accept|reject|decline|report|block|ban|merge|deploy|release)\b/i;
 
 export const DANGEROUS_TYPED_RE =
-  /^\s*(rm\s+-[a-z]*[rf]|sudo\b|dd\s+if=|mkfs|chmod\s+-R|chown\s+-R|shutdown|reboot|poweroff|systemctl\s+(stop|disable)|curl\b[^|]*\|\s*(ba)?sh|wget\b[^|]*\|\s*(ba)?sh)/i;
+  /^\s*(?:rm\s+-[a-z]*[rf]|sudo\b|su\b|dd\s+if=|mkfs|fdisk|parted|shred\b|chmod\s+-R|chown\s+-R|shutdown|reboot|poweroff|halt\b|init\s+[06]|systemctl\s+(?:stop|disable|mask|poweroff|reboot)|kill\s+-9|pkill\b|killall\b|curl\b[^|]*\|\s*(?:ba|z)?sh|wget\b[^|]*\|\s*(?:ba|z)?sh|git\s+(?:reset\s+--hard|push\s+-f|push\s+--force|clean\s+-[a-z]*f)|npm\s+publish|terraform\s+destroy|kubectl\s+delete|docker\s+system\s+prune|>\s*\/dev\/sd[a-z]|:\(\)\s*\{|crontab\s+-r|passwd\b)/i;
+
+/** Actions that close current work and can lose unsaved state. */
+const CLOSE_WORD_RE = /\b(close|quit|exit|discard|unsaved|log ?out|shut ?down)\b/i;
+
+const CLOSE_CHORDS = new Set([
+  "ctrl+w",
+  "ctrl+shift+w",
+  "ctrl+q",
+  "cmd+w",
+  "cmd+q",
+  "command+w",
+  "command+q",
+  "alt+f4",
+  "super+q",
+]);
+
+function truncate(value: string, max = 60): string {
+  const clean = String(value || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, Math.max(0, max - 3))}...` : clean;
+}
 
 function textSinceLastClick(history: ActionRecord[]): string {
   const recent = history.slice(-5);
@@ -18,10 +38,157 @@ function textSinceLastClick(history: ActionRecord[]): string {
     .join("\n");
 }
 
+function recentTypedText(history: ActionRecord[]): string {
+  const recent = history.slice(-4);
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const record = recent[i];
+    if (record.action.type === "type" && record.action.text) return record.action.text;
+  }
+  return "";
+}
+
 /** True when the task or recently typed content is about a consequential action. */
 export function isRiskyContext(task: string, history: ActionRecord[]): boolean {
   if (RISKY_WORD_RE.test(task)) return true;
   return RISKY_WORD_RE.test(textSinceLastClick(history));
+}
+
+function keyChordParts(keys: string[] | undefined): string[] {
+  return (keys || [])
+    .flatMap((k) => String(k).split("+"))
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Concise human-readable summary of an action for approval prompts. */
+export function describeAction(action: Action): string {
+  const at =
+    action.x != null && action.y != null
+      ? ` at (${Math.round(action.x)}, ${Math.round(action.y)})`
+      : "";
+  switch (action.type) {
+    case "click":
+    case "double_click":
+    case "right_click": {
+      const verb =
+        action.type === "double_click" ? "double click" : action.type === "right_click" ? "right click" : "click";
+      if (action.target) return `${verb} "${truncate(action.target, 40)}"${at}`;
+      return `${verb}${at}`;
+    }
+    case "move":
+      return `move pointer${at}`;
+    case "drag":
+      return `drag from (${Math.round(action.from_x ?? 0)}, ${Math.round(action.from_y ?? 0)}) to (${Math.round(action.to_x ?? 0)}, ${Math.round(action.to_y ?? 0)})`;
+    case "scroll": {
+      const dy = action.dy ?? 0;
+      const dx = action.dx ?? 0;
+      if (Math.abs(dy) >= Math.abs(dx)) return `scroll ${dy >= 0 ? "down" : "up"} ${Math.abs(dy)} ticks`;
+      return `scroll ${dx >= 0 ? "right" : "left"} ${Math.abs(dx)} ticks`;
+    }
+    case "type":
+      return `type "${truncate(action.text ?? "", 60)}"`;
+    case "key":
+      return `press ${keyChordParts(action.keys).join("+") || "(no keys)"}`;
+    case "launch":
+      return `launch "${truncate(action.target ?? "", 60)}"`;
+    case "annotate":
+      return `label "${truncate(action.text ?? "", 40)}"`;
+    case "wait":
+      return `wait ${action.ms ?? 500} ms`;
+    case "done":
+      return `done: ${truncate(action.summary ?? "", 60)}`;
+    default:
+      return String(action.type);
+  }
+}
+
+export type RiskKind =
+  | "none"
+  | "dangerous-command"
+  | "risky-enter"
+  | "risky-click"
+  | "risky-key"
+  | "risky-type";
+
+export interface RiskAssessment {
+  risky: boolean;
+  kind: RiskKind;
+  reason: string;
+  /** Concise action summary, suitable for the confirmation bar. */
+  summary: string;
+  /** Short approval question with the action summary, empty when not risky. */
+  question: string;
+}
+
+/**
+ * Deterministic risk heuristic. It flags consequential actions from context
+ * even when the wording misses one exact keyword: Enter after typing a
+ * message, a click right after typing in a risky context, closing chords for
+ * risky/close tasks, and destructive typed shell commands.
+ */
+export function assessRisk(action: Action, task: string, history: ActionRecord[]): RiskAssessment {
+  const summary = describeAction(action);
+  const none = (): RiskAssessment => ({ risky: false, kind: "none", reason: "", summary, question: "" });
+  const risky = (kind: RiskKind, reason: string, question: string): RiskAssessment => ({
+    risky: true,
+    kind,
+    reason,
+    summary,
+    question,
+  });
+
+  if (action.type === "type" && action.text) {
+    if (DANGEROUS_TYPED_RE.test(action.text)) {
+      return risky(
+        "dangerous-command",
+        "typed shell command is destructive",
+        `Run this dangerous command? ${summary}`,
+      );
+    }
+    return none();
+  }
+
+  if (action.type === "key") {
+    const parts = keyChordParts(action.keys);
+    const chord = parts.join("+");
+    if (CLOSE_CHORDS.has(chord) && (isRiskyContext(task, history) || CLOSE_WORD_RE.test(task))) {
+      return risky(
+        "risky-key",
+        `shortcut ${chord} closes a tab, window, or app`,
+        `Close with ${chord}? ${summary}`,
+      );
+    }
+    if (parts.includes("enter") || parts.includes("return")) {
+      const typed = recentTypedText(history) || textSinceLastClick(history);
+      if (isRiskyContext(task, history)) {
+        const suffix = typed ? ` after typing "${truncate(typed, 40)}"` : "";
+        return risky(
+          "risky-enter",
+          "Enter after typing in a consequential context can send or submit",
+          `Send or submit? Press ${chord || "enter"}${suffix}`,
+        );
+      }
+    }
+    return none();
+  }
+
+  if (action.type === "click" || action.type === "double_click" || action.type === "right_click") {
+    const recent = history.slice(-4);
+    const typedRecently = recent.some((r) => r.action.type === "type" && (r.action.text ?? "").trim().length > 0);
+    const targetText = `${action.target ?? ""} ${action.summary ?? ""}`.trim();
+    const targetRisky = RISKY_WORD_RE.test(targetText);
+    if (typedRecently && (isRiskyContext(task, history) || targetRisky)) {
+      const typed = recentTypedText(history);
+      const suffix = typed ? ` after typing "${truncate(typed, 40)}"` : "";
+      return risky(
+        "risky-click",
+        "click after typing may send, submit, delete, or pay",
+        `Approve this consequential click${suffix}? ${summary}`,
+      );
+    }
+  }
+
+  return none();
 }
 
 /**
@@ -32,25 +199,13 @@ export function isRiskyContext(task: string, history: ActionRecord[]): boolean {
  *  - typing an obviously destructive shell command
  */
 export function requiresConfirmation(action: Action, task: string, history: ActionRecord[]): boolean {
-  if (action.type === "type" && action.text && DANGEROUS_TYPED_RE.test(action.text)) return true;
-  if (action.type === "key") {
-    const chord = (action.keys || []).join("+").toLowerCase();
-    if (/(^|\+)(enter|return)(\+|$)/.test(chord) && isRiskyContext(task, history)) return true;
-  }
-  if (action.type === "click" || action.type === "double_click" || action.type === "right_click") {
-    const typedRecently = history.slice(-4).some((r) => r.action.type === "type");
-    if (typedRecently && isRiskyContext(task, history)) return true;
-  }
-  return false;
+  return assessRisk(action, task, history).risky;
 }
 
-export function confirmationQuestion(action: Action, task: string): string {
-  if (action.type === "key") return `Approve pressing ${(action.keys || []).join("+")} to continue with a consequential action?`;
-  if (action.type === "click" || action.type === "double_click" || action.type === "right_click") {
-    return "Approve this click? It looks like a consequential action (send/submit/delete/pay).";
-  }
-  if (action.type === "type") return "Approve typing this text? It looks like a dangerous command.";
-  return `Approve this ${action.type} action? Task: ${task.slice(0, 120)}`;
+export function confirmationQuestion(action: Action, task: string, history: ActionRecord[] = []): string {
+  const assessment = assessRisk(action, task, history);
+  if (assessment.question) return assessment.question;
+  return `Approve this action? ${describeAction(action)}`;
 }
 
 export interface LocalCommandResult {
@@ -77,6 +232,17 @@ function spokenTarget(input: string): string {
     .trim();
 }
 
+/** Strip wake word and polite filler before matching a short command. */
+function stripCommandWrapper(input: string): string {
+  return input
+    .trim()
+    .replace(/^(?:hey\s+|ok(?:ay)?\s+)?opendive[,!.\s]+/i, "")
+    .replace(/^(?:can you |could you |would you |will you )/i, "")
+    .replace(/^please[, ]+/i, "")
+    .replace(/[, ]+please$/i, "")
+    .trim();
+}
+
 /**
  * Instant local commands that skip the model entirely. Only exact,
  * unambiguous commands are matched; everything else goes to the actor.
@@ -92,7 +258,14 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     if (targets.every((t) => t === targets[0])) raw = parts[0];
   }
 
-  let m = /^type\s+([\s\S]+)$/i.exec(raw);
+  const wrapped = stripCommandWrapper(raw);
+  const command = wrapped
+    .replace(/[.!?,;:]+$/g, "")
+    .replace(/[, ]+please$/i, "")
+    .replace(/[.!?,;:]+$/g, "")
+    .trim();
+
+  let m = /^type\s+([\s\S]+)$/i.exec(wrapped);
   if (m) {
     return {
       action: { type: "type", text: m[1] },
@@ -100,7 +273,7 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     };
   }
 
-  m = /^label\s+([\s\S]+)$/i.exec(raw);
+  m = /^label\s+([\s\S]+)$/i.exec(wrapped);
   if (m) {
     return {
       action: { type: "annotate", text: m[1].slice(0, 200), x: 500, y: 400, color: "#c8ff4d" },
@@ -108,17 +281,30 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     };
   }
 
-  m = /^press\s+([a-z0-9+_\-\s]+)$/i.exec(raw);
+  m = /^press\s+([a-z0-9+_\-\s]+)$/i.exec(command);
   if (m) {
     const keys = m[1].trim().split(/\s*\+\s*/).map((k) => k.trim()).filter(Boolean);
     if (keys.length > 0) return { action: { type: "key", keys }, summary: `Pressed ${keys.join("+")}.` };
   }
 
-  const openRaw = raw
-    .replace(/^(?:hey\s+|ok(?:ay)?\s+)?opendive[,!.\s]+/i, "")
-    .replace(/^(?:can you |could you |would you |will you )/i, "")
-    .replace(/^please[, ]+/i, "")
-    .trim();
+  // Built-in editor/browser shortcuts that do not need a model round trip.
+  if (/^(?:go to |switch to )?(?:the )?next tab$/i.test(command)) {
+    return { action: { type: "key", keys: ["ctrl", "tab"] }, summary: "Switched to the next tab." };
+  }
+  if (/^(?:go to |switch to )?(?:the )?(?:previous|prev) tab$/i.test(command)) {
+    return { action: { type: "key", keys: ["ctrl", "shift", "tab"] }, summary: "Switched to the previous tab." };
+  }
+  if (/^zoom(?: the page)? in$/i.test(command)) {
+    return { action: { type: "key", keys: ["ctrl", "plus"] }, summary: "Zoomed in." };
+  }
+  if (/^zoom(?: the page)? out$/i.test(command)) {
+    return { action: { type: "key", keys: ["ctrl", "minus"] }, summary: "Zoomed out." };
+  }
+  if (/^(?:reset|actual) zoom$/i.test(command)) {
+    return { action: { type: "key", keys: ["ctrl", "0"] }, summary: "Reset zoom." };
+  }
+
+  const openRaw = strippedOpenInput(raw);
   m = /^open\s+([\s\S]+)$/i.exec(openRaw);
   if (m) {
     const rawTarget = m[1].trim().replace(/^["'`]+|["'`]+$/g, "").replace(/[.!?,;:]+$/g, "").trim();
@@ -135,7 +321,7 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     }
   }
 
-  m = /^scroll\s+(up|down)(?:\s+(\d+))?$/i.exec(raw);
+  m = /^scroll\s+(up|down)(?:\s+(\d+))?$/i.exec(command);
   if (m) {
     const ticks = Math.min(20, Math.max(1, Number(m[2] || 3)));
     return {
@@ -145,4 +331,12 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
   }
 
   return null;
+}
+
+function strippedOpenInput(raw: string): string {
+  return raw
+    .replace(/^(?:hey\s+|ok(?:ay)?\s+)?opendive[,!.\s]+/i, "")
+    .replace(/^(?:can you |could you |would you |will you )/i, "")
+    .replace(/^please[, ]+/i, "")
+    .trim();
 }

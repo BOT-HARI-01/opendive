@@ -232,3 +232,23 @@ body {
     transform: translate(-50%, -50%) scale(1);
   }
 }
+
+.num-badge {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #c8ff4d;
+  color: #0b0b0b;
+  border: 1.5px solid #0b0b0b;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 30;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}

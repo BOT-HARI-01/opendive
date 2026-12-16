@@ -89,6 +89,22 @@
     layer.replaceChildren();
   }
 
+  let numbersTimer = 0;
+  function showNumbers(items) {
+    if (!Array.isArray(items)) return;
+    layer.querySelectorAll(".num-badge").forEach((el) => el.remove());
+    clearTimeout(numbersTimer);
+    for (const it of items) {
+      const el = document.createElement("div");
+      el.className = "num-badge";
+      el.style.left = (Math.min(1000, Math.max(0, Number(it.x) || 0)) / 10) + "vw";
+      el.style.top = (Math.min(1000, Math.max(0, Number(it.y) || 0)) / 10) + "vh";
+      el.textContent = String(it.n);
+      layer.appendChild(el);
+    }
+    numbersTimer = setTimeout(() => layer.querySelectorAll(".num-badge").forEach((el) => el.remove()), 9000);
+  }
+
   function addHalo(x, y, ok) {
     if (typeof x !== "number" || typeof y !== "number") return;
     const el = document.createElement("div");
@@ -131,6 +147,9 @@
         pill.hidden = true;
         break;
       }
+      case "numbers":
+        showNumbers(ev.items);
+        break;
       case "annotate":
         addAnnotation(ev.action);
         break;

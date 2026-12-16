@@ -60,6 +60,16 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
   if (rest.startsWith(":")) rest = rest.slice(1).trim();
   const quoted = (rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'"));
 
+  // click @"Control name", double @"...", rightclick @"..." resolve through
+  // AT-SPI at dispatch time instead of trusting model coordinates.
+  if (rest.startsWith("@") && ["click", "double", "doubleclick", "rightclick", "right_click"].includes(verb)) {
+    const target = unquote(rest.slice(1).trim());
+    if (!target) return null;
+    const type =
+      verb === "click" ? "click" : verb === "double" || verb === "doubleclick" ? "double_click" : "right_click";
+    return { kind: "action", action: { type, target }, raw };
+  }
+
   switch (verb) {
     case "move":
     case "double":
@@ -72,11 +82,28 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
     case "rightclick":
     case "right_click": {
       const parts = rest.split(/[\s,]+/).filter(Boolean);
-      const v = nums(parts, 2);
+      let v: number[] | null;
+      let tail: string[];
+      if (/^(box|rect|bounds)$/i.test(parts[0] ?? "")) {
+        // click box x1 y1 x2 y2 aims at the exact center of the target box,
+        // which avoids clicks on card/button edges and rounded corners.
+        const b = nums(parts.slice(1), 4);
+        if (!b || !inGrid(b[0], b[1]) || !inGrid(b[2], b[3])) return null;
+        const x1 = Math.min(b[0], b[2]);
+        const x2 = Math.max(b[0], b[2]);
+        const y1 = Math.min(b[1], b[3]);
+        const y2 = Math.max(b[1], b[3]);
+        if (x2 - x1 < 2 || y2 - y1 < 2) return null;
+        v = [Math.round((x1 + x2) / 2), Math.round((y1 + y2) / 2)];
+        tail = parts.slice(5);
+      } else {
+        v = nums(parts, 2);
+        tail = parts.slice(2);
+      }
       if (!v || !inGrid(v[0], v[1])) return null;
       let button: MouseButton = verb === "click" ? "left" : "right";
       let count = 1;
-      for (const t of parts.slice(2)) {
+      for (const t of tail) {
         const tl = t.toLowerCase();
         if (tl === "left" || tl === "right" || tl === "middle") button = tl as MouseButton;
         else if (/^x[1-3]$/.test(tl)) count = Number(tl[1]);
@@ -148,8 +175,28 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
 export function parseLiveLines(lines: unknown): { commands: LiveLine[]; rejected: string[] } {
   const commands: LiveLine[] = [];
   const rejected: string[] = [];
-  if (!Array.isArray(lines)) return { commands, rejected: ["lines must be an array"] };
-  for (const line of lines) {
+  let source: unknown[] | null = null;
+  if (Array.isArray(lines)) source = lines;
+  else if (typeof lines === "string") {
+    // Tolerate providers that send the array as a JSON string instead of a list.
+    const text = lines.trim();
+    if (text.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) source = parsed;
+      } catch {
+        /* fall through to newline splitting */
+      }
+    }
+    if (!source) {
+      source = text
+        .split(/\r?\n/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+    }
+  }
+  if (!source) return { commands, rejected: ["lines must be an array"] };
+  for (const line of source) {
     if (typeof line !== "string") {
       rejected.push(String(line));
       continue;

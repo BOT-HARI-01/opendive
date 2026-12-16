@@ -173,7 +173,86 @@ function resolveDesktopEntry(target: string): { cmd: string; args: string[] } | 
       `Ambiguous app ${JSON.stringify(target)} matches multiple installed apps: ${names}. Ask the user which one, or say which app/browser to use.`,
     );
   }
-  return best[0].entry.exec;
+  // Launch through the desktop entry id so GLib expands field codes and sets
+  // the startup notification / activation token. Spawning the raw Exec
+  // instead makes windows open unfocused in the background on Wayland.
+  return { cmd: "gtk-launch", args: [best[0].entry.id] };
+}
+
+/** Basenames of executables and argv[0] currently running (Linux /proc). */
+let runningCache: { at: number; names: Set<string> } | null = null;
+// Wrapper/launcher binaries must not mark every app that uses them as running.
+const WRAPPER_BINS = new Set([
+  "flatpak",
+  "snap",
+  "env",
+  "sh",
+  "bash",
+  "dash",
+  "zsh",
+  "python",
+  "python3",
+  "java",
+  "node",
+  "npx",
+  "xdg-open",
+  "gtk-launch",
+  "gio",
+  "setsid",
+  "nohup",
+]);
+
+function runningProcessNames(): Set<string> {
+  if (process.platform !== "linux") return new Set();
+  if (runningCache && Date.now() - runningCache.at < 3000) return runningCache.names;
+  const names = new Set<string>();
+  let pids: string[] = [];
+  try {
+    pids = fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n));
+  } catch {
+    return names;
+  }
+  for (const pid of pids) {
+    try {
+      const exe = path.basename(fs.readlinkSync(`/proc/${pid}/exe`)).toLowerCase();
+      if (exe) names.add(exe.replace(/[^a-z0-9]+/g, "-"));
+      if (exe) names.add(exe);
+    } catch {
+      /* permission or kernel thread */
+    }
+    try {
+      const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const argv0 = path.basename(cmdline.split("\u0000")[0] || "").toLowerCase();
+      if (argv0) names.add(argv0);
+    } catch {
+      /* ignore */
+    }
+  }
+  runningCache = { at: Date.now(), names };
+  return names;
+}
+
+function desktopEntryRunning(entry: DesktopEntry, running: Set<string>): boolean {
+  const exeBase = path.basename(entry.exec.cmd).toLowerCase();
+  const isWrapper = WRAPPER_BINS.has(exeBase);
+  if (!isWrapper && running.has(exeBase)) return true;
+  if (isWrapper) {
+    // Flatpak/Snap/wrapper entries name the real app in their arguments.
+    const idLower = entry.id.toLowerCase();
+    const args = entry.exec.args.map((a) => a.toLowerCase());
+    if (args.some((a) => a === idLower || a.endsWith("." + idLower) || a.includes(idLower))) {
+      const appId = args.find((a) => a.includes(".")) || idLower;
+      if (running.has(path.basename(appId)) || [...running].some((n) => n.includes(idLower))) return true;
+    }
+    return false;
+  }
+  const tokens = new Set(appTokens(`${entry.id} ${entry.name}`));
+  for (const name of running) {
+    if (name.length < 4 || WRAPPER_BINS.has(name)) continue;
+    const clean = name.replace(/[^a-z0-9]+/g, "-");
+    if (tokens.has(name) || tokens.has(clean)) return true;
+  }
+  return false;
 }
 
 function walkAppFiles(root: string, filter: (file: string) => boolean, maxDepth: number, out: string[], depth = 0): void {
@@ -193,7 +272,9 @@ function walkAppFiles(root: string, filter: (file: string) => boolean, maxDepth:
 }
 
 /** List installed applications (for the live model to disambiguate by environment). */
-export function listInstalledApps(query = ""): { name: string; id: string; genericName: string; exec: string }[] {
+export function listInstalledApps(
+  query = "",
+): { name: string; id: string; genericName: string; exec: string; running?: boolean }[] {
   const qTokens = appTokens(query);
   if (process.platform === "win32") {
     const files: string[] = [];
@@ -248,11 +329,14 @@ export function listInstalledApps(query = ""): { name: string; id: string; gener
           const meta = new Set([...appTokens(e.name), ...appTokens(e.genericName), ...e.metaTokens]);
           return qTokens.every((t) => meta.has(t));
         });
+  if (!filtered.length) return [];
+  const running = runningProcessNames();
   return filtered.slice(0, 40).map((e) => ({
     name: e.name,
     id: e.id,
     genericName: e.genericName,
     exec: [e.exec.cmd, ...e.exec.args].join(" "),
+    running: desktopEntryRunning(e, running),
   }));
 }
 
@@ -517,12 +601,40 @@ export async function spawnLaunch(target: string): Promise<ExecResult> {
           })()
         : launchCommand(target);
     const { cmd, args } = command;
+    const isLauncher = process.platform === "linux" && (cmd === "gtk-launch" || cmd === "xdg-open");
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-      child.once("error", (err) => reject(new Error(`could not launch ${cmd}: ${err.message}`)));
+      const child = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString("utf8")).slice(-300);
+      });
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        fn();
+      };
+      let timer: NodeJS.Timeout | null = null;
+      child.once("error", (err) => finish(() => reject(new Error(`could not launch ${cmd}: ${err.message}`))));
       child.once("spawn", () => {
-        child.unref();
-        resolve();
+        if (!isLauncher) {
+          child.unref();
+          finish(resolve);
+          return;
+        }
+        // Launchers (gtk-launch/xdg-open) exit quickly and report failure by
+        // exit code; wait briefly so a bad desktop entry is not reported ok.
+        timer = setTimeout(() => {
+          child.unref();
+          finish(resolve);
+        }, 600);
+        timer.unref?.();
+      });
+      child.once("exit", (code) => {
+        if (!isLauncher) return;
+        if (code === 0) finish(resolve);
+        else finish(() => reject(new Error(`${cmd} exited ${code ?? "?"}${stderr.trim() ? `: ${stderr.trim().slice(0, 160)}` : ""}`)));
       });
     });
     return { ok: true, detail: `launched ${target}` };
@@ -536,8 +648,13 @@ export async function spawnLaunch(target: string): Promise<ExecResult> {
  * portal. It launches apps/URLs directly and rejects everything else.
  */
 export class LocalLaunchExecutor implements Executor {
-  async launch(target: string): Promise<ExecResult> {
-    return spawnLaunch(target);
+  async launch(_target: string): Promise<ExecResult> {
+    // Cursor-only policy: do not spawn apps or URLs in the background.
+    return {
+      ok: false,
+      error:
+        "background launch is disabled. Open things visibly with the cursor: click the address bar, dock icon, or app launcher, type, and press Return.",
+    };
   }
   private unsupported(action: string): Promise<ExecResult> {
     return Promise.resolve({ ok: false, error: `${action} needs desktop control` });

@@ -93,8 +93,8 @@ async function cmdDoctor(): Promise<number> {
     cfg.actorConfigured ? "OK" : "WARN",
     "actor",
     cfg.actorConfigured
-      ? `provider=${cfg.provider} model=${cfg.model} base=${cfg.baseURL} (key present)`
-      : "no actor key (DEEPSEEK_API_KEY or NVIDIA_API_KEY) - live model calls disabled; mock/virtual still work",
+      ? `provider=${cfg.provider} model=${cfg.model} base=${cfg.baseURL}${cfg.provider === "ollama" || (cfg.provider === "compatible" && cfg.apiKey === "not-needed") ? "" : " (key present)"}`
+      : "no actor provider configured (DEEPSEEK_API_KEY, NVIDIA_API_KEY, or OPENDIVE_PROVIDER=openrouter|ollama|compatible) - mock/virtual still work",
   );
   line(
     cfg.nvidiaConfigured ? "OK" : "WARN",
@@ -274,27 +274,63 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
 
   let actor: Actor;
   let actorLabel = "mock";
+  const providerChoices = ["auto", "deepseek", "nim", "nvidia", "openrouter", "ollama", "compatible", "custom", "openai", "openai-compatible"];
   if (modelChoice === "mock") {
     actor = new MockActor();
-  } else if (["auto", "deepseek", "nim", "nvidia"].includes(modelChoice)) {
+  } else if (providerChoices.includes(modelChoice)) {
     // Resolve provider: explicit CLI choice overrides OPENDIVE_PROVIDER / auto.
-    const deepseekBaseURL = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim();
-    const deepseekModel = (process.env.OPENDIVE_MODEL || "deepseek-flash").trim();
-    const nimBaseURL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").trim();
-    const nimModel = (process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim();
+    const explicitBase = (process.env.OPENDIVE_BASE_URL || "").trim().replace(/\/+$/, "");
+    const explicitModel = (process.env.OPENDIVE_MODEL || "").trim();
     let provider = cfg.provider;
-    if (modelChoice === "deepseek") provider = "deepseek";
-    else if (modelChoice === "nim" || modelChoice === "nvidia") provider = "nim";
-    else if (modelChoice === "auto" && provider === "none") {
-      provider = cfg.deepseekConfigured ? "deepseek" : cfg.nvidiaConfigured ? "nim" : "none";
+    let apiKey = cfg.apiKey;
+    let baseURL = cfg.baseURL;
+    let model = cfg.model;
+    if (modelChoice !== "auto") {
+      provider =
+        modelChoice === "openrouter"
+          ? "openrouter"
+          : modelChoice === "ollama"
+            ? "ollama"
+            : modelChoice === "compatible" || modelChoice === "custom" || modelChoice === "openai" || modelChoice === "openai-compatible"
+              ? "compatible"
+              : modelChoice === "nim" || modelChoice === "nvidia"
+                ? "nim"
+                : "deepseek";
+      if (provider === "deepseek") {
+        apiKey = (process.env.DEEPSEEK_API_KEY || "").trim();
+        baseURL = explicitBase || (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim();
+        model = explicitModel || "deepseek-flash";
+      } else if (provider === "nim") {
+        apiKey = (process.env.NVIDIA_API_KEY || "").trim();
+        baseURL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").trim();
+        model = (process.env.OPENDIVE_NIM_MODEL || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").trim();
+      } else if (provider === "openrouter") {
+        apiKey = ((process.env.OPENDIVE_API_KEY || process.env.OPENROUTER_API_KEY) || "").trim();
+        baseURL = explicitBase || "https://openrouter.ai/api/v1";
+        model = explicitModel || "deepseek/deepseek-chat";
+      } else if (provider === "ollama") {
+        apiKey = (process.env.OPENDIVE_API_KEY || "ollama").trim();
+        baseURL = explicitBase || "http://127.0.0.1:11434/v1";
+        model = explicitModel || "qwen2.5vl:7b";
+      } else if (provider === "compatible") {
+        const loopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(explicitBase);
+        apiKey = (process.env.OPENDIVE_API_KEY || (loopback ? "not-needed" : "")).trim();
+        baseURL = explicitBase;
+        model = explicitModel || "gpt-4o-mini";
+      }
     }
-    const apiKey = provider === "deepseek" ? (process.env.DEEPSEEK_API_KEY || "").trim() : provider === "nim" ? (process.env.NVIDIA_API_KEY || "").trim() : "";
-    if (!apiKey || provider === "none") {
-      console.error(`No API key configured for provider '${provider === "none" ? modelChoice : provider}'. Put DEEPSEEK_API_KEY or NVIDIA_API_KEY in .env, pass --model deepseek or --model nim, or use --model mock.`);
+    const configured =
+      provider === "ollama"
+        ? Boolean(baseURL && model)
+        : provider === "none"
+          ? false
+          : Boolean(apiKey && baseURL && model);
+    if (!configured) {
+      console.error(
+        `No configured provider for '${modelChoice === "auto" ? provider : modelChoice}'. Set DEEPSEEK_API_KEY, NVIDIA_API_KEY, or OPENDIVE_PROVIDER=openrouter|ollama|compatible with OPENDIVE_API_KEY / OPENDIVE_BASE_URL / OPENDIVE_MODEL, or use --model mock.`,
+      );
       return 2;
     }
-    const baseURL = provider === "deepseek" ? deepseekBaseURL : nimBaseURL;
-    const model = provider === "deepseek" ? deepseekModel : nimModel;
     actorLabel = `${provider}:${model}`;
     actor = new DeepSeekActor({
       apiKey,
@@ -308,7 +344,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
     });
     console.log(`[actor] ${actorLabel} via ${baseURL}`);
   } else {
-    console.error(`unknown model '${modelChoice}' (use mock, auto, deepseek, or nim)`);
+    console.error(`unknown model '${modelChoice}' (use mock, auto, deepseek, nim, openrouter, ollama, or compatible)`);
     return 2;
   }
 
@@ -510,8 +546,10 @@ Usage:
   opendive doctor                         Check portals, GStreamer, Chrome, keys
   opendive run --task "..." [options]     Run a task
       --virtual                           Do not touch the desktop (dry-run)
-      --model mock|auto|deepseek|nim      Actor (default: auto; DeepSeek Flash if key present, else NIM Nemotron Omni)
-      --provider deepseek|nim             Same as --model for the actor provider
+      --model mock|auto|deepseek|nim|openrouter|ollama|compatible
+                                          Actor (default: auto; DeepSeek Flash if key present, else NIM Nemotron Omni)
+      --provider deepseek|nim|openrouter|ollama|compatible
+                                          Same as --model for the actor provider
       --image path.jpg                    Screenshot for --virtual tests
       --no-confirm                        Skip human confirmation gates (tests only)
       --no-local                          Disable instant local commands

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("opendive", {
   audioChunk: (chunk: ArrayBuffer) => ipcRenderer.send("opendive:audio-chunk", chunk),
   audioError: (message: string) => ipcRenderer.send("opendive:audio-error", message),
   resize: (width: number, height: number) => ipcRenderer.send("opendive:resize", { width, height }),
+  barInteractive: (on: boolean) => ipcRenderer.send("opendive:bar-interactive", on),
   history: () => ipcRenderer.invoke("opendive:history"),
   openSettings: () => ipcRenderer.invoke("opendive:settings-open"),
   settings: () => ipcRenderer.invoke("opendive:settings"),

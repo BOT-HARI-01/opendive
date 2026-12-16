@@ -1,0 +1,157 @@
+# Providers, keys, and environment variables
+
+Opendive has three provider paths:
+
+1. **Live voice + screen (primary):** Gemini Live (default), OpenAI Realtime, or OpenRouter realtime over one WebSocket. The model receives gated microphone PCM and changed screen frames at up to about 1 frame per second.
+2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and custom OpenAI-compatible endpoints are built in.
+3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni.
+
+Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved in the Settings panel are stored in `keys.json` and take precedence over `.env` for that provider. Environment variables are loaded from `.env` only when not already set in the process environment.
+
+## Live provider selection
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENDIVE_LIVE_PROVIDER` | `auto` | `auto`, `gemini`, `openai`, `openrouter`, or `none`. `auto` prefers Gemini, then OpenRouter, then OpenAI, based on which key is present. An explicit provider without its key resolves to `none`. |
+| `OPENDIVE_ALWAYS_LISTEN` | `1` | Start the live session (or local voice listening) on launch and keep listening between tasks. |
+| `OPENDIVE_LIVE_AEC` | enabled | Set to `0` to disable the Linux PulseAudio/PipeWire echo-cancel source. |
+| `OPENDIVE_LIVE_DEBUG` | `0` | Set to `1` to log raw live WebSocket messages to stderr (debug only; may include screen or transcript content). |
+| `OPENDIVE_LIVE_TEST_TEXT` | none | Test hook: send this text to the live model a moment after it becomes ready. |
+
+The Settings panel can also switch the live provider and model. The Settings dropdowns only accept these model IDs: `gemini-4-live`, `gemini-3.8-live`, `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, and `google/gemini-3.8-live`. Environment variables can name other model IDs, but only the listed IDs are restored from `settings.json`.
+
+## Live providers
+
+| Provider | Key variable | Default model | Model variable | Endpoint |
+| --- | --- | --- | --- | --- |
+| Gemini Live (default) | `GEMINI_API_KEY` (alias `GOOGLE_API_KEY`) | `gemini-4-live` | `OPENDIVE_GEMINI_LIVE_MODEL` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
+| OpenAI Realtime | `OPENAI_API_KEY` | `gpt-realtime-2.1` | `OPENDIVE_OPENAI_REALTIME_MODEL` | `wss://api.openai.com/v1/realtime?model=...` |
+| OpenRouter realtime | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | `OPENDIVE_OPENROUTER_LIVE_MODEL` | `wss://openrouter.ai/api/alpha/realtime?model=...` |
+
+Notes:
+
+- Gemini Live expects 16 kHz mono PCM16 audio. OpenAI and OpenRouter expect 24 kHz; Opendive resamples 16 kHz microphone capture before sending.
+- A live session streams only audio around speech (local speech gate) and only frames whose pixels changed meaningfully (downscaled grayscale change check). Idle sessions send a keepalive frame about once a minute.
+- Live tools: `act(lines)`, `apps(query)`, `show_numbers()`, `find(target)`, `check(question?)`, `task(op, text)`, and `say(text)`. `check` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts. OpenRouter's tool named `desktop` is treated as `act`.
+- Gemini Live supports session resumption handles for reconnects. Repeated tool calls after a reconnect are answered from cache instead of being executed twice.
+- Live sessions require a live key. Without one, the Electron app falls back to local voice + the legacy planner loop if a speech-to-text provider is configured.
+
+## Speech-to-text
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper` (or `local`), `deepseek`, or `nim` (or `nvidia`). `auto` prefers local Whisper when installed, then DeepSeek ASR, then NVIDIA NIM. With local Whisper, a speculative transcription can start during the trailing silence pause and is discarded if speech resumes. |
+| `OPENDIVE_VOICE_AUTOSTART` | `1` | Auto-submit a finished transcript as a task. |
+| `OPENDIVE_WHISPER_SERVER` | auto-detected | Path to `whisper-server`. Discovery also checks `~/.local/share/opendive/whisper/whisper-server` and `<repo>/whisper/whisper-server`. |
+| `OPENDIVE_WHISPER_MODEL` | auto-detected | Path to a ggml model. Discovery checks `ggml-tiny.en.bin` then `ggml-base.en.bin` in the same directories. |
+| `OPENDIVE_WHISPER_PORT` | `8178` | Loopback port for the local whisper server (`127.0.0.1`). |
+| `OPENDIVE_AUDIO_INPUT` | `default` | PulseAudio/PipeWire source name for `ffmpeg`. |
+| `OPENDIVE_AUDIO_FORMAT` | `pulse` | Input format passed to `ffmpeg -f`. |
+| `OPENDIVE_FFMPEG` | `ffmpeg` | Path or name of the ffmpeg binary. |
+| `OPENDIVE_VOICE_SILENCE_MS` | `400` | Trailing silence that ends an utterance (200 to 5000 ms). |
+| `OPENDIVE_VOICE_START_TIMEOUT_MS` | `8000` | Give up if speech does not start within this window (1000 to 30000 ms). |
+| `OPENDIVE_VOICE_MAX_MS` | `15000` | Maximum utterance length (1000 to 60000 ms). |
+| `OPENDIVE_VOICE_ASR_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Model used by the NVIDIA NIM Omni transcriber. |
+| `OPENDIVE_VOICE_DEBUG` | `0` | Voice debug logging. |
+
+Provider details:
+
+- **Local Whisper:** Opendive starts `whisper-server` on `127.0.0.1:<port>` on demand and reuses it. Audio never leaves the machine on this path.
+- **DeepSeek ASR:** uses `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`). Uploads a WAV clip to `/v1/tools/asr` (or `/tools/asr` when the base URL already ends in `/v1`).
+- **NVIDIA NIM Omni:** uses `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` (default `https://integrate.api.nvidia.com/v1`), and `OPENDIVE_VOICE_ASR_MODEL`. Sends a WAV data URL to `/chat/completions`.
+
+## Legacy actor and background planner
+
+The legacy `AgentSession` handles CLI runs, virtual dry runs, environments without a live key, and the live `task(op="delegate")` background planner. It sends a screenshot and task text to an OpenAI-compatible `/chat/completions` endpoint and expects one `computer_action` tool call per step.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENDIVE_PROVIDER` | `auto` | `auto`, `deepseek`, `nim` (or `nvidia`), `openrouter`, `ollama`, or `compatible` (aliases `custom`, `openai`, `openai-compatible`). `auto` prefers DeepSeek when `DEEPSEEK_API_KEY` exists, then NVIDIA NIM. |
+| `DEEPSEEK_API_KEY` | none | Key for the DeepSeek actor and DeepSeek ASR. |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | Base URL for the DeepSeek actor and DeepSeek ASR. `OPENDIVE_BASE_URL` also overrides the actor base URL when set. |
+| `OPENDIVE_MODEL` | `deepseek-flash` for DeepSeek; provider defaults otherwise | Model ID for the actor slot. |
+| `NVIDIA_API_KEY` | none | Key for NVIDIA NIM actor and fallback ASR. |
+| `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | Base URL for NVIDIA NIM. |
+| `OPENDIVE_NIM_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Model ID for the NVIDIA NIM actor slot. |
+| `OPENDIVE_API_KEY` | none | Generic actor key for the `openrouter`, `ollama`, and `compatible` actor slots. |
+| `OPENDIVE_BASE_URL` | provider-specific | Generic actor base URL override for `openrouter`, `ollama`, `compatible`, and the DeepSeek slot. |
+| `NVIDIA_VERIFIER_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Config value for the optional NIM verifier slot. |
+
+Actor slot details:
+
+| `OPENDIVE_PROVIDER` | Default base URL | Default model | Key |
+| --- | --- | --- | --- |
+| `deepseek` | `DEEPSEEK_BASE_URL` or `https://api.deepseek.com` | `OPENDIVE_MODEL` or `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| `nim` / `nvidia` | `NVIDIA_BASE_URL` or `https://integrate.api.nvidia.com/v1` | `OPENDIVE_NIM_MODEL` or `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | `NVIDIA_API_KEY` |
+| `openrouter` | `OPENDIVE_BASE_URL` or `https://openrouter.ai/api/v1` | `OPENDIVE_MODEL` or `deepseek/deepseek-chat` | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` |
+| `ollama` | `OPENDIVE_BASE_URL` or `http://127.0.0.1:11434/v1` | `OPENDIVE_MODEL` or `qwen2.5vl:7b` | `OPENDIVE_API_KEY` optional; defaults to `ollama` |
+| `compatible` | requires `OPENDIVE_BASE_URL` | `OPENDIVE_MODEL` or `gpt-4o-mini` | `OPENDIVE_API_KEY`; for loopback URLs it defaults to `not-needed` |
+
+CLI `run` also accepts `--model mock|auto|deepseek|nim|openrouter|ollama|compatible` and `--provider deepseek|nim|openrouter|ollama|compatible` to override the provider for one run.
+
+### Custom OpenAI-compatible endpoint or Ollama
+
+The `ollama` and `compatible` actor slots speak OpenAI Chat Completions with image input and tool calls. They are legacy planner paths, not realtime voice + screen WebSocket providers.
+
+Example for a local Ollama server:
+
+```bash
+OPENDIVE_PROVIDER=ollama
+OPENDIVE_BASE_URL=http://127.0.0.1:11434/v1
+OPENDIVE_MODEL=qwen2.5vl:7b
+OPENDIVE_VOICE_ASR_PROVIDER=whisper
+npm start
+```
+
+Or use the explicit compatible slot with any endpoint:
+
+```bash
+OPENDIVE_PROVIDER=compatible
+OPENDIVE_BASE_URL=https://gateway.example.com/v1
+OPENDIVE_API_KEY=your-key
+OPENDIVE_MODEL=your-vision-model
+```
+
+Replace the model with an installed vision model that supports tool calls. Pair it with local Whisper for voice. Live `find` / `show_numbers` accessibility targeting and the continuous WebSocket live loop require a live provider key.
+
+## Capture, runtime, and testing
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENDIVE_CAPTURE_FPS` | `4` | GStreamer capture frame rate (1 to 15). Live upload pacing is capped by the provider, about 1 fps. |
+| `OPENDIVE_CAPTURE_WIDTH` | `1920` | Capture width fallback (640 to 2560). The live portal uses the native logical desktop size. |
+| `OPENDIVE_CAPTURE_HEIGHT` | `1080` | Capture height fallback (480 to 1600). |
+| `OPENDIVE_JPEG_QUALITY` | `75` | JPEG quality (30 to 95). |
+| `OPENDIVE_SAVE_FRAMES` | `0` | Save captured frames for debugging. |
+| `OPENDIVE_GLASS_LEVEL` | `35` | UI glass intensity (0 to 100). |
+| `OPENDIVE_MAX_STEPS` | `25` | Maximum legacy planner steps (1 to 100). |
+| `OPENDIVE_SETTLE_MS` | `250` | Legacy action settle delay (0 to 5000 ms). |
+| `OPENDIVE_CONFIRM` | `1` | Set to `0` to disable the confirmation gate. Tests only. |
+| `OPENDIVE_VIRTUAL` | `0` | Force virtual executor for dry runs. |
+| `OPENDIVE_DEBUG` | `0` | Echo UI events to stderr. |
+| `OPENDIVE_RUNS_DIR` | `runs/` | Output directory for CLI JSONL event logs. |
+| `OPENDIVE_AUTOSTART` | none | Electron test hook: run this task text shortly after launch. |
+| `OPENDIVE_SIMULATE` | `0` | With `OPENDIVE_AUTOSTART`, use the virtual executor. |
+| `DISPLAY` | session | Standard X11 display variable used by Electron on XWayland. |
+| `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` | session | Read by `doctor` and platform checks. |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME` | `~/.config`, `~/.local/share` | Base directories for Opendive config and Whisper discovery. |
+
+## Local files under `~/.config/opendive/`
+
+`XDG_CONFIG_HOME` overrides `~/.config`. Files are written with mode `0600` in a mode `0700` directory.
+
+| File | Purpose |
+| --- | --- |
+| `keys.json` | Keys saved from Settings (`geminiApiKey`, `openaiApiKey`, `openrouterApiKey`, `deepseekApiKey`, `nvidiaApiKey`), never returned to the renderer. |
+| `settings.json` | Live provider preference, model IDs, always-listen, microphone input, glass level. |
+| `live-history.json` | Rolling 24-hour / 40-entry session history (user transcripts, agent replies, action summaries). |
+| `portal-session.json` | Single-use GNOME portal restore token, saved only when pointer and keyboard are both granted. |
+| `opendive.pid` | Running Electron PID used by `npm run cli -- stop`. |
+
+## What each provider receives
+
+- **Live provider:** gated microphone PCM around speech plus changed screen JPEG frames while the live session is active. The configured provider also sees tool calls and results. See [SECURITY.md](../SECURITY.md).
+- **Legacy actor / background planner:** the task text, recent action history, and a screenshot per step to the DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, or compatible endpoint you configured. The live delegate uses the same shared live frames and executor.
+- **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.
+- **Local Whisper:** no network request; audio stays on the machine.
+- **Updater:** packaged builds may check GitHub Releases through `electron-updater`. No other telemetry or hosted backend is used.

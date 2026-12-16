@@ -8,8 +8,11 @@ import { extractJpegs, FrameBus, GstPipeWireCapture } from "../src/platform/capt
 import { PortalExecutor, VirtualExecutor, launchCommand } from "../src/platform/injector";
 import { nativeLaunchCommand, resolveNativePoint } from "../src/platform/native";
 import { charToKeysym, parseChord, textToKeysyms, KeyError } from "../src/platform/keys";
-import { parseLocalCommand, requiresConfirmation } from "../src/core/policy";
+import { assessRisk, confirmationQuestion, parseLocalCommand, requiresConfirmation } from "../src/core/policy";
+import { diffGray, roiDiff } from "../src/core/frameDiff";
+import { parseLiveLine, parseLiveLines } from "../src/core/liveCommands";
 import { AgentSession, type FrameProvider } from "../src/core/session";
+import { loadConfig } from "../src/config";
 import type { Action, ActionRecord, Actor, ActorDecision, ActorRequest, Frame, Executor, UiHooks } from "../src/types";
 
 function makeFrame(id = 1): Frame {
@@ -199,6 +202,57 @@ test("policy: confirmation rules + local commands", () => {
   assert.equal(parseLocalCommand("find the settings page and enable dark mode"), null);
 });
 
+test("policy: assessRisk heuristic catches consequential actions without one exact keyword", () => {
+  const typed: ActionRecord[] = [
+    { action: { type: "launch", target: "https://mail.example" }, ok: true },
+    { action: { type: "type", text: "Running late, see you soon" }, ok: true },
+  ];
+  // "reply" is messaging intent even without send/submit wording.
+  const replyEnter = assessRisk({ type: "key", keys: ["enter"] }, "reply to Sam", typed);
+  assert.equal(replyEnter.risky, true);
+  assert.equal(replyEnter.kind, "risky-enter");
+  assert.match(replyEnter.question, /press enter/i);
+  assert.match(replyEnter.question, /Running late/i);
+  assert.equal(requiresConfirmation({ type: "key", keys: ["enter"] }, "reply to Sam", typed), true);
+  // Typed content itself can carry the risky intent.
+  const typedRisk: ActionRecord[] = [{ action: { type: "type", text: "delete all items" }, ok: true }];
+  assert.equal(assessRisk({ type: "key", keys: ["return"] }, "finish the form", typedRisk).risky, true);
+  // Clicking a Send target after typing is consequential even if the task is neutral.
+  const sendClick = assessRisk({ type: "click", x: 820, y: 760, target: "Send" }, "finish the form", typed);
+  assert.equal(sendClick.risky, true);
+  assert.equal(sendClick.kind, "risky-click");
+  assert.match(sendClick.question, /Send/i);
+  // Destructive shell commands still gate typing.
+  assert.equal(assessRisk({ type: "type", text: "sudo rm -rf /" }, "anything", []).kind, "dangerous-command");
+  assert.match(confirmationQuestion({ type: "type", text: "sudo rm -rf /" }, "anything", []), /sudo rm -rf/);
+  // Closing chords are gated when the task is about closing or otherwise risky.
+  assert.equal(assessRisk({ type: "key", keys: ["ctrl", "w"] }, "close the tab", []).risky, true);
+  assert.equal(assessRisk({ type: "key", keys: ["alt", "F4"] }, "delete the draft", []).risky, true);
+  assert.equal(assessRisk({ type: "key", keys: ["ctrl", "w"] }, "open example.com and search", []).risky, false);
+  // Existing neutral paths stay unguarded, and questions stay concise.
+  assert.equal(assessRisk({ type: "key", keys: ["enter"] }, "open example.com and search", typed).risky, false);
+  assert.equal(assessRisk({ type: "click", x: 10, y: 10 }, "open the page", typed).risky, false);
+  const question = confirmationQuestion({ type: "click", x: 10, y: 10 }, "delete the draft", typed);
+  assert.ok(question.includes("click at (10, 10)"));
+  assert.ok(!question.includes("\u2014"));
+});
+
+test("policy: built-in local voice commands for tabs, zoom, scroll, press and type", () => {
+  assert.deepEqual(parseLocalCommand("next tab")?.action, { type: "key", keys: ["ctrl", "tab"] });
+  assert.deepEqual(parseLocalCommand("Hey Opendive, switch to the previous tab please.")?.action, {
+    type: "key",
+    keys: ["ctrl", "shift", "tab"],
+  });
+  assert.deepEqual(parseLocalCommand("prev tab")?.action, { type: "key", keys: ["ctrl", "shift", "tab"] });
+  assert.deepEqual(parseLocalCommand("zoom in")?.action, { type: "key", keys: ["ctrl", "plus"] });
+  assert.deepEqual(parseLocalCommand("zoom out.")?.action, { type: "key", keys: ["ctrl", "minus"] });
+  assert.deepEqual(parseLocalCommand("reset zoom")?.action, { type: "key", keys: ["ctrl", "0"] });
+  assert.deepEqual(parseLocalCommand("scroll up")?.action, { type: "scroll", dy: -3 });
+  assert.deepEqual(parseLocalCommand("scroll down 8")?.action, { type: "scroll", dy: 8 });
+  assert.deepEqual(parseLocalCommand("press enter")?.action, { type: "key", keys: ["enter"] });
+  assert.equal(parseLocalCommand("next tab and open mail"), null);
+});
+
 test("session: execute scripted actions, annotate, wait, done", async () => {
   const frames = new CountingFrames();
   const actor = new ScriptedActor([
@@ -360,4 +414,156 @@ test("session: no frame -> error", async () => {
   const result = await session.run("do something");
   assert.equal(result.decision, "error");
   assert.match(result.reason, /no frame/);
+});
+
+test("frameDiff: ignores cursor-sized noise and detects real screen changes", () => {
+  const w = 160;
+  const h = 90;
+  const base = new Uint8Array(w * h).fill(40);
+  const same = new Uint8Array(base);
+  const idle = diffGray(base, same, w, h);
+  assert.equal(idle.changed, false);
+  assert.equal(idle.box, null);
+  // A moved cursor overlay touches a handful of pixels only.
+  const cursor = new Uint8Array(base);
+  for (let i = 0; i < 12; i += 1) cursor[10 * w + 20 + i] = 240;
+  assert.equal(diffGray(base, cursor, w, h).changed, false);
+  // A new dialog or tab strip changes a real region.
+  const dialog = new Uint8Array(base);
+  for (let y = 20; y < 50; y += 1) for (let x = 40; x < 100; x += 1) dialog[y * w + x] = 220;
+  const d = diffGray(base, dialog, w, h);
+  assert.equal(d.changed, true);
+  assert.deepEqual(d.box, { x: 40, y: 20, w: 60, h: 30 });
+});
+
+test("live commands: click box aims at the box center and lines accept strings", () => {
+  const parsed = parseLiveLine("click box 100 200 300 400");
+  assert.ok(parsed && parsed.kind === "action");
+  assert.deepEqual(parsed.action, { type: "click", x: 200, y: 300, button: "left" });
+  const right = parseLiveLine("rightclick box 400 400 100 200");
+  assert.ok(right && right.kind === "action");
+  assert.deepEqual(right.action, { type: "right_click", x: 250, y: 300 });
+  const { commands } = parseLiveLines('["click box 10 20 50 60", "wait 300"]');
+  assert.equal(commands.length, 2);
+  assert.equal(commands[0].kind, "action");
+});
+
+test("live commands: @target syntax emits a target action for AT-SPI resolution", () => {
+  const click = parseLiveLine('click @"Send"');
+  assert.ok(click && click.kind === "action");
+  assert.deepEqual(click.action, { type: "click", target: "Send" });
+  const double = parseLiveLine("double @'Submit button'");
+  assert.ok(double && double.kind === "action");
+  assert.deepEqual(double.action, { type: "double_click", target: "Submit button" });
+  const right = parseLiveLine("rightclick @\"File\"");
+  assert.ok(right && right.kind === "action");
+  assert.deepEqual(right.action, { type: "right_click", target: "File" });
+  const smart = parseLiveLine("click @\u201cClose dialog\u201d");
+  assert.ok(smart && smart.kind === "action");
+  assert.deepEqual(smart.action, { type: "click", target: "Close dialog" });
+  const bare = parseLiveLine("click @Search");
+  assert.ok(bare && bare.kind === "action");
+  assert.deepEqual(bare.action, { type: "click", target: "Search" });
+  assert.equal(parseLiveLine("click @"), null);
+  assert.equal(parseLiveLine("click @   "), null);
+  // Coordinate parsing still works beside the target syntax.
+  const coord = parseLiveLine("click 100 200 left x2");
+  assert.ok(coord && coord.kind === "action");
+  assert.deepEqual(coord.action, { type: "double_click", x: 100, y: 200 });
+});
+
+test("config: provider routes for OpenRouter, Ollama, and compatible gateways", () => {
+  const managedKeys = [
+    "OPENDIVE_PROVIDER",
+    "OPENDIVE_BASE_URL",
+    "OPENDIVE_API_KEY",
+    "OPENDIVE_MODEL",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "NVIDIA_API_KEY",
+    "NVIDIA_BASE_URL",
+    "OPENDIVE_NIM_MODEL",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENDIVE_LIVE_PROVIDER",
+    "OPENDIVE_VOICE_ASR_PROVIDER",
+    "XDG_CONFIG_HOME",
+  ];
+  const saved = new Map<string, string | undefined>();
+  for (const key of managedKeys) {
+    saved.set(key, process.env[key]);
+    // Empty strings block the repo's .env from filling test values.
+    process.env[key] = "";
+  }
+  const restore = () => {
+    for (const key of managedKeys) {
+      const value = saved.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  try {
+    process.env.OPENDIVE_PROVIDER = "openrouter";
+    process.env.OPENDIVE_API_KEY = "or-test-key";
+    process.env.OPENDIVE_MODEL = "test/model-vision";
+    let cfg = loadConfig();
+    assert.equal(cfg.provider, "openrouter");
+    assert.equal(cfg.baseURL, "https://openrouter.ai/api/v1");
+    assert.equal(cfg.model, "test/model-vision");
+    assert.equal(cfg.apiKey, "or-test-key");
+    assert.equal(cfg.actorConfigured, true);
+
+    process.env.OPENDIVE_PROVIDER = "openrouter";
+    delete process.env.OPENDIVE_API_KEY;
+    process.env.OPENROUTER_API_KEY = "openrouter-fallback-key";
+    process.env.OPENDIVE_BASE_URL = "https://gateway.example/v1/";
+    cfg = loadConfig();
+    assert.equal(cfg.baseURL, "https://gateway.example/v1");
+    assert.equal(cfg.apiKey, "openrouter-fallback-key");
+    assert.equal(cfg.actorConfigured, true);
+
+    for (const key of managedKeys) process.env[key] = "";
+    process.env.OPENDIVE_PROVIDER = "ollama";
+    process.env.OPENDIVE_MODEL = "qwen3-vl:8b";
+    cfg = loadConfig();
+    assert.equal(cfg.provider, "ollama");
+    assert.equal(cfg.baseURL, "http://127.0.0.1:11434/v1");
+    assert.equal(cfg.model, "qwen3-vl:8b");
+    assert.equal(cfg.actorConfigured, true);
+    assert.ok(cfg.apiKey.length > 0);
+
+    for (const key of managedKeys) process.env[key] = "";
+    process.env.OPENDIVE_PROVIDER = "compatible";
+    process.env.OPENDIVE_BASE_URL = "https://gateway.example/v1/";
+    process.env.OPENDIVE_API_KEY = "gw-test-key";
+    process.env.OPENDIVE_MODEL = "vision-tools";
+    cfg = loadConfig();
+    assert.equal(cfg.provider, "compatible");
+    assert.equal(cfg.baseURL, "https://gateway.example/v1");
+    assert.equal(cfg.model, "vision-tools");
+    assert.equal(cfg.apiKey, "gw-test-key");
+    assert.equal(cfg.actorConfigured, true);
+
+    process.env.OPENDIVE_BASE_URL = "";
+    cfg = loadConfig();
+    assert.equal(cfg.provider, "compatible");
+    assert.equal(cfg.actorConfigured, false);
+  } finally {
+    restore();
+  }
+});
+
+test("roiDiff: ignores a small cursor near the target but catches a changed control", () => {
+  const w = 160;
+  const h = 90;
+  const base = new Uint8Array(w * h).fill(60);
+  const cursor = new Uint8Array(base);
+  // 32x64 normalized point is (5,3) in this thumbnail; change 2x2 pixels there.
+  for (let y = 2; y < 5; y += 1) for (let x = 4; x < 7; x += 1) cursor[y * w + x] = 230;
+  assert.equal(roiDiff(base, cursor, w, h, 32, 64).changed, false);
+  const replaced = new Uint8Array(base);
+  for (let y = 0; y < 8; y += 1) for (let x = 2; x < 10; x += 1) replaced[y * w + x] = 220;
+  assert.equal(roiDiff(base, replaced, w, h, 32, 64).changed, true);
 });

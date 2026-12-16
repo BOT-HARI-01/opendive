@@ -15,62 +15,90 @@ This file collects implementation security behavior beyond [SECURITY.md](../SECU
 
 ```text
 ffmpeg PCM16 16 kHz mic stream
+  -> Linux echo-cancel source (optional) -> LiveAudioGate (speech only)
   -> WebSocket realtime provider (Gemini Live / OpenAI Realtime / OpenRouter)
-screen portal -> GStreamer 1920x1080 JPEG frames (changed frames, ~1 fps)
-  -> same WebSocket provider
-provider tool calls: act(lines) / say(text) / apps(query)
-  -> local line parser
+screen portal -> GStreamer logical-resolution JPEG frames (changed pixels, ~1 fps)
+  -> grayscale thumbnail diff -> same WebSocket provider
+provider tool calls: act(lines) / say(text) / apps(query) /
+                     show_numbers() / find(target) / task(op, text)
+  -> local line parser + policy gate + cursor-only launch block
   -> PortalExecutor -> RemoteDesktop portal -> desktop input
-  -> fresh frame pushed back to provider
+  -> settle wait + fresh frame pushed back to provider
 ```
 
-- The configured realtime provider receives continuous microphone audio and desktop screen frames while a live session is active. This is required for the continuous interaction model.
-- No other outbound telemetry or update requests are made by the app.
+- The configured realtime provider receives gated microphone audio around speech and changed desktop screen frames while a live session is active. Idle audio and cursor-only pixel changes are not forwarded.
+- No other outbound telemetry is made by the app. Packaged builds check GitHub Releases through `electron-updater` when launched or when you request an update check; source runs report updates as unsupported.
 - Frames stay in memory in a three-frame `FrameBus` ring unless the user runs a capture probe or CLI log explicitly.
 - Portal sessions use `persist: true` and save the restore token only when both pointer and keyboard devices are granted (`devices & 3 === 3`). Screen-only grants are rejected and retried once with a fresh consent dialog.
+- Linux echo cancellation loads a transient PulseAudio/PipeWire `module-echo-cancel` source with `aec_method=webrtc`, removes stale Opendive modules, restores default devices if they moved, and unloads its module when the live session ends. `OPENDIVE_LIVE_AEC=0` disables it.
+- The local speech gate uses an adaptive noise floor, pre-roll, and trailing silence so speech is not clipped while steady background audio is dropped.
 
 ## Tool actions and safety
 
 - Live `act(lines)` parses commands locally before execution. Invalid or out-of-bounds lines are rejected and returned to the model.
+- Live `act` batches run `requiresConfirmation` from `src/core/policy.ts` before each action when confirmation is enabled. The risk heuristic pauses for Approve or Deny in the island on consequential Enter/Return, click-after-typing in a risky context or on a risky target, closing shortcuts in a risky or close task, and destructive typed shell commands. Approval prompts include a concise action summary.
+- The background delegate (`task op=delegate`) runs the legacy `AgentSession` on the shared live frames and executor through a proxy that rejects `launch`, so it follows the same cursor-only policy and confirmation gate. It holds the acting-turn lock so live `act` calls cannot interleave with it.
 - Clicks on the Opendive bar rectangle are rejected so the model cannot press its own controls.
-- The legacy planner (`AgentSession`) runs every model action through `requiresConfirmation` in `src/core/policy.ts` before execution. Risky context (`send`, `submit`, `delete`, `pay`, `purchase`, `post`, and similar) requires human Approve in the bar. Three denials stop the task. `--no-confirm` and `OPENDIVE_CONFIRM=0` are test-only switches.
-- Stop paths: bar stop, `Ctrl+Shift+Escape`, `opendive stop` via `SIGUSR1`, and abort checks inside typed/drag sequences. Held buttons and modifiers are released in `finally` blocks.
-- The live session currently executes `act` batches without the legacy risk classifier. This is a known gap and planned for the next iteration.
+- The legacy planner (`AgentSession`) runs every model action through `requiresConfirmation` before execution. Risky context (`send`, `submit`, `delete`, `pay`, `purchase`, `post`, and similar) requires human Approve in the bar. Three denials stop the task. `--no-confirm` and `OPENDIVE_CONFIRM=0` are test-only switches.
+- Stop paths: bar stop, `Ctrl+Shift+Escape`, `opendive stop` via `SIGUSR1`, tray Stop session, and abort checks inside typed/drag sequences. Held buttons and modifiers are released in `finally` blocks. Pending confirmations resolve as denied on stop. Pressing Esc twice to hide the bar is not implemented.
+- Stale-target rejection uses `roiDiff` on downscaled grayscale thumbnails: a coordinate action is refused if the target region changed since the frame the model actually saw. A third identical batch on an unchanged screen is skipped. After an action, `waitForSettledFrame` waits for a real pixel change and visual quiet, then returns the newest frame.
+- Duplicate tool calls replayed after a reconnect are answered from a bounded cache instead of running side effects again.
+- Confirmation rules are deterministic regex heuristics, not a semantic risk classifier.
+
+## Accessibility helper (`native/linux/atspi_find.py`)
+
+- `find(target)` and `show_numbers()` call the optional AT-SPI helper through Python 3 with PyGObject. If the helper or pyatspi binding is missing, it returns an empty list and the live model falls back to visible-frame targeting.
+- The helper walks the accessibility tree with depth, child, and node budgets, keeps controls with visible, showing, and enabled states, and ignores `gnome-shell`.
+- Control names matching secret-like patterns (password, OTP, secret, token, recovery, CVV, card number, seed phrase, and similar) are filtered out before results reach the model.
+- `show_numbers()` draws numbered badges over clickable controls and returns their screen boxes converted to the 0 to 1000 grid. Results are cached briefly to avoid repeated full-tree walks.
+- `click @"Control name"` (and `double` / `rightclick` target forms) resolves the control with a fresh AT-SPI query at dispatch time instead of trusting model coordinates. If no accessible control matches, the action fails with guidance to use `show_numbers` or `click box`.
+- `check(question?)` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts. The live prompt requires the model to verify those facts before claiming a mutating task succeeded.
+- AT-SPI originates from model tool calls; the helper does not execute actions itself.
 
 ## App launch restrictions
 
-`launchCommand` in `src/platform/injector.ts`:
+`launchCommand` and `spawnLaunch` in `src/platform/injector.ts` remain the legacy launcher helpers:
 
 1. Detects URLs and domains and hands them to `xdg-open` on Linux, so the desktop's default browser is used.
 2. For app names, scans installed application entries from `~/.local/share/applications`, `XDG_DATA_DIRS`, Snap, and Flatpak application directories.
 3. Matches against Name, GenericName, Keywords, desktop id, generic metadata, executable basename, and arguments. It does not hardcode user apps or browsers.
 4. If more than one installed entry matches at the same score, it throws an ambiguity error listing candidates; it never guesses between multiple apps or browsers.
-5. A simple unregistered token may be passed to `gtk-launch` as a separate argument. No shell is used.
+5. Matches launch through `gtk-launch` with the desktop entry id so GLib expands field codes and sets startup notification. No shell is used.
 6. URLs, domains, and app names are passed as argument arrays to `spawn`, never interpolated into a shell string.
 
-The `apps(query)` live tool returns up to 40 matching installed entries (name, desktop id, generic name, executable) so the model can ask the user which one to use.
+The current runtime applies a **cursor-only policy**:
+
+- `executeLiveLines` rejects `launch` actions and tells the model to open things visibly with the cursor and keyboard.
+- The background delegate wraps the executor and rejects `launch` the same way.
+- `LocalLaunchExecutor.launch` rejects background launch for CLI and legacy local commands.
+- `listInstalledApps` also reports whether an installed app is already running by scanning `/proc`, so the model can focus an existing window instead of opening another copy.
+
+The `apps(query)` live tool returns up to 40 matching installed entries (name, desktop id, generic name, executable, running status) so the model can ask the user which one to use.
 
 ## Voice
 
-- Live mode streams microphone PCM to the selected realtime provider continuously while enabled.
+- Live mode streams gated microphone PCM to the selected realtime provider while enabled. The local gate forwards pre-roll, speech, and a short trailing silence window, and drops idle or steady background audio. On Linux, the echo-cancel source subtracts speaker playback before gating.
 - Non-live mode uses ffmpeg PCM capture and adaptive VAD; auto transcription uses local Whisper when installed, then DeepSeek ASR, then NIM Omni.
 - Raw audio is kept in memory. Only `opendive listen --save` writes a clip, and only when explicitly requested.
 - The system microphone gain is never changed automatically by Opendive.
-- Pause voice with the microphone button or `Ctrl+Shift+M`; pause ends the live session and stops the mic stream.
+- Pause voice with the microphone button or `Ctrl+Shift+M`; pause ends the live session, stops the mic stream, and unloads the echo-cancel module.
 
 ## Electron hardening
 
-- `contextIsolation: true`, `nodeIntegration: false`, and a preload bridge exposing explicit functions: `info`, `start`, `stop`, `voiceToggle`, `quit`, `resize`, `history`, `openSettings`, `settings`, `saveSettings`, `clearHistory`, `closeSettings`, `confirmRespond`, `onEvent`, and overlay `onOverlay`.
+- `contextIsolation: true`, `nodeIntegration: false`, and a preload bridge exposing explicit functions: `info`, `start`, `stop`, `voiceToggle`, `quit`, `resize`, `barInteractive`, `audioChunk`, `audioError`, `history`, `openSettings`, `settings`, `saveSettings`, `clearHistory`, `updateState`, `checkForUpdates`, `downloadUpdate`, `installUpdate`, `closeSettings`, `confirmRespond`, `onEvent`, plus `opendiveOverlay.onOverlay`.
 - Renderer pages use a Content Security Policy restricted to local scripts and styles.
-- Overlay is non-focusable, ignores mouse events, and only draws cursor/status marks.
-- Bar uses `setFocusable(false)` and `blur()` while a task runs so injected keys reach the target app.
+- Overlay is non-focusable, ignores mouse events, and only draws cursor/status marks and numbered badges.
+- Bar uses `setFocusable(false)` and `blur()` while a task runs so injected keys reach the target app. Clicking the prompt explicitly opts the bar into focus until it blurs.
 - Settings window is frameless, transparent, non-resizable, and uses the same context-isolated preload.
-- `--no-sandbox` is used by the development `npm start` script on this machine. Enable the Chromium sandbox in packaged builds where supported.
+- Updater checks are opt-in or automatic only in packaged builds; downloads require a user action, and install happens on restart.
+- `--no-sandbox` is used by the development `npm start` script on this machine. Packaged builds should keep the Chromium sandbox enabled where the OS supports it.
 
 ## Known gaps
 
-- Live `act` batches do not yet have local risk confirmation.
-- No target-app window masking or screen redaction before live frames are sent to the provider.
+- Confirmation rules are regex heuristics and can miss novel risky actions.
+- No target-app window masking or screen redaction is implemented before live frames are sent to the provider.
 - No OS-enforced sandbox around the agent process.
-- No AT-SPI semantic action lane yet; clicks rely on visual coordinates and fresh-frame verification.
-- Provider privacy terms apply to screenshot and audio streams sent to the configured realtime provider.
+- AT-SPI targeting is Linux-only and depends on an optional Python helper; some apps and browsers expose no useful tree.
+- No spoken agent replies (TTS) and no Esc-twice hide gesture.
+- macOS and Windows native bridges and screen capture remain experimental.
+- Provider privacy terms apply to screenshot and audio streams sent to the configured provider.
