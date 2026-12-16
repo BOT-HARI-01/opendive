@@ -14,6 +14,12 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
 - Releases: <https://github.com/BOT-HARI-01/opendive/releases>
 
+## Demo
+
+[![Opendive demo: cloned voice opens YouTube, searches solar system, and plays the video](docs/demo/opendive-demo.jpg)](docs/demo/opendive-demo.mp4)
+
+63 second unedited Linux GNOME Wayland run with the HuggingFace cloned voice of the author: "Open YouTube in Google Chrome." then "Play a video about the solar system." Opendive opens YouTube, searches, clicks the video, and plays it. Watch or download [docs/demo/opendive-demo.mp4](./docs/demo/opendive-demo.mp4). Storyboard in [docs/demo-script.md](./docs/demo-script.md).
+
 ## Download
 
 **Status: pre-release and source-first.** No signed binaries from a tagged release are attached to this repository yet. Tagged release builds are produced by [`.github/workflows/release.yml`](./.github/workflows/release.yml); until a tagged release with assets is published, build from source or run the local packaging commands below. The Linux AppImage and tar.gz targets have been built locally with `npm run dist:linux`; macOS and Windows builds are produced by CI on their native runners.
