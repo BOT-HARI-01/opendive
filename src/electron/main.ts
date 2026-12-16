@@ -2158,10 +2158,14 @@ const ATSPI_BRIDGE_TIMEOUT_MS = (() => {
 })();
 
 function atspiScriptPath(): string | null {
-  const script = app.isPackaged
-    ? path.join(process.resourcesPath, "native", "linux", "atspi_find.py")
-    : path.join(app.getAppPath(), "native", "linux", "atspi_find.py");
-  return fs.existsSync(script) ? script : null;
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, "native", "linux", "atspi_find.py")]
+    : [
+        path.join(cfg.repoRoot, "native", "linux", "atspi_find.py"),
+        path.join(app.getAppPath(), "native", "linux", "atspi_find.py"),
+        path.join(process.cwd(), "native", "linux", "atspi_find.py"),
+      ];
+  return candidates.find((file) => fs.existsSync(file)) || null;
 }
 
 function isWaylandEnv(): boolean {
