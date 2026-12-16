@@ -506,8 +506,8 @@
       void save();
     }
   });
-  for (const input of [el.geminiModel, el.openaiModel, el.openrouterModel, el.voiceInput]) {
-    input.addEventListener("keydown", (e) => {
+  if (el.voiceInput) {
+    el.voiceInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
         void save();
