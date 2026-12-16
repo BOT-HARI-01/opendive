@@ -18,7 +18,7 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 [![Opendive demo: cloned voice opens YouTube, searches solar system, and plays the video](docs/demo/opendive-demo.jpg)](https://bot-hari-01.github.io/opendive/demo/opendive-demo.mp4)
 
-33 second edited (trimmed and cropped) Linux GNOME Wayland run with the HuggingFace cloned voice of the author: "Open YouTube in Google Chrome." then "Play a video about the solar system." Opendive opens YouTube, searches, clicks the video, and plays it.
+33 second Linux GNOME Wayland run with the HuggingFace cloned voice of the author: "Open YouTube in Google Chrome." then "Play a video about the solar system." Opendive opens YouTube, searches, clicks the video, and plays it.
 
 - Watch in browser: <https://bot-hari-01.github.io/opendive/demo/opendive-demo.mp4> or the landing page at <https://bot-hari-01.github.io/opendive/#demo>
 - Download from repo: [docs/demo/opendive-demo.mp4](./docs/demo/opendive-demo.mp4)
