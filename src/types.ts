@@ -45,6 +45,8 @@ export interface Action {
   /** Optional AT-SPI window/control tokens from find/show_numbers. */
   window?: string;
   control?: string;
+  /** Optional target rectangle [x1, y1, x2, y2] in 0..1000 grid cells. */
+  box?: number[];
   /** Wait duration; defaults to 500ms. */
   ms?: number;
   /** Annotation colour (CSS hex or name) or text colour. */
@@ -136,11 +138,20 @@ export interface Executor {
   launch(target: string): Promise<ExecResult>;
 }
 
+/** Concise approval preview for the bar confirmation card. */
+export interface ApprovalPreviewPayload {
+  dataUrl: string;
+  width: number;
+  height: number;
+  highlight: { x: number; y: number; w: number; h: number };
+  label?: string;
+}
+
 /** UI callbacks used by the controller/loop. */
 export interface UiHooks {
   status?(state: AgentUiState): void;
   annotate?(action: Action): void;
-  confirm?(question: string, signal?: AbortSignal): Promise<boolean>;
+  confirm?(question: string, signal?: AbortSignal, meta?: { action: Action; preview?: ApprovalPreviewPayload }): Promise<boolean>;
   done?(summary: string): void;
 }
 

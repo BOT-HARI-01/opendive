@@ -15,6 +15,10 @@
   const orb = $("orb");
   const confirmBox = $("confirm");
   const confirmQ = $("confirmQ");
+  const confirmPreview = $("confirmPreview");
+  const confirmPreviewImg = $("confirmPreviewImg");
+  const confirmPreviewHighlight = $("confirmPreviewHighlight");
+  const confirmPreviewLabel = $("confirmPreviewLabel");
   const approveBtn = $("approve");
   const denyBtn = $("deny");
   const toast = $("toast");
@@ -289,6 +293,47 @@
     micBtn.setAttribute("aria-label", micBtn.title);
   }
 
+  function clearConfirmPreview() {
+    if (!confirmPreview) return;
+    if (confirmPreviewImg) confirmPreviewImg.removeAttribute("src");
+    if (confirmPreviewHighlight) {
+      confirmPreviewHighlight.style.left = "";
+      confirmPreviewHighlight.style.top = "";
+      confirmPreviewHighlight.style.width = "";
+      confirmPreviewHighlight.style.height = "";
+    }
+    if (confirmPreviewLabel) {
+      confirmPreviewLabel.textContent = "";
+      confirmPreviewLabel.hidden = true;
+    }
+    confirmPreview.hidden = true;
+  }
+
+  function applyConfirmPreview(preview) {
+    if (!confirmPreview || !confirmPreviewImg || !confirmPreviewHighlight) return;
+    const dataUrl = preview && typeof preview.dataUrl === "string" ? preview.dataUrl : "";
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) {
+      clearConfirmPreview();
+      return;
+    }
+    const width = Math.max(1, Number(preview.width) || 1);
+    const height = Math.max(1, Number(preview.height) || 1);
+    const hl = preview.highlight && typeof preview.highlight === "object" ? preview.highlight : {};
+    const pctX = (value) => Math.max(0, Math.min(100, ((Number(value) || 0) / width) * 100));
+    const pctY = (value) => Math.max(0, Math.min(100, ((Number(value) || 0) / height) * 100));
+    confirmPreviewHighlight.style.left = pctX(hl.x).toFixed(2) + "%";
+    confirmPreviewHighlight.style.top = pctY(hl.y).toFixed(2) + "%";
+    confirmPreviewHighlight.style.width = pctX(hl.w).toFixed(2) + "%";
+    confirmPreviewHighlight.style.height = pctY(hl.h).toFixed(2) + "%";
+    confirmPreviewImg.src = dataUrl;
+    const label = typeof preview.label === "string" ? preview.label.trim().slice(0, 48) : "";
+    if (confirmPreviewLabel) {
+      confirmPreviewLabel.textContent = label;
+      confirmPreviewLabel.hidden = !label;
+    }
+    confirmPreview.hidden = false;
+  }
+
   function setRunning(value) {
     running = value;
     prompt.disabled = value;
@@ -298,6 +343,7 @@
     if (!value) {
       confirmBox.hidden = true;
       confirmId = null;
+      clearConfirmPreview();
       applyExpanded();
     }
     scheduleLayout();
@@ -329,6 +375,7 @@
     setState("working", "Starting...");
     metaEl.textContent = "";
     confirmBox.hidden = true;
+    clearConfirmPreview();
     prompt.blur();
     window.opendive.start({ task, virtual: false }).then((res) => {
       if (res && res.ok === false) {
@@ -411,6 +458,7 @@
     window.opendive.confirmRespond(confirmId, true);
     confirmBox.hidden = true;
     confirmId = null;
+    clearConfirmPreview();
     applyExpanded();
   });
   denyBtn.addEventListener("click", () => {
@@ -418,6 +466,7 @@
     window.opendive.confirmRespond(confirmId, false);
     confirmBox.hidden = true;
     confirmId = null;
+    clearConfirmPreview();
     applyExpanded();
   });
 
@@ -530,12 +579,14 @@
         }
         confirmBox.hidden = true;
         confirmId = null;
+        clearConfirmPreview();
         applyExpanded();
         if (island.classList.contains("expanded")) void refreshHistory();
         break;
       case "confirm":
         confirmId = ev.id;
         confirmQ.textContent = ev.question || "Approve this action?";
+        applyConfirmPreview(ev.preview);
         confirmBox.hidden = false;
         applyExpanded();
         break;
@@ -543,6 +594,7 @@
         if (confirmId === ev.id || ev.id === undefined) {
           confirmBox.hidden = true;
           confirmId = null;
+          clearConfirmPreview();
           applyExpanded();
         }
         break;

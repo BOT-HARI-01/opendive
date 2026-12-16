@@ -100,6 +100,13 @@ export interface AppConfig {
   deepseekConfigured: boolean;
   nvidiaConfigured: boolean;
   actorConfigured: boolean;
+  /** Typed decider backend (default local heuristic; never on the audio hot path). */
+  deciderBackend: "local" | "structured" | "jev" | "openrouter-jev";
+  deciderTimeoutMs: number;
+  typesafeApiKey: string;
+  typesafeBaseUrl: string;
+  /** Stream command lines from the background planner where supported (default on for DeepSeek). */
+  streamPlanner: boolean;
 }
 
 function numberEnv(name: string, fallback: number, min: number, max: number): number {
@@ -218,6 +225,7 @@ export function loadConfig(): AppConfig {
   // Speech-to-text selection: auto prefers local Whisper when installed, then
   // DeepSeek ASR, then NVIDIA NIM Omni. OPENDIVE_VOICE_ASR_PROVIDER forces one.
   const asrRequested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
+  const deciderRequested = (process.env.OPENDIVE_DECIDER || "local").trim().toLowerCase();
   let voiceAsrProvider: "whisper" | "deepseek" | "nim" | "none" = "none";
   if (asrRequested === "whisper" || asrRequested === "local") voiceAsrProvider = whisperAvailable ? "whisper" : "none";
   else if (asrRequested === "deepseek") voiceAsrProvider = deepseekKey ? "deepseek" : "none";
@@ -280,6 +288,18 @@ export function loadConfig(): AppConfig {
             : provider === "openrouter" || provider === "compatible"
               ? apiKey.length > 0 && baseURL.length > 0 && model.length > 0
               : false,
+    deciderBackend:
+      deciderRequested === "structured"
+        ? "structured"
+        : deciderRequested === "jev"
+          ? "jev"
+          : deciderRequested === "openrouter-jev"
+            ? "openrouter-jev"
+            : "local",
+    deciderTimeoutMs: numberEnv("OPENDIVE_DECIDER_TIMEOUT_MS", 1500, 50, 10_000),
+    typesafeApiKey: (process.env.TYPESAFE_API_KEY || "").trim(),
+    typesafeBaseUrl: (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").trim().replace(/\/+$/, ""),
+    streamPlanner: boolEnv("OPENDIVE_STREAM_PLANNER", provider === "deepseek"),
   };
 }
 

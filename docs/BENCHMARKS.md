@@ -94,18 +94,18 @@ That empty table is the honest result: this workspace run did not exercise a pro
 
 ## Unit test suite
 
-`npm test` builds TypeScript, copies renderer assets, and runs six Node test runner suites:
+`npm test` builds TypeScript, copies renderer assets, and runs seven Node test runner suites:
 
 ```bash
 npm test
 ```
 
-Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, and live local command decisions.
+Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, and the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection.
 
 Measured in this workspace on 2026-12-16 with `npm test`:
 
-- `tests 80`, `pass 80`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 3456.255443
+- `tests 100`, `pass 100`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 4889.404747
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.

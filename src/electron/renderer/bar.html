@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <title>Opendive</title>
     <link rel="stylesheet" href="bar.css" />
   </head>
@@ -67,7 +67,16 @@
           </div>
 
           <div id="confirm" class="confirm" hidden>
-            <div class="confirm-text" id="confirmQ"></div>
+            <div class="confirm-body">
+              <div id="confirmPreview" class="confirm-preview" hidden>
+                <div class="preview-frame" id="confirmPreviewFrame">
+                  <img id="confirmPreviewImg" alt="Target preview" />
+                  <span id="confirmPreviewHighlight" class="preview-highlight"></span>
+                </div>
+                <div id="confirmPreviewLabel" class="preview-label" hidden></div>
+              </div>
+              <div class="confirm-text" id="confirmQ"></div>
+            </div>
             <div class="confirm-actions">
               <button id="deny" class="btn subtle" type="button">Deny</button>
               <button id="approve" class="btn approve" type="button">Approve</button>

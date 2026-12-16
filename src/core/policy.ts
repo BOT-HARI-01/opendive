@@ -13,6 +13,36 @@ export const DANGEROUS_TYPED_RE =
 /** Actions that close current work and can lose unsaved state. */
 const CLOSE_WORD_RE = /\b(close|quit|exit|discard|unsaved|log ?out|shut ?down)\b/i;
 
+/**
+ * Control labels that are consequential even when the task and typed text
+ * carry no risky keywords. Used with resolved AT-SPI labels and OCR labels.
+ */
+export const SEMANTIC_RISK_WORD_RE =
+  /\b(send|submit|delete|remove|trash|buy|pay|checkout|post|tweet|publish|confirm|sign[\s-]?out|log[\s-]?out|unsubscribe|archive|reset|erase|purchase|order|transfer|withdraw|deactivate|disable account|revoke|discard|clear all)\b/i;
+
+/** Reset/erase labels that are only risky when they read as whole controls. */
+export const SEMANTIC_RESET_RE = /^(?:reset|erase|clear|wipe)(?:\s+(?:all|form|settings|password|history|everything))?$/i;
+
+/** Key chords that are always consequential regardless of task wording. */
+export const DANGEROUS_CHORDS: ReadonlySet<string> = new Set([
+  "shift+delete",
+  "shift+del",
+  "ctrl+shift+delete",
+  "cmd+shift+delete",
+  "command+shift+delete",
+  "alt+f4",
+  "ctrl+alt+delete",
+  "ctrl+alt+del",
+  "super+delete",
+]);
+
+/** Resolved accessibility/OCR labels for the action target, when available. */
+export interface ActionSemanticContext {
+  label?: string;
+  role?: string;
+  ocrLabel?: string;
+}
+
 const CLOSE_CHORDS = new Set([
   "ctrl+w",
   "ctrl+shift+w",
@@ -105,6 +135,8 @@ export function describeAction(action: Action): string {
 export type RiskKind =
   | "none"
   | "dangerous-command"
+  | "dangerous-chord"
+  | "semantic-click"
   | "risky-enter"
   | "risky-click"
   | "risky-key"
@@ -126,7 +158,69 @@ export interface RiskAssessment {
  * message, a click right after typing in a risky context, closing chords for
  * risky/close tasks, and destructive typed shell commands.
  */
-export function assessRisk(action: Action, task: string, history: ActionRecord[]): RiskAssessment {
+function isClickLike(action: Action): boolean {
+  return action.type === "click" || action.type === "double_click" || action.type === "right_click";
+}
+
+/** Best available human label for a control target (AX label, OCR, or action target). */
+export function semanticLabelFor(action: Action, meta?: ActionSemanticContext): string {
+  const parts = [meta?.label, action.target, meta?.ocrLabel, action.summary].filter(
+    (part): part is string => typeof part === "string" && part.trim().length > 0,
+  );
+  return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/** True when an accessible/OCR control label is semantically consequential. */
+export function isSemanticRiskyLabel(label: string | undefined): boolean {
+  const clean = String(label || "").replace(/\s+/g, " ").trim();
+  if (!clean) return false;
+  if (SEMANTIC_RISK_WORD_RE.test(clean)) return true;
+  return SEMANTIC_RESET_RE.test(clean.toLowerCase());
+}
+
+/** Semantic risk check independent of a risky task or typed-text keyword. */
+export function assessSemanticRisk(action: Action, meta?: ActionSemanticContext): RiskAssessment | null {
+  const summary = describeAction(action);
+  if (isClickLike(action)) {
+    const label = semanticLabelFor(action, meta);
+    if (label && isSemanticRiskyLabel(label)) {
+      return {
+        risky: true,
+        kind: "semantic-click",
+        reason: `control "${truncate(label, 48)}" looks consequential`,
+        summary,
+        question: `Approve clicking "${truncate(label, 40)}"? ${summary}`,
+      };
+    }
+  }
+  if (action.type === "key") {
+    const chord = keyChordParts(action.keys).join("+");
+    if (DANGEROUS_CHORDS.has(chord)) {
+      return {
+        risky: true,
+        kind: "dangerous-chord",
+        reason: `shortcut ${chord} is destructive or closes work`,
+        summary,
+        question: `Run dangerous shortcut ${chord}? ${summary}`,
+      };
+    }
+  }
+  return null;
+}
+
+export function assessRisk(action: Action, task: string, history: ActionRecord[]): RiskAssessment;
+export function assessRisk(
+  action: Action,
+  task: string,
+  history: ActionRecord[],
+  meta?: ActionSemanticContext,
+): RiskAssessment;
+export function assessRisk(
+  action: Action,
+  task: string,
+  history: ActionRecord[],
+  meta?: ActionSemanticContext,
+): RiskAssessment {
   const summary = describeAction(action);
   const none = (): RiskAssessment => ({ risky: false, kind: "none", reason: "", summary, question: "" });
   const risky = (kind: RiskKind, reason: string, question: string): RiskAssessment => ({
@@ -149,6 +243,8 @@ export function assessRisk(action: Action, task: string, history: ActionRecord[]
   }
 
   if (action.type === "key") {
+    const semantic = assessSemanticRisk(action, meta);
+    if (semantic) return semantic;
     const parts = keyChordParts(action.keys);
     const chord = parts.join("+");
     if (CLOSE_CHORDS.has(chord) && (isRiskyContext(task, history) || CLOSE_WORD_RE.test(task))) {
@@ -186,6 +282,8 @@ export function assessRisk(action: Action, task: string, history: ActionRecord[]
         `Approve this consequential click${suffix}? ${summary}`,
       );
     }
+    const semantic = assessSemanticRisk(action, meta);
+    if (semantic) return semantic;
   }
 
   return none();
@@ -198,12 +296,22 @@ export function assessRisk(action: Action, task: string, history: ActionRecord[]
  *  - a click after typing in a risky context (e.g. clicking Send)
  *  - typing an obviously destructive shell command
  */
-export function requiresConfirmation(action: Action, task: string, history: ActionRecord[]): boolean {
-  return assessRisk(action, task, history).risky;
+export function requiresConfirmation(
+  action: Action,
+  task: string,
+  history: ActionRecord[],
+  meta?: ActionSemanticContext,
+): boolean {
+  return assessRisk(action, task, history, meta).risky;
 }
 
-export function confirmationQuestion(action: Action, task: string, history: ActionRecord[] = []): string {
-  const assessment = assessRisk(action, task, history);
+export function confirmationQuestion(
+  action: Action,
+  task: string,
+  history: ActionRecord[] = [],
+  meta?: ActionSemanticContext,
+): string {
+  const assessment = assessRisk(action, task, history, meta);
   if (assessment.question) return assessment.question;
   return `Approve this action? ${describeAction(action)}`;
 }

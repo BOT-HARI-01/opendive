@@ -18,12 +18,10 @@ import type {
   UiHooks,
 } from "../types";
 import { EventLogger } from "./logger";
-import {
-  confirmationQuestion,
-  parseLocalCommand,
-  requiresConfirmation,
-} from "./policy";
-import { decideActionReview, isRawCoordinateClick } from "./targeting";
+import { parseLocalCommand, type ActionSemanticContext } from "./policy";
+import { reviewAction, type ActionReviewResult, type GridControl } from "./review";
+import { isRawCoordinateClick } from "./targeting";
+import type { Decider } from "./decider";
 
 export interface FrameProvider {
   latest(): Frame | null;
@@ -56,7 +54,16 @@ export interface AgentSessionOptions {
   /** Optional hook called for every recorded event (for tests / CLI output). */
   onEvent?: (type: string, data: Record<string, unknown>) => void;
   /** Fresh accessible-control boxes used for unlabelled coordinate-click review. */
-  coordinateReview?: (action: Action, signal: AbortSignal) => Promise<Array<{ box: number[] }>>;
+  coordinateReview?: (
+    action: Action,
+    signal: AbortSignal,
+  ) => Promise<Array<{ box: number[]; name?: string; role?: string; window?: string; control?: string }>>;
+  /** Optional typed decider for ambiguous mutating clicks. */
+  decider?: Decider;
+  /** Optional done verifier; refusing done feeds a failure record back to the actor. */
+  verifyDone?: (action: Action, history: ActionRecord[]) => { allowed: boolean; result?: string };
+  /** Optional semantic metadata for a click target (resolved labels). */
+  semanticContext?: (action: Action) => ActionSemanticContext | undefined;
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -99,6 +106,27 @@ export class AgentSession {
   private log(type: string, data: Record<string, unknown> = {}): void {
     this.logger?.write(type, data);
     this.opts.onEvent?.(type, data);
+  }
+
+  /** Shared deterministic + semantic + optional decider review. */
+  private async reviewFor(action: Action, task: string, signal: AbortSignal): Promise<ActionReviewResult> {
+    let boxes: GridControl[] = [];
+    if (isRawCoordinateClick(action) && this.opts.coordinateReview) {
+      try {
+        boxes = await this.opts.coordinateReview(action, signal);
+      } catch {
+        boxes = [];
+      }
+    }
+    return reviewAction({
+      action,
+      task,
+      history: this.history,
+      gridBoxes: boxes,
+      meta: this.opts.semanticContext?.(action),
+      decider: this.opts.decider,
+      signal,
+    });
   }
 
   async run(task: string, externalSignal?: AbortSignal): Promise<SessionResult> {
@@ -200,6 +228,30 @@ export class AgentSession {
 
         // ---------- done ----------
         if (action.type === "done") {
+          if (this.opts.verifyDone) {
+            let verdict: { allowed: boolean; result?: string } = { allowed: true };
+            try {
+              verdict = this.opts.verifyDone(action, [...this.history]);
+            } catch {
+              verdict = { allowed: true };
+            }
+            if (!verdict.allowed) {
+              const note = verdict.result || "Not verified: call check first.";
+              this.log("action.done_refused", { step, summary: action.summary || "", reason: note });
+              this.history.push({
+                action,
+                ok: false,
+                error: note,
+                sentAt,
+                ttftMs: Math.round(decision.ttftMs),
+                totalMs: Math.round(decision.totalMs),
+                startedAt: Date.now(),
+                finishedAt: Date.now(),
+              });
+              this.setStatus("working");
+              continue;
+            }
+          }
           const record: ActionRecord = {
             action,
             ok: true,
@@ -258,28 +310,16 @@ export class AgentSession {
         // ---------- safety gate ----------
         let question = "";
         if (confirmEnabled) {
-          if (requiresConfirmation(action, task, this.history)) {
-            question = confirmationQuestion(action, task, this.history);
-          } else if (isRawCoordinateClick(action)) {
-            let boxes: Array<{ box: number[] }> = [];
-            if (this.opts.coordinateReview) {
-              try {
-                boxes = await this.opts.coordinateReview(action, signal);
-              } catch {
-                boxes = [];
-              }
-              if (signal.aborted) return this.finishStopped(step);
-            }
-            const review = decideActionReview(action, task, this.history, boxes);
-            if (review.review) question = review.question;
-          }
+          const review = await this.reviewFor(action, task, signal);
+          if (signal.aborted) return this.finishStopped(step);
+          if (review.review) question = review.question;
         }
         if (question) {
           this.setStatus("waiting_for_user", question);
           this.log("confirmation.requested", { step, action, question });
           let approved = false;
           try {
-            approved = (await this.opts.ui?.confirm?.(question, signal)) === true;
+            approved = (await this.opts.ui?.confirm?.(question, signal, { action })) === true;
           } catch {
             approved = false;
           }
@@ -358,25 +398,13 @@ export class AgentSession {
   ): Promise<{ status: "ok" | "stopped" | "error"; error?: string }> {
     let question = "";
     if (confirmEnabled) {
-      if (requiresConfirmation(action, task, this.history)) {
-        question = confirmationQuestion(action, task, this.history);
-      } else if (isRawCoordinateClick(action)) {
-        let boxes: Array<{ box: number[] }> = [];
-        if (this.opts.coordinateReview) {
-          try {
-            boxes = await this.opts.coordinateReview(action, signal);
-          } catch {
-            boxes = [];
-          }
-          if (signal.aborted) return { status: "stopped" };
-        }
-        const review = decideActionReview(action, task, this.history, boxes);
-        if (review.review) question = review.question;
-      }
+      const review = await this.reviewFor(action, task, signal);
+      if (signal.aborted) return { status: "stopped" };
+      if (review.review) question = review.question;
     }
     if (question) {
       this.setStatus("waiting_for_user", question);
-      const approved = (await this.opts.ui?.confirm?.(question, signal)) === true;
+      const approved = (await this.opts.ui?.confirm?.(question, signal, { action })) === true;
       if (signal.aborted) return { status: "stopped" };
       if (!approved) {
         this.history.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });

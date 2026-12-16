@@ -130,6 +130,10 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
           : button === "right"
             ? { type: "right_click", x: v[0], y: v[1] }
             : { type: "click", x: v[0], y: v[1], button };
+      if (/^(box|rect|bounds)$/i.test(parts[0] ?? "")) {
+        const b = nums(parts.slice(1), 4);
+        if (b) action.box = [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])];
+      }
       return { kind: "action", action, raw };
     }
     case "drag": {

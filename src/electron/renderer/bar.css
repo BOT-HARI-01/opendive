@@ -362,16 +362,75 @@ body {
   background: var(--panel);
   padding: 9px 10px 9px 12px;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .confirm[hidden] {
   display: none;
 }
 
+.confirm-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.confirm-preview {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 176px;
+}
+
+.confirm-preview[hidden],
+.preview-label[hidden] {
+  display: none;
+}
+
+.preview-frame {
+  position: relative;
+  display: inline-block;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #0b0b0b;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.preview-frame img {
+  display: block;
+  width: 160px;
+  max-height: 112px;
+  object-fit: contain;
+}
+
+.preview-highlight {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  background: rgba(200, 255, 77, 0.12);
+  box-shadow: 0 0 0 1px rgba(10, 10, 10, 0.55);
+  pointer-events: none;
+}
+
+.preview-label {
+  max-width: 160px;
+  color: var(--muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .confirm-text {
   flex: 1 1 auto;
+  min-width: 0;
   font-size: 12px;
   line-height: 1.4;
   color: #e5e5e5;
@@ -379,6 +438,7 @@ body {
 
 .confirm-actions {
   display: flex;
+  justify-content: flex-end;
   gap: 7px;
   flex: 0 0 auto;
 }

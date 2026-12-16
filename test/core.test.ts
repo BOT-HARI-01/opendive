@@ -494,10 +494,10 @@ test("frameDiff: ignores cursor-sized noise and detects real screen changes", ()
 test("live commands: click box aims at the box center and lines accept strings", () => {
   const parsed = parseLiveLine("click box 100 200 300 400");
   assert.ok(parsed && parsed.kind === "action");
-  assert.deepEqual(parsed.action, { type: "click", x: 200, y: 300, button: "left" });
+  assert.deepEqual(parsed.action, { type: "click", x: 200, y: 300, button: "left", box: [100, 200, 300, 400] });
   const right = parseLiveLine("rightclick box 400 400 100 200");
   assert.ok(right && right.kind === "action");
-  assert.deepEqual(right.action, { type: "right_click", x: 250, y: 300 });
+  assert.deepEqual(right.action, { type: "right_click", x: 250, y: 300, box: [100, 200, 400, 400] });
   const { commands } = parseLiveLines('["click box 10 20 50 60", "wait 300"]');
   assert.equal(commands.length, 2);
   assert.equal(commands[0].kind, "action");

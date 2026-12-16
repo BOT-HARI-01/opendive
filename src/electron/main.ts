@@ -17,11 +17,11 @@ import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
 import { AgentSession } from "../core/session";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
-import { diffGray } from "../core/frameDiff";
+import { diffGray, type FrameDiff } from "../core/frameDiff";
 import {
-  confirmationQuestion,
+  describeAction,
   parseLocalCommand,
-  requiresConfirmation,
+  type ActionSemanticContext,
 } from "../core/policy";
 import {
   atspiHitsToGrid,
@@ -35,6 +35,7 @@ import {
   parseAtspiHits,
   parseAtspiMatch,
   planChromeAccessibilityRelaunch,
+  pointNearBox,
   resolveScreenGeometry,
   type AtspiAppInfo,
   type AtspiGridHit,
@@ -58,11 +59,40 @@ import {
 } from "../core/localLane";
 import {
   matchOcrWords,
+  ocrLabelAt,
   ocrWordsToGrid,
   parseTesseractTsv,
   type OcrGridHit,
+  type OcrWord,
 } from "../core/ocr";
 import { parseLiveLines, type LiveLine } from "../core/liveCommands";
+import {
+  buildApprovalPreview,
+  previewTargetForAction,
+  type ApprovalPreview,
+  type PreviewImageOps,
+} from "../core/preview";
+import { reviewAction, type ActionReviewResult, type GridControl } from "../core/review";
+import {
+  classifyClaim,
+  evaluateCompletion,
+  isMutatingAction,
+  questionIsSimpleDiff,
+  verifyDoneClaim,
+  type ControlFact,
+  type DoneClaimInput,
+} from "../core/verifier";
+import {
+  createDecider,
+  type Decider,
+  type DeciderAnswer,
+} from "../core/decider";
+import {
+  dispatchStreamingPlan,
+  type StreamingPlanResult,
+  type StreamingPlannerLineResult,
+} from "../core/streamPlanner";
+import { streamPlannerLines } from "../model/streamPlanner";
 import { createLiveBackend, resamplePcm16, type LiveBackend, type LiveEvent, type LiveTool } from "../live";
 import { DeepSeekActor, MockActor } from "../model";
 import { FrameBus, GstPipeWireCapture } from "../platform/capture";
@@ -80,7 +110,18 @@ import {
   type EarlyTranscriber,
   type EchoCancelSource,
 } from "../voice";
-import type { Action, ActionRecord, Actor, AgentUiState, ExecResult, Executor, Frame, UiHooks } from "../types";
+import type {
+  Action,
+  ActionRecord,
+  Actor,
+  AgentUiState,
+  ApprovalPreviewPayload,
+  ExecResult,
+  Executor,
+  Frame,
+  GatewayConfig,
+  UiHooks,
+} from "../types";
 
 // XWayland keeps transparent always-on-top overlays, positioning and
 // click-through predictable on GNOME Wayland.
@@ -177,6 +218,18 @@ let liveLastActThumb: GrayThumb | null = null;
 let liveLastActionBeforeThumb: GrayThumb | null = null;
 let liveLastActionBeforeJpeg: Buffer | null = null;
 let liveModelFrameThumb: GrayThumb | null = null;
+interface LastMutatingAction {
+  at: number;
+  action: Action;
+  ok: boolean;
+  changed: boolean;
+  checked: boolean;
+  controlsBefore: ControlFact[] | null;
+  checkEvidence?: { changed: boolean; added: number; removed: number };
+}
+let liveLastMutating: LastMutatingAction | null = null;
+let deciderInstance: Decider | null = null;
+let ocrWordsCache: { frameId: number; at: number; words: OcrWord[] } | null = null;
 let chromeAccessibility: ChromeAccessibilityStatus = {
   running: false,
   exposed: true,
@@ -521,9 +574,131 @@ function resolveConfirm(id: number, approved: boolean): void {
   fn(approved);
 }
 
-function requestConfirmation(question: string, signal?: AbortSignal): Promise<boolean> {
+const nativePreviewOps: PreviewImageOps = {
+  size(jpeg) {
+    try {
+      const img = nativeImage.createFromBuffer(jpeg);
+      if (img.isEmpty()) return null;
+      const size = img.getSize();
+      return size.width > 0 && size.height > 0 ? size : null;
+    } catch {
+      return null;
+    }
+  },
+  crop(jpeg, rect) {
+    try {
+      const img = nativeImage.createFromBuffer(jpeg);
+      if (img.isEmpty()) return null;
+      const cropped = img.crop({
+        x: Math.max(0, Math.round(rect.x)),
+        y: Math.max(0, Math.round(rect.y)),
+        width: Math.max(1, Math.round(rect.w)),
+        height: Math.max(1, Math.round(rect.h)),
+      });
+      return cropped.isEmpty() ? null : cropped.toJPEG(85);
+    } catch {
+      return null;
+    }
+  },
+  resize(jpeg, width, height) {
+    try {
+      const img = nativeImage.createFromBuffer(jpeg);
+      if (img.isEmpty()) return null;
+      return img.resize({ width, height, quality: "good" }).toJPEG(80);
+    } catch {
+      return null;
+    }
+  },
+  encodeJpeg(jpeg, quality) {
+    try {
+      const img = nativeImage.createFromBuffer(jpeg);
+      if (img.isEmpty()) return null;
+      return img.toDataURL({ scaleFactor: 1 });
+    } catch {
+      return null;
+    }
+  },
+};
+
+/** Build a compact approval preview from the newest live frame, if available. */
+function approvalPreviewForAction(action: Action, label?: string): ApprovalPreview | null {
+  const frame = liveBus?.latest();
+  if (!frame) return null;
+  const target = previewTargetForAction(action, label);
+  if (!target) return null;
+  return buildApprovalPreview(nativePreviewOps, frame.jpeg, target, { patchWidth: 320, quality: 60 });
+}
+
+function getDecider(): Decider {
+  if (deciderInstance) return deciderInstance;
+  const llm =
+    cfg.actorConfigured && cfg.apiKey && cfg.baseURL && cfg.model
+      ? { apiKey: cfg.apiKey, baseURL: cfg.baseURL, model: cfg.model }
+      : null;
+  deciderInstance = createDecider({
+    backend: cfg.deciderBackend,
+    timeoutMs: cfg.deciderTimeoutMs,
+    typesafeApiKey: cfg.typesafeApiKey,
+    typesafeBaseUrl: cfg.typesafeBaseUrl,
+    openrouterApiKey: cfg.openrouterApiKey,
+    llm,
+  });
+  return deciderInstance;
+}
+
+/** Resolve controls/OCR metadata for semantic risk on a live click. */
+async function semanticContextForLive(
+  action: Action,
+  gridBoxes: GridControl[],
+  signal?: AbortSignal,
+): Promise<{ meta: ActionSemanticContext; boxes: GridControl[] }> {
+  const boxes = gridBoxes;
+  const meta: ActionSemanticContext = {};
+  if (action.target) meta.label = action.target;
+  if (isRawCoordinateClick(action) && typeof action.x === "number" && typeof action.y === "number") {
+    const nearAccessible = boxes.some(
+      (g) =>
+        Array.isArray(g.box) &&
+        g.box.length >= 4 &&
+        pointNearBox(action.x as number, action.y as number, g.box[0], g.box[1], g.box[2], g.box[3], 18),
+    );
+    if (!nearAccessible) {
+      try {
+        const ocr = await ocrWordCache(signal);
+        if (ocr.length) {
+          const hit = ocrLabelAt(ocr, action.x as number, action.y as number, currentScreenGeometry(), 30);
+          if (hit?.text) meta.ocrLabel = hit.text;
+        }
+      } catch {
+        /* OCR is optional for review */
+      }
+    }
+  }
+  return { meta, boxes };
+}
+
+/** Verification facts for the newest live mutating action. */
+function liveDoneClaimInput(claim: string): DoneClaimInput {
+  const m = liveLastMutating;
+  const evidence = m
+    ? m.changed ||
+      Boolean(m.checkEvidence && (m.checkEvidence.added > 0 || m.checkEvidence.removed > 0))
+    : false;
+  return {
+    claim,
+    lastAction: m ? { type: m.action.type, ok: m.ok } : null,
+    hasEvidence: evidence,
+    checkedSinceAction: m?.checked === true,
+  };
+}
+
+function requestConfirmation(
+  question: string,
+  signal?: AbortSignal,
+  preview?: ApprovalPreview | ApprovalPreviewPayload | null,
+): Promise<boolean> {
   const id = ++confirmSeq;
-  sendBar({ type: "confirm", id, question });
+  sendBar({ type: "confirm", id, question, ...(preview ? { preview } : {}) });
   return new Promise<boolean>((resolve) => {
     const finish = (approved: boolean) => {
       if (!pendingConfirms.has(id)) return;
@@ -705,10 +880,19 @@ function removePidFile(): void {
   }
 }
 
-async function freshCoordinateReviewBoxes(_action: Action, signal: AbortSignal): Promise<Array<{ box: number[] }>> {
+async function freshCoordinateReviewBoxes(
+  _action: Action,
+  signal: AbortSignal,
+): Promise<Array<{ box: number[]; name?: string; role?: string; window?: string; control?: string }>> {
   if (process.platform !== "linux") return [];
   const grid = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
-  return grid.map((item) => ({ box: item.box }));
+  return grid.map((item) => ({
+    box: item.box,
+    name: item.name,
+    role: item.role,
+    window: item.window,
+    control: item.control,
+  }));
 }
 
 async function runSession(opts: {
@@ -723,10 +907,11 @@ async function runSession(opts: {
   const ui: UiHooks = {
     status: (state) => setState(state),
     annotate: (action: Action) => sendOverlay({ type: "annotate", action }),
-    confirm: async (question, signal) => {
+    confirm: async (question, signal, meta) => {
       const restoreHidden = taskHidesUi;
       if (restoreHidden) showAgentWindows({ focusable: true, showOverlay: false });
-      const approved = await requestConfirmation(question, signal);
+      const preview = meta?.preview ?? (meta?.action ? approvalPreviewForAction(meta.action) : null);
+      const approved = await requestConfirmation(question, signal, preview);
       if (restoreHidden && taskHidesUi) {
         setBarFocusable(false);
         hideAgentWindows();
@@ -749,6 +934,8 @@ async function runSession(opts: {
     confirm: cfg.confirm,
     localCommands: true,
     coordinateReview: freshCoordinateReviewBoxes,
+    decider: getDecider(),
+    semanticContext: (action) => ({ label: action.target || undefined }),
     onEvent: (type, data) => {
       if (type === "model.decision") {
         sendBar({
@@ -1432,12 +1619,23 @@ async function abortableLiveWait(ms: number, signal: AbortSignal): Promise<void>
   });
 }
 
-async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext = ""): Promise<string> {
+export interface DoneGuardResult {
+  allowed: boolean;
+  note: string;
+}
+
+async function executeLiveLines(
+  lines: unknown,
+  signal: AbortSignal,
+  taskContext = "",
+  guardDone?: (summary: string) => DoneGuardResult,
+  priorHistory?: ActionRecord[],
+): Promise<string> {
   const executor = liveExecutor;
   if (!executor) return "No screen-control session is open.";
   const { commands, rejected } = parseLiveLines(lines);
   const notes: string[] = [];
-  const liveRecords: ActionRecord[] = [];
+  const liveRecords: ActionRecord[] = priorHistory ?? [];
   let expectedPointer: { x: number; y: number } | null = null;
   if (rejected.length) notes.push(`Rejected lines: ${rejected.join(" | ")}`);
   // Portal key input goes to the focused window. If the control bar has
@@ -1462,6 +1660,13 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       continue;
     }
     if (cmd.kind === "done") {
+      if (guardDone) {
+        const verdict = guardDone(cmd.summary);
+        if (!verdict.allowed) {
+          notes.push(verdict.note);
+          break;
+        }
+      }
       sendBar({ type: "done", summary: cmd.summary });
       notes.push(`done: ${cmd.summary}`);
       break;
@@ -1471,6 +1676,7 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       continue;
     }
     let action = cmd.action;
+    let resolvedLabel = "";
     // click @"target" / double @"target" / rightclick @"target": resolve and
     // re-verify through a fresh --matches query at dispatch time so coordinates
     // are never stale and a vanished/changed control is rejected.
@@ -1496,10 +1702,12 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
         });
         continue;
       }
+      resolvedLabel = resolved.label || target;
       action = {
         ...action,
         x: Math.max(0, Math.min(1000, resolved.click_x ?? 0)),
         y: Math.max(0, Math.min(1000, resolved.click_y ?? 0)),
+        box: resolved.box ?? action.box,
         window: resolved.window,
         control: resolved.control,
       };
@@ -1518,21 +1726,25 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       }
     }
     if (cfg.confirm) {
-      const risky = requiresConfirmation(action, taskContext, liveRecords);
-      let question = risky ? confirmationQuestion(action, taskContext, liveRecords) : "";
-      // Unlabelled coordinate clicks get a quick review preview when the
-      // context is risky or the point is not near any accessible control.
-      // Fetch a fresh active-window list (bypassing the find/list cache) so a
-      // recent window switch cannot leave stale review boxes. Benign clicks
-      // near AX controls stay frictionless.
-      if (!risky && isRawCoordinateClick(action)) {
-        const boxes = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
-        const review = decideActionReview(action, taskContext, liveRecords, boxes);
-        if (review.review) question = review.question;
+      let boxes: GridControl[] = [];
+      if (isRawCoordinateClick(action)) {
+        boxes = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
       }
-      if (question) {
+      const semantic = await semanticContextForLive(action, boxes, signal);
+      if (!semantic.meta.label && resolvedLabel) semantic.meta.label = resolvedLabel;
+      const review = await reviewAction({
+        action,
+        task: taskContext,
+        history: liveRecords,
+        gridBoxes: semantic.boxes,
+        meta: semantic.meta,
+        decider: getDecider(),
+        signal,
+      });
+      if (review.review) {
+        const preview = approvalPreviewForAction(action, review.label);
         setState("waiting_for_user", "Approve this action in the island");
-        const approved = await requestConfirmation(question, signal);
+        const approved = await requestConfirmation(review.question, signal, preview);
         setState(liveReady ? "listening" : "working");
         if (!approved) {
           notes.push(`Denied by user: ${cmd.raw}`);
@@ -1956,12 +2168,38 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
               liveActionAbort = ac;
               liveActiveCallId = call.id;
               const taskContext = livePendingUser || "";
+              const mutatingCommand = [...actionCommands].reverse().find((c) => isMutatingAction(c.action.type));
+              const mutatingStart = Date.now();
+              if (hasWork && mutatingCommand) {
+                liveLastMutating = {
+                  at: mutatingStart,
+                  action: mutatingCommand.action,
+                  ok: true,
+                  changed: false,
+                  checked: false,
+                  controlsBefore: cachedControlFacts(12),
+                };
+              }
+              const doneGuard = (summary: string): DoneGuardResult => {
+                const verdict = verifyDoneClaim({
+                  claim: summary,
+                  lastAction: liveLastMutating ? { type: liveLastMutating.action.type, ok: liveLastMutating.ok } : null,
+                  hasEvidence: liveLastMutating?.changed === true,
+                  checkedSinceAction: liveLastMutating?.checked === true,
+                });
+                return { allowed: verdict.allowed, note: verdict.result };
+              };
               try {
                 if (hasWork) {
                   liveLastActionBeforeJpeg = frameBefore ?? null;
                   liveLastActionBeforeThumb = frameBefore ? grayThumb(frameBefore) : null;
                 }
-                output = await executeLiveLines(lines, ac.signal, taskContext);
+                output = await executeLiveLines(lines, ac.signal, taskContext, doneGuard);
+                if (liveLastMutating && liveLastMutating.at >= mutatingStart) {
+                  liveLastMutating.at = Date.now();
+                  liveLastMutating.ok =
+                    !/: failed\b/.test(output) && !/Denied by user|Skipped .*bar|not verified|^Rejected/i.test(output);
+                }
                 if (!ac.signal.aborted && hasWork) {
                   // A window launch needs longer to paint than a click or a
                   // key. Wait for a real pixel change and let it settle, then
@@ -1977,6 +2215,13 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
                   );
                   freshFrame = frameAfter;
                   liveLastActionAt = Date.now();
+                  if (liveLastMutating && mutatingCommand) {
+                    liveLastMutating.at = liveLastActionAt;
+                    liveLastMutating.changed = screenChanged;
+                    liveLastMutating.checked = false;
+                    liveLastMutating.checkEvidence = undefined;
+                    if (ac.signal.aborted) liveLastMutating.ok = false;
+                  }
                   const afterJpeg = liveBus?.latest()?.jpeg;
                   liveLastActThumb = afterJpeg ? grayThumb(afterJpeg) : null;
                   if (ac.signal.aborted) output += " (interrupted)";
@@ -2052,16 +2297,6 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         const frameThumb = frame ? grayThumb(frame.jpeg) : null;
         const reference =
           liveLastActionBeforeThumb ?? (liveLastActionBeforeJpeg ? grayThumb(liveLastActionBeforeJpeg) : null);
-        let changed = false;
-        let diff: ReturnType<typeof diffGray> | null = null;
-        if (reference && frameThumb) {
-          if (reference.width === frameThumb.width && reference.height === frameThumb.height) {
-            diff = diffGray(reference.data, frameThumb.data, reference.width, reference.height);
-            changed = diff.changed;
-          } else {
-            changed = true;
-          }
-        }
         const controls = atspiToGrid(await atspiList(12, true))
           .slice(0, 12)
           .map((c) => ({
@@ -2073,23 +2308,88 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
             window: c.window,
             control: c.control,
           }));
-        const sinceActionMs = liveLastActionAt ? Date.now() - liveLastActionAt : null;
-        const payload: Record<string, unknown> = { changed, sinceActionMs, controls };
-        if (diff) {
-          payload.diff = {
-            mean: Number(diff.mean.toFixed(3)),
-            fraction: Number(diff.fraction.toFixed(4)),
-            box: diff.box,
+        const afterControls: ControlFact[] = controls.map((c) => ({
+          name: c.name,
+          role: c.role,
+          window: c.window,
+          control: c.control,
+        }));
+        const sinceActionMs = liveLastActionAt
+          ? Date.now() - liveLastActionAt
+          : liveLastMutating
+            ? Date.now() - liveLastMutating.at
+            : null;
+        if (liveLastMutating) {
+          liveLastMutating.checked = true;
+        }
+        const evaluation = evaluateCompletion({
+          before: reference,
+          after: frameThumb,
+          beforeControls: liveLastMutating?.controlsBefore ?? undefined,
+          afterControls,
+          sinceActionMs,
+          checkedSinceAction: true,
+          lastAction: liveLastMutating
+            ? { type: liveLastMutating.action.type, ok: liveLastMutating.ok, summary: describeAction(liveLastMutating.action) }
+            : null,
+        });
+        if (liveLastMutating) {
+          liveLastMutating.checkEvidence = {
+            changed: evaluation.changed,
+            added: evaluation.controls.added.length,
+            removed: evaluation.controls.removed.length,
           };
         }
+        const changed = evaluation.changed;
+        const payload: Record<string, unknown> = {
+          changed,
+          sinceActionMs,
+          controls,
+          verdict: evaluation.verdict,
+          facts: evaluation.facts,
+          controlsChanged: { added: evaluation.controls.added, removed: evaluation.controls.removed },
+        };
+        if (evaluation.diff) payload.diff = evaluation.diff;
         if (question) {
           payload.question = question;
-          if (/did .*(?:change|work|update)|did anything change|anything changed|screen changed/i.test(question)) {
+          if (questionIsSimpleDiff(question)) {
             payload.answer = changed ? "yes" : "no";
+          } else {
+            try {
+              const answered = await getDecider().answer(
+                {
+                  name: "completion",
+                  kind: "predicate",
+                  instructions: question,
+                  facts: {
+                    changed,
+                    verdict: evaluation.verdict,
+                    controls: controls.map((c) => c.name).slice(0, 12),
+                    controlsAdded: evaluation.controls.added.length,
+                    controlsRemoved: evaluation.controls.removed.length,
+                    action: liveLastMutating ? describeAction(liveLastMutating.action) : "",
+                    actionFailed: liveLastMutating ? !liveLastMutating.ok : false,
+                    checkedSinceAction: true,
+                  },
+                },
+                liveAbort?.signal,
+              );
+              payload.answer = answered.answer;
+              payload.decider = {
+                backend: answered.backend,
+                confidence: answered.confidence,
+                latencyMs: answered.latencyMs,
+                ...(answered.error ? { error: answered.error } : {}),
+              };
+            } catch {
+              payload.answer = evaluation.changed ? "yes" : "no";
+            }
           }
         }
         output =
           JSON.stringify(payload) +
+          "\nFacts: " +
+          evaluation.facts.join(" ") +
           "\nVerify the claim from these facts and the fresh frame attached. Do not claim success unless changed is true or the visible controls and frame confirm it.";
         freshFrame = frame?.jpeg ?? liveBus?.latest()?.jpeg;
       } else if (handlerName === "task") {
@@ -2097,10 +2397,20 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       } else if (handlerName === "say") {
         const text = String(call.args.text || "");
         if (text) {
-          sendBar({ type: "done", summary: text });
-          liveAgentText = "";
+          const verdict = verifyDoneClaim(liveDoneClaimInput(text));
+          if (verdict.allowed) {
+            sendBar({ type: "done", summary: text });
+            liveAgentText = "";
+            output = verdict.warning ? `Shown with warning: ${verdict.warning}` : "Shown";
+          } else {
+            // Never show an unverified success claim as done; ask the model to
+            // call check first and report the real outcome.
+            output = verdict.result;
+            console.error("[live] say refused (unverified):", JSON.stringify(text.slice(0, 120)));
+          }
+        } else {
+          output = "Shown";
         }
-        output = "Shown";
       } else if (handlerName === "apps") {
         const list = listInstalledApps(String(call.args.query || ""));
         if (!list.length) {
@@ -2329,6 +2639,18 @@ function atspiList(limit = 48, fresh = false, signal?: AbortSignal): Promise<Ats
   );
 }
 
+/** Recent cached control snapshot for before/after diffing; null when unknown. */
+function cachedControlFacts(limit = 12): ControlFact[] | null {
+  const cached = atspiCache.get(`--list:${limit}`);
+  if (!cached || Date.now() - cached.at > ATSPI_CACHE_TTL_MS) return null;
+  return cached.hits.slice(0, limit).map((h) => ({
+    name: h.name,
+    role: h.role,
+    window: h.window,
+    control: h.control,
+  }));
+}
+
 /** Always fresh (never cached): confirms a pinned control in its owning window. */
 async function atspiMatches(
   windowToken: string,
@@ -2387,6 +2709,8 @@ interface AtspiResolution {
   ok: boolean;
   click_x?: number;
   click_y?: number;
+  box?: number[];
+  label?: string;
   window?: string;
   control?: string;
   error?: string;
@@ -2436,7 +2760,15 @@ async function resolveAtspiTarget(action: Action, target: string, signal?: Abort
     currentScreenGeometry(),
   );
   if (!cell) return { ok: false, error: `control "${target}" moved outside the captured frame` };
-  return { ok: true, click_x: cell.click_x, click_y: cell.click_y, window: windowToken, control: controlToken };
+  return {
+    ok: true,
+    click_x: cell.click_x,
+    click_y: cell.click_y,
+    box: cell.box,
+    label: match.name || target,
+    window: windowToken,
+    control: controlToken,
+  };
 }
 
 function atspiToGrid(hits: AtspiHit[]): AtspiGridHit[] {
@@ -2470,13 +2802,17 @@ interface OcrFindResult {
   error?: string;
 }
 
-/** Optional local OCR fallback on the newest live frame; skipped if tesseract is absent. */
-function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFindResult> {
+interface OcrWordsResult {
+  available: boolean;
+  words: OcrWord[];
+  error?: string;
+}
+
+/** Run tesseract TSV on one JPEG frame (optional local fallback only). */
+function ocrWordsOnFrame(frame: Frame, signal?: AbortSignal, timeoutMs = 1500): Promise<OcrWordsResult> {
   const bin = findTesseract();
-  if (!bin) return Promise.resolve({ available: false, hits: [], error: "tesseract not found on PATH" });
-  if (signal?.aborted) return Promise.resolve({ available: true, hits: [], error: "OCR aborted" });
-  const frame = liveBus?.latest();
-  if (!frame) return Promise.resolve({ available: true, hits: [], error: "no live frame" });
+  if (!bin) return Promise.resolve({ available: false, words: [], error: "tesseract not found on PATH" });
+  if (signal?.aborted) return Promise.resolve({ available: true, words: [], error: "OCR aborted" });
   return new Promise((resolve) => {
     let done = false;
     let stdout = "";
@@ -2486,7 +2822,7 @@ function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFin
       if (timer) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     };
-    const finish = (result: OcrFindResult) => {
+    const finish = (result: OcrWordsResult) => {
       if (done) return;
       done = true;
       cleanup();
@@ -2501,32 +2837,58 @@ function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFin
     };
     const onAbort = () => {
       killChild();
-      finish({ available: true, hits: [], error: "OCR aborted" });
+      finish({ available: true, words: [], error: "OCR aborted" });
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"] });
     child = proc;
     timer = setTimeout(() => {
       killChild();
-      finish({ available: true, hits: [], error: "OCR timed out" });
-    }, 1500);
+      finish({ available: true, words: [], error: "OCR timed out" });
+    }, Math.max(100, timeoutMs));
     proc.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
       if (stdout.length > 2_000_000) {
         killChild();
-        finish({ available: true, hits: [], error: "OCR output too large" });
+        finish({ available: true, words: [], error: "OCR output too large" });
       }
     });
-    proc.on("error", () => finish({ available: true, hits: [], error: "OCR failed to start" }));
+    proc.on("error", () => finish({ available: true, words: [], error: "OCR failed to start" }));
     proc.on("close", () => {
       if (done) return;
-      const words = parseTesseractTsv(stdout);
-      const matched = matchOcrWords(words, query, 6);
-      finish({ available: true, hits: ocrWordsToGrid(matched, currentScreenGeometry()) });
+      finish({ available: true, words: parseTesseractTsv(stdout) });
     });
     proc.stdin.on("error", () => {});
     proc.stdin.end(frame.jpeg);
   });
+}
+
+/** Cached OCR words for the newest live frame (short TTL for semantic review). */
+async function ocrWordCache(signal?: AbortSignal, timeoutMs = 900): Promise<OcrWord[]> {
+  const frame = liveBus?.latest();
+  if (!frame) return [];
+  const now = Date.now();
+  if (ocrWordsCache && ocrWordsCache.frameId === frame.id && now - ocrWordsCache.at < 2000) {
+    return ocrWordsCache.words;
+  }
+  const res = await ocrWordsOnFrame(frame, signal, timeoutMs);
+  const words = res.available && !res.error ? res.words : [];
+  if (!res.error) ocrWordsCache = { frameId: frame.id, at: Date.now(), words };
+  return words;
+}
+
+/** Optional local OCR fallback on the newest live frame; skipped if tesseract is absent. */
+async function ocrFindOnLiveFrame(query: string, signal?: AbortSignal): Promise<OcrFindResult> {
+  const bin = findTesseract();
+  if (!bin) return { available: false, hits: [], error: "tesseract not found on PATH" };
+  if (signal?.aborted) return { available: true, hits: [], error: "OCR aborted" };
+  const frame = liveBus?.latest();
+  if (!frame) return { available: true, hits: [], error: "no live frame" };
+  const res = await ocrWordsOnFrame(frame, signal, 1500);
+  if (!res.available) return { available: false, hits: [], error: res.error };
+  if (res.error) return { available: true, hits: [], error: res.error };
+  const matched = matchOcrWords(res.words, query, 6);
+  return { available: true, hits: ocrWordsToGrid(matched, currentScreenGeometry()) };
 }
 
 /** Read /proc entries and detect Chrome/Chromium main browser processes. */
@@ -2754,6 +3116,233 @@ async function enableChromeAccessibility(): Promise<{
   }
 }
 
+function plannerGatewayConfig(): GatewayConfig {
+  return {
+    apiKey: cfg.apiKey,
+    baseURL: cfg.baseURL,
+    model: cfg.model,
+    maxTokens: 512,
+    temperature: 0.1,
+    timeoutMs: 60_000,
+    maxRetries: 0,
+    extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+  };
+}
+
+/** Execute one streamed planner line through the shared live safety path. */
+async function executeStreamingDelegateLine(
+  line: LiveLine,
+  raw: string,
+  signal: AbortSignal,
+  taskText: string,
+  history: ActionRecord[],
+): Promise<StreamingPlannerLineResult> {
+  if (line.kind === "say") {
+    if (!line.text.trim()) return { ok: true, note: "say: (empty)" };
+    const verdict = verifyDoneClaim(liveDoneClaimInput(line.text));
+    if (!verdict.allowed) return { ok: false, note: verdict.result };
+    sendBar({ type: "done", summary: line.text });
+    return { ok: true, note: `say: ${line.text}${verdict.warning ? ` (${verdict.warning})` : ""}` };
+  }
+  if (line.kind === "note") return { ok: true, note: line.text };
+  if (line.kind === "wait") {
+    await abortableLiveWait(line.ms, signal);
+    return { ok: true, note: `wait ${line.ms}ms` };
+  }
+  if (line.kind === "done") return { ok: true, note: `done: ${line.summary}` };
+  const action = line.action;
+  const mutating = isMutatingAction(action.type);
+  const beforeJpeg = liveBus?.latest()?.jpeg ?? null;
+  const started = Date.now();
+  if (mutating) {
+    liveLastActionBeforeJpeg = beforeJpeg;
+    liveLastActionBeforeThumb = beforeJpeg ? grayThumb(beforeJpeg) : null;
+    liveLastMutating = {
+      at: started,
+      action,
+      ok: true,
+      changed: false,
+      checked: false,
+      controlsBefore: cachedControlFacts(12),
+    };
+  }
+  const output = await executeLiveLines([raw], signal, taskText, undefined, history);
+  const failed = /: failed\b/.test(output);
+  const deniedOrRejected = /Denied by user|Skipped .*bar|not verified|^Rejected\b|No screen-control session is open/i.test(
+    output,
+  );
+  const ok = !failed && !deniedOrRejected;
+  let changed = false;
+  if (mutating && ok && !signal.aborted) {
+    const backend = liveBackend;
+    if (backend) {
+      const launchesWindow = action.type === "launch";
+      const settled = await waitForSettledFrame(
+        beforeJpeg ?? undefined,
+        backend,
+        launchesWindow
+          ? { minMs: 150, settleMs: 320, timeoutMs: 2800 }
+          : { minMs: 100, settleMs: 160, timeoutMs: 600 },
+        signal,
+      );
+      changed = settled.changed;
+    } else {
+      await abortableLiveWait(150, signal);
+      const afterJpeg = liveBus?.latest()?.jpeg ?? null;
+      changed = Boolean(
+        beforeJpeg &&
+          afterJpeg &&
+          thumbChanged(beforeJpeg ? grayThumb(beforeJpeg) : null, grayThumb(afterJpeg)),
+      );
+    }
+  }
+  if (mutating && liveLastMutating) {
+    const lastRecord = history[history.length - 1];
+    if (lastRecord) liveLastMutating.action = lastRecord.action;
+    liveLastMutating.at = Date.now();
+    liveLastMutating.ok = ok && !signal.aborted;
+    liveLastMutating.changed = changed;
+    liveLastMutating.checked = false;
+    liveLastMutating.checkEvidence = undefined;
+  }
+  if (ok) liveLastActionAt = Date.now();
+  const latestJpeg = liveBus?.latest()?.jpeg;
+  if (latestJpeg) liveLastActThumb = grayThumb(latestJpeg);
+  const status = ok ? (changed ? "ok, screen changed" : "ok, no visible change") : "failed or denied";
+  console.error(`[live] delegate line ${raw.slice(0, 120)} -> ${status}`);
+  return { ok, changed, note: `${raw} -> ${output}` };
+}
+
+interface StreamingDelegateResult {
+  state: "done" | "stopped" | "failed";
+  summary: string;
+  executed: number;
+  /** True when the planner failed before any executable action, so the legacy loop may run. */
+  fallback: boolean;
+}
+
+/** Streaming background planner: dispatch lines as they arrive, re-plan on stale or verified-done refusal. */
+async function runStreamingDelegate(taskText: string, abort: AbortController): Promise<StreamingDelegateResult> {
+  const modelCfg = plannerGatewayConfig();
+  const history: string[] = [];
+  const records: ActionRecord[] = [];
+  const maxRounds = 8;
+  const maxLinesPerRound = 6;
+  let executedTotal = 0;
+  let noProgressRounds = 0;
+  let lastStatus = "none";
+  for (let round = 1; round <= maxRounds; round += 1) {
+    if (abort.signal.aborted) {
+      return { state: "stopped", summary: "Stopped by user.", executed: executedTotal, fallback: false };
+    }
+    const frame = liveBus?.latest() ?? null;
+    const stream = streamPlannerLines(modelCfg, {
+      task: taskText,
+      frame,
+      history: history.slice(),
+      step: round,
+      signal: abort.signal,
+    });
+    const plan: StreamingPlanResult = await dispatchStreamingPlan(stream, {
+      frameThumb: () => {
+        const f = liveBus?.latest();
+        return f ? grayThumb(f.jpeg) : null;
+      },
+      signal: abort.signal,
+      maxLines: maxLinesPerRound,
+      execute: (line, raw) => executeStreamingDelegateLine(line, raw, abort.signal, taskText, records),
+      onStale: (line, diff) => {
+        const detail = diff ? ` (mean ${diff.mean.toFixed(2)}, changed ${(diff.fraction * 100).toFixed(1)}%)` : "";
+        history.push(
+          `Stale plan: the screen changed significantly before "${line.slice(0, 100)}"${detail}; re-plan from the fresh screenshot.`,
+        );
+        console.error(
+          "[live] delegate stale plan:",
+          line.slice(0, 120),
+          diff ? `mean=${diff.mean.toFixed(2)} fraction=${diff.fraction.toFixed(3)}` : "",
+        );
+      },
+    });
+    lastStatus = plan.status;
+    executedTotal += plan.executed;
+    for (const note of plan.notes) history.push(note.slice(0, 300));
+    if (plan.executed > 0) noProgressRounds = 0;
+    else noProgressRounds += 1;
+    if (plan.status === "aborted" || abort.signal.aborted) {
+      return { state: "stopped", summary: "Stopped by user.", executed: executedTotal, fallback: false };
+    }
+    if (plan.status === "done") {
+      const summary = (plan.doneSummary || "Task complete.").trim().slice(0, 500);
+      const verdict = verifyDoneClaim(liveDoneClaimInput(summary));
+      if (verdict.allowed) {
+        sendBar({ type: "done", summary });
+        return { state: "done", summary, executed: executedTotal, fallback: false };
+      }
+      history.push(`Done refused: ${verdict.result}`);
+      console.error("[live] delegate done refused:", summary.slice(0, 120));
+      continue;
+    }
+    if (plan.status === "error") {
+      const message = plan.error || "stream planner error";
+      if (executedTotal === 0) {
+        return {
+          state: "failed",
+          summary: `stream planner failed before any action: ${message}`,
+          executed: 0,
+          fallback: true,
+        };
+      }
+      return {
+        state: "failed",
+        summary: `stream planner failed after ${executedTotal} action(s): ${message}`,
+        executed: executedTotal,
+        fallback: false,
+      };
+    }
+    if (plan.status === "stale") {
+      if (noProgressRounds >= 3) {
+        return {
+          state: "failed",
+          summary: `Stopped after ${noProgressRounds} rounds with the screen changing or no commands.`,
+          executed: executedTotal,
+          fallback: false,
+        };
+      }
+      continue;
+    }
+    if (plan.status === "max_lines") {
+      history.push(`Round limit reached after ${plan.executed} action(s); inspect the fresh screenshot and continue.`);
+      continue;
+    }
+    if (plan.status === "ended") {
+      if (plan.executed === 0) {
+        if (noProgressRounds >= 3) {
+          return {
+            state: "failed",
+            summary: "The planner stream ended without commands or a done line.",
+            executed: executedTotal,
+            fallback: false,
+          };
+        }
+        history.push(
+          "The stream ended without a command or done line. Re-inspect the screenshot; output executable command lines, or done with a short factual summary.",
+        );
+      } else {
+        history.push(
+          "The stream ended before a done line. Inspect the fresh screenshot and continue, or call done once the outcome is verified.",
+        );
+      }
+      continue;
+    }
+  }
+  return {
+    state: "failed",
+    summary: `Planner used all ${maxRounds} rounds without a verified done (last status: ${lastStatus}).`,
+    executed: executedTotal,
+    fallback: false,
+  };
+}
+
 /**
  * Freefall-style background delegation: the realtime model keeps the
  * conversation while the DeepSeek Flash planner runs a longer multi-step job
@@ -2793,50 +3382,68 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
     let state = "done";
     let summary = "";
     try {
-      const actor = new DeepSeekActor({
-        apiKey: cfg.apiKey,
-        baseURL: cfg.baseURL,
-        model: cfg.model,
-        maxTokens: 512,
-        temperature: 0.1,
-        timeoutMs: 60_000,
-        maxRetries: 2,
-        extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
-      });
-      const blockedLaunch = async (): Promise<ExecResult> => ({
-        ok: false,
-        error:
-          "background launch is disabled. Open things visibly with the cursor: click the address bar or dock/launcher icon, type, and press Return.",
-      });
-      const cursorExecutor = new Proxy(executor, {
-        get(target, prop, receiver) {
-          if (prop === "launch") return blockedLaunch;
-          const value = Reflect.get(target, prop, receiver);
-          return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        },
-      });
-      const session = new AgentSession({
-        actor,
-        executor: cursorExecutor,
-        frames: bus,
-        confirm: cfg.confirm,
-        localCommands: true,
-        coordinateReview: freshCoordinateReviewBoxes,
-        ui: {
-          status: () => {},
-          confirm: async (question, signal) => requestConfirmation(question, signal),
-        },
-        onEvent: (type, data) => {
-          if (type === "action.executed") liveLastActionAt = Date.now();
-          if (type === "action.executed" || type === "model.decision") {
-            console.error("[live] delegate", type, JSON.stringify(data).slice(0, 160));
-          }
-        },
-      });
-      liveDelegateSession = session;
-      const res = await session.run(taskText, abort.signal);
-      summary = res.reason || res.decision;
-      state = res.ok ? "done" : res.decision === "stopped" ? "stopped" : "failed";
+      let handledByStream = false;
+      if (cfg.streamPlanner) {
+        const streamed = await runStreamingDelegate(taskText, abort);
+        if (!streamed.fallback) {
+          state = streamed.state;
+          summary = streamed.summary;
+          handledByStream = true;
+        } else {
+          console.error("[live] delegate stream planner fallback:", streamed.summary.slice(0, 200));
+        }
+      }
+      if (!handledByStream) {
+        const actor = new DeepSeekActor({
+          apiKey: cfg.apiKey,
+          baseURL: cfg.baseURL,
+          model: cfg.model,
+          maxTokens: 512,
+          temperature: 0.1,
+          timeoutMs: 60_000,
+          maxRetries: 2,
+          extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+        });
+        const blockedLaunch = async (): Promise<ExecResult> => ({
+          ok: false,
+          error:
+            "background launch is disabled. Open things visibly with the cursor: click the address bar or dock/launcher icon, type, and press Return.",
+        });
+        const cursorExecutor = new Proxy(executor, {
+          get(target, prop, receiver) {
+            if (prop === "launch") return blockedLaunch;
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+          },
+        });
+        const session = new AgentSession({
+          actor,
+          executor: cursorExecutor,
+          frames: bus,
+          confirm: cfg.confirm,
+          localCommands: true,
+          coordinateReview: freshCoordinateReviewBoxes,
+          decider: getDecider(),
+          semanticContext: (action) => ({ label: action.target || undefined }),
+          ui: {
+            status: () => {},
+            confirm: async (question, signal, meta) => {
+              const preview = meta?.preview ?? (meta?.action ? approvalPreviewForAction(meta.action) : null);
+              return requestConfirmation(question, signal, preview);
+            },
+          },
+          onEvent: (type, data) => {
+            if (type === "action.executed") liveLastActionAt = Date.now();
+            if (type === "action.executed" || type === "model.decision") {
+              console.error("[live] delegate", type, JSON.stringify(data).slice(0, 160));
+            }
+          },
+        });
+        liveDelegateSession = session;
+        const res = await session.run(taskText, abort.signal);
+        summary = res.reason || res.decision;
+        state = res.ok ? "done" : res.decision === "stopped" ? "stopped" : "failed";
+      }
     } catch (err) {
       summary = err instanceof Error ? err.message : String(err);
       state = "failed";
@@ -2924,8 +3531,19 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
         liveAgentText = "";
         console.error("[live] agent reply:", JSON.stringify(text));
         if (text) {
-          rememberLive("agent", text);
-          sendBar({ type: "done", summary: text });
+          const verdict = verifyDoneClaim(liveDoneClaimInput(text));
+          if (verdict.allowed) {
+            rememberLive("agent", text);
+            sendBar({ type: "done", summary: text });
+            if (verdict.warning) {
+              sendBar({ type: "notice", message: verdict.warning });
+              deliverLiveNote(verdict.warning);
+            }
+          } else {
+            console.error("[live] agent reply refused (unverified):", JSON.stringify(text.slice(0, 120)));
+            sendBar({ type: "notice", message: verdict.result });
+            deliverLiveNote(verdict.result);
+          }
         }
       }
       break;
@@ -3227,6 +3845,8 @@ function cleanupLive(): void {
   liveLastActionBeforeThumb = null;
   liveLastActionBeforeJpeg = null;
   liveModelFrameThumb = null;
+  liveLastMutating = null;
+  ocrWordsCache = null;
   liveLastFrameSentAt = 0;
   liveLastActionAt = 0;
   liveLastToolResultAt = 0;
@@ -3861,6 +4481,7 @@ function registerIpc(): void {
     cfg.liveProvider = nextLive;
     cfg.liveConfigured = nextLive !== "none";
     refreshDerivedConfig();
+    deciderInstance = null;
     if (typeof patch.glassLevel === "number" && Number.isFinite(patch.glassLevel)) {
       cfg.glassLevel = Math.max(0, Math.min(100, Math.round(patch.glassLevel)));
       settings.glassLevel = cfg.glassLevel;

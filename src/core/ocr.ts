@@ -175,6 +175,41 @@ export function matchOcrWords(words: OcrWord[], query: string, limit = 6): Array
   return scored.slice(0, limit);
 }
 
+/**
+ * Find the OCR line label nearest a normalized point (0..1000 grid), used to
+ * give semantic risk review a label when AT-SPI exposes no control there.
+ */
+export function ocrLabelAt(
+  words: OcrWord[],
+  nx: number,
+  ny: number,
+  geom: { width: number; height: number; offsetX: number; offsetY: number },
+  radius = 28,
+): { text: string; box: number[]; distance: number } | null {
+  if (!words.length || geom.width <= 0 || geom.height <= 0) return null;
+  const lines = groupOcrLines(words);
+  let best: { text: string; box: number[]; distance: number } | null = null;
+  for (const line of lines) {
+    const text = line.text.replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const box = [
+      ((line.x - geom.offsetX) / geom.width) * 1000,
+      ((line.y - geom.offsetY) / geom.height) * 1000,
+      ((line.x - geom.offsetX + line.width) / geom.width) * 1000,
+      ((line.y - geom.offsetY + line.height) / geom.height) * 1000,
+    ];
+    const clamped = box.map((v) => Math.max(0, Math.min(1000, v)));
+    const dx = nx < clamped[0] ? clamped[0] - nx : nx > clamped[2] ? nx - clamped[2] : 0;
+    const dy = ny < clamped[1] ? clamped[1] - ny : ny > clamped[3] ? ny - clamped[3] : 0;
+    const distance = Math.hypot(dx, dy);
+    if (distance > radius) continue;
+    if (!best || distance < best.distance) {
+      best = { text: text.slice(0, 80), box: clamped.map((v) => Math.round(v)), distance };
+    }
+  }
+  return best;
+}
+
 function clampGrid(v: number): number {
   return Math.max(0, Math.min(1000, Math.round(v * 1000)));
 }

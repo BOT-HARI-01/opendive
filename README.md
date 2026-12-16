@@ -119,7 +119,8 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Stop controls:** use the island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop` (`opendive stop` via `SIGUSR1`), or the tray menu's Stop session. Pending confirmation requests resolve as denied on stop, and held pointer buttons or modifiers are released in `finally` blocks. Pressing Esc twice to hide the bar is not implemented.
 - **Voice controls:** `Ctrl+Shift+M` pauses or resumes listening (pausing ends the live session and stops the mic stream). `Ctrl+Shift+Space` focuses the island.
 - **Cursor-only policy:** live and delegated runs never open apps or URLs in the background. `launch` actions are rejected and the model must click the dock, launcher, or browser address bar and act visibly through the cursor and keyboard. Clicks on the Opendive bar itself are rejected.
-- **Action verification:** changed-pixel comparison rejects stale targets whose region changed since the frame the model saw, skips a third identical batch on an unchanged screen, waits for the screen to settle after actions, and returns a fresh frame with each tool result. The live `check(question?)` tool compares the newest frame with the frame before the last action and returns facts (`changed`, `sinceActionMs`, visible accessible controls) the model must verify before claiming success.
+- **Action verification:** changed-pixel comparison rejects stale targets whose region changed since the frame the model saw, skips a third identical batch on an unchanged screen, waits for the screen to settle after actions, and returns a fresh frame with each tool result. The live `check(question?)` tool compares the newest frame with the frame before the last action and returns facts (changed pixels, elapsed time, accessible-control changes, and visible controls). A done verifier refuses unverified success claims until `check` or screen evidence confirms them.
+- **Approval preview and semantic risk:** confirmation cards show a compact crop of the latest frame around the target point or box with a highlight and control label. Deterministic policy now inspects accessible control labels, action targets, and OCR labels when the point is not on a known accessible control, plus always-dangerous key chords. An optional typed decider handles ambiguous labelled clicks after typing and non-simple `check` questions without touching the audio hot path.
 - **Portal consent:** screen capture and input require the GNOME portal grant. Restore tokens are saved only for pointer and keyboard grants with mode `0600`.
 - **Same-user boundary:** Opendive runs with your user privileges; policy is enforced in-process, not by an OS sandbox.
 
@@ -131,7 +132,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Pixel-aware frame streaming:** grayscale thumbnails detect real screen changes and ignore cursor-sized noise. Uploads are paced at up to the provider limit (about 1 fps while active, slower when idle) with an idle keepalive.
 - **Echo cancellation and audio gate:** on Linux, a transient PulseAudio/PipeWire `module-echo-cancel` source pairs the default microphone and speaker; a local `LiveAudioGate` forwards only audio around speech.
 - **Local Whisper speech-to-text** through a loopback `whisper-server` with speculative early transcription during the trailing silence pause (discarded if speech resumes), DeepSeek ASR and NVIDIA NIM Omni fallbacks, plus ffmpeg 16 kHz capture and adaptive VAD.
-- **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` hands a long multi-step job to the DeepSeek/NIM planner while the conversation stays live. The delegate owns the acting turn and receives a note when it finishes.
+- **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` hands a long multi-step job to the DeepSeek/NIM planner while the conversation stays live. With `OPENDIVE_STREAM_PLANNER` on (default for DeepSeek), it streams command lines and dispatches each line as it arrives, re-plans on external screen changes, verifies done claims, and falls back to the step loop if the stream fails before any action. The delegate owns the acting turn and receives a note when it finishes.
 - **Visible control:** a lime beacon cursor with glide, click ripples, labels, and numbered AT-SPI badges; clicks on the bar are blocked; the cursor-only policy prevents hidden background launches.
 - **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields, provider and model pickers, microphone source, glass level, today's session log, and a rolling 24-hour local history file.
 - **In-app updates in packaged builds:** check GitHub Releases from Settings, download in place, and install on restart while keeping keys, preferences, and history. Source runs report updates as unsupported.
@@ -261,6 +262,11 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM base URL |
 | `OPENDIVE_NIM_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | NVIDIA NIM actor model |
 | `OPENDIVE_CONFIRM` | `1` | Set to `0` only for tests |
+| `OPENDIVE_DECIDER` | `local` | Optional decider: `local`, `structured`, `jev`, `openrouter-jev` |
+| `OPENDIVE_DECIDER_TIMEOUT_MS` | `1500` | Decider request timeout (50 to 10000 ms) |
+| `TYPESAFE_API_KEY` | none | TypeSafe key for the `jev` decider |
+| `TYPESAFE_BASE_URL` | `https://api.typesafe.ai/v1` | TypeSafe System One base URL |
+| `OPENDIVE_STREAM_PLANNER` | on for DeepSeek, off otherwise | Stream line-by-line background planning |
 | `OPENDIVE_DEBUG` | `0` | Echo UI events to stderr |
 
 See [docs/providers.md](./docs/providers.md) for every provider variable, custom endpoint setup, and local config files.
@@ -293,7 +299,7 @@ Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are e
 No for the core app. Optional Linux AT-SPI lookup (`find` and `show_numbers`) uses `python3` with PyGObject and the Atspi typelib when available and falls back to visual frames otherwise.
 
 **What data leaves my computer?**
-Only requests to the provider you configure: gated microphone audio and changed screen frames for the live provider, screenshots and task text for the legacy planner or background delegate, and one WAV clip for DeepSeek/NIM ASR. See [SECURITY.md](./SECURITY.md).
+Only requests to the provider you configure: gated microphone audio and changed screen frames for the live provider, screenshots and task text for the legacy planner or background delegate, one WAV clip for DeepSeek/NIM ASR, and short decider questions with control labels or check facts when you enable `OPENDIVE_DECIDER` beyond `local`. See [SECURITY.md](./SECURITY.md).
 
 **How do I stop it?**
 Use the island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop`, or the tray's Stop session. Pressing Esc twice is not implemented. Pausing voice with `Ctrl+Shift+M` ends the live session and stops the mic stream.
@@ -363,7 +369,7 @@ opendive/
     platform/               # portal.ts, capture.ts, keys.ts, injector.ts, native.ts
     voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM), index.ts
     electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings)
-  test/                     # core.test.ts, model.test.ts, voice.test.ts
+  test/                     # core.test.ts, model.test.ts, voice.test.ts, targeting.test.ts, atspiBridge.test.ts, liveLocal.test.ts, phase2.test.ts
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
   scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs
   site/                     # landing page, Skydive alternative page, download resolver
@@ -378,7 +384,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - Strict TypeScript build and unit tests cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, and renderer syntax.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel.
 - macOS and Windows native bridges and installers remain experimental and unsigned; `desktopCapturer` and native helpers have not been validated on real hardware here.
-- Live confirmation and stale-target checks are deterministic heuristics; there is no semantic risk classifier yet.
+- Live confirmation uses deterministic policy, semantic control-label checks, dangerous key chords, and coordinate review, with an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
 - The confirmation gate can over-block or miss novel risky actions. Review consequential screens before approving.
 - Spoken agent replies (TTS) are not implemented yet; `say` and `done` appear as bar text and history.
 - Esc twice to hide the bar is not implemented.

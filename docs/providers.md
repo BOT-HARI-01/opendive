@@ -32,7 +32,8 @@ Notes:
 
 - Gemini Live expects 16 kHz mono PCM16 audio. OpenAI and OpenRouter expect 24 kHz; Opendive resamples 16 kHz microphone capture before sending.
 - A live session streams only audio around speech (local speech gate) and only frames whose pixels changed meaningfully (downscaled grayscale change check). Idle sessions send a keepalive frame about once a minute.
-- Live tools: `act(lines)`, `apps(query)`, `show_numbers()`, `find(target)`, `check(question?)`, `task(op, text)`, and `say(text)`. `check` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts. OpenRouter's tool named `desktop` is treated as `act`.
+- Live tools: `act(lines)`, `apps(query)`, `show_numbers()`, `find(target)`, `check(question?)`, `task(op, text)`, and `say(text)`. `check` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts plus a verdict and accessible-control diff. OpenRouter's tool named `desktop` is treated as `act`.
+- Approval cards include a compact crop preview of the target and its label. Semantic label checks and dangerous key chords require review, and the done verifier refuses unverified success claims from `say` and `done` until `check` or screen evidence confirms them.
 - Gemini Live supports session resumption handles for reconnects. Repeated tool calls after a reconnect are answered from cache instead of being executed twice.
 - Live sessions require a live key. Without one, the Electron app falls back to local voice + the legacy planner loop if a speech-to-text provider is configured.
 
@@ -76,6 +77,7 @@ The legacy `AgentSession` handles CLI runs, virtual dry runs, environments witho
 | `OPENDIVE_API_KEY` | none | Generic actor key for the `openrouter`, `ollama`, and `compatible` actor slots. |
 | `OPENDIVE_BASE_URL` | provider-specific | Generic actor base URL override for `openrouter`, `ollama`, `compatible`, and the DeepSeek slot. |
 | `NVIDIA_VERIFIER_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Config value for the optional NIM verifier slot. |
+| `OPENDIVE_STREAM_PLANNER` | on for `deepseek`, off otherwise | Set to `1` or `0` to force streaming line planning for the background delegate. |
 
 Actor slot details:
 
@@ -88,6 +90,26 @@ Actor slot details:
 | `compatible` | requires `OPENDIVE_BASE_URL` | `OPENDIVE_MODEL` or `gpt-4o-mini` | `OPENDIVE_API_KEY`; for loopback URLs it defaults to `not-needed` |
 
 CLI `run` also accepts `--model mock|auto|deepseek|nim|openrouter|ollama|compatible` and `--provider deepseek|nim|openrouter|ollama|compatible` to override the provider for one run.
+
+When `OPENDIVE_STREAM_PLANNER` is active, the live `task(op="delegate")` background planner streams plain command lines from the same actor gateway and dispatches them as each line arrives, up to 6 lines per round and 8 rounds. After every own action it rebases the frame baseline, drops the remaining queue when an external screen change is detected, feeds outcomes into the next round, verifies `done` claims, and re-plans after a refused claim. If the stream errors before any action executes, the delegate falls back to the legacy `AgentSession` loop. The acting-turn lock is held across either path.
+
+## Typed decider
+
+The approval and verification layer uses a typed decider for ambiguous cases only: labelled clicks on commit-like controls shortly after typing, and non-simple `check(question)` queries. It never runs on the microphone or live audio hot path, and deterministic policy and coordinate review still run first.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENDIVE_DECIDER` | `local` | `local`, `structured`, `jev`, or `openrouter-jev`. Unknown values use `local`. |
+| `OPENDIVE_DECIDER_TIMEOUT_MS` | `1500` | Per-request decider timeout in milliseconds (50 to 10000). |
+| `TYPESAFE_API_KEY` | none | TypeSafe key for `jev` System One decisions. |
+| `TYPESAFE_BASE_URL` | `https://api.typesafe.ai/v1` | Base URL for `jev`; requests post to `<base>/systemone`. |
+| `OPENROUTER_API_KEY` | none | Key for `openrouter-jev`, which calls OpenRouter chat completions with model `typesafe/jev-1.14`. |
+
+- `local`: offline heuristic rules, no network, sub-millisecond answers.
+- `structured`: asks the configured actor gateway (`OPENDIVE_PROVIDER`, its key, `OPENDIVE_BASE_URL`, and `OPENDIVE_MODEL`) for strict JSON at `/chat/completions`. If the actor gateway is not configured, it uses `local`.
+- `jev`: posts the question to TypeSafe System One at `/systemone` with `TYPESAFE_API_KEY`. Without a key, no network request is sent.
+- `openrouter-jev`: calls `https://openrouter.ai/api/v1/chat/completions` with `OPENROUTER_API_KEY` and model `typesafe/jev-1.14`. Without a key, no network request is sent.
+- Any backend error, timeout, or malformed response falls back to the local heuristic and reports the backend as `fallback:local` with a short error. Unconfigured backends never call the network.
 
 ### Custom OpenAI-compatible endpoint or Ollama
 
@@ -152,6 +174,7 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 
 - **Live provider:** gated microphone PCM around speech plus changed screen JPEG frames while the live session is active. The configured provider also sees tool calls and results. See [SECURITY.md](../SECURITY.md).
 - **Legacy actor / background planner:** the task text, recent action history, and a screenshot per step to the DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, or compatible endpoint you configured. The live delegate uses the same shared live frames and executor.
+- **Optional decider:** only when `OPENDIVE_DECIDER` is set to a non-local backend, short classification questions with facts such as control labels, screen-change verdicts, or accessible control names go to the configured structured, TypeSafe, or OpenRouter Jev endpoint. `local` makes no network request.
 - **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.
 - **Local Whisper:** no network request; audio stays on the machine.
 - **Updater:** packaged builds may check GitHub Releases through `electron-updater`. No other telemetry or hosted backend is used.
