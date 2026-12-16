@@ -113,17 +113,12 @@
 
         <section class="card" style="--i: 5">
           <div class="card-head">
-            <h2>Setup guide</h2>
-            <span class="hint">providers, permissions, Chrome</span>
+            <h2>Permissions and environment</h2>
+            <span class="chip off" id="permChip">Checking...</span>
           </div>
-          <div class="update-row">
-            <div>
-              <div class="toggle-title">Permissions and environment</div>
-              <div class="toggle-sub">Re-check desktop tools, dependencies, Chrome accessibility, and system packages.</div>
-            </div>
-            <div class="update-actions">
-              <button id="openOnboarding" class="btn primary" type="button">Open permissions and environment</button>
-            </div>
+          <div class="checks" id="permChecks"></div>
+          <div class="checks-actions">
+            <button id="permRefresh" class="btn subtle" type="button">Refresh checks</button>
           </div>
         </section>
 

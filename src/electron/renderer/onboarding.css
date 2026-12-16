@@ -368,3 +368,18 @@ body.checks-only .check-row:last-child {
 body.checks-only .onboarding-actions {
   display: none !important;
 }
+
+/* Settings window: flat checks inside the single Permissions card */
+#permChecks {
+  gap: 0;
+}
+#permChecks .check-row {
+  border: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 2px;
+}
+#permChecks .check-row:last-child {
+  border-bottom: none;
+}

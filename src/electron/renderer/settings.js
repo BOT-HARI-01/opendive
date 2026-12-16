@@ -43,6 +43,9 @@
     settingsPresetDesc: $("settingsPresetDesc"),
     settingsPresetError: $("settingsPresetError"),
     applyPreset: $("applyPreset"),
+    permChecks: $("permChecks"),
+    permChip: $("permChip"),
+    permRefresh: $("permRefresh"),
   };
 
   let alwaysListen = false;
@@ -440,6 +443,136 @@
     }
   }
 
+  const ICONS = {
+    copy: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="9" y="9" width="10" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 5H7a2 2 0 0 0-2 2v9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    check: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    install: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+
+  function renderPermChecks(data) {
+    if (!el.permChecks) return;
+    const checks = data?.checks || [];
+    if (el.permChip) {
+      el.permChip.textContent = data?.summary?.label || "Checks complete";
+      el.permChip.classList.toggle("off", !data?.summary?.ready);
+    }
+    el.permChecks.replaceChildren();
+    for (const check of checks) {
+      const row = document.createElement("div");
+      row.className = "check-row " + check.status;
+      const dot = document.createElement("span");
+      dot.className = "check-dot";
+      const body = document.createElement("div");
+      body.className = "check-body";
+      const head = document.createElement("div");
+      head.className = "check-head";
+      const label = document.createElement("span");
+      label.textContent = check.label;
+      const status = document.createElement("span");
+      status.className = "check-status";
+      status.textContent = check.status;
+      head.appendChild(label);
+      head.appendChild(status);
+      const detail = document.createElement("div");
+      detail.className = "check-detail";
+      detail.textContent = check.detail;
+      body.appendChild(head);
+      body.appendChild(detail);
+      if (check.status !== "ok" && check.install && check.install.command) {
+        const actions = document.createElement("div");
+        actions.className = "check-actions";
+        const note = document.createElement("span");
+        note.className = "install-note";
+        note.textContent = `Install for this system (${check.install.label}): `;
+        actions.appendChild(note);
+        const cmd = document.createElement("code");
+        cmd.className = "install-cmd";
+        cmd.textContent = check.install.command;
+        actions.appendChild(cmd);
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn ghost small icon-only";
+        copyBtn.title = "Copy install command";
+        copyBtn.setAttribute("aria-label", "Copy install command");
+        copyBtn.innerHTML = ICONS.copy;
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await window.opendive.copyText(check.install.command);
+            copyBtn.innerHTML = ICONS.check;
+            copyBtn.title = "Copied";
+            setTimeout(() => {
+              copyBtn.innerHTML = ICONS.copy;
+              copyBtn.title = "Copy install command";
+            }, 1500);
+          } catch {
+            showNote("Could not copy to clipboard");
+          }
+        });
+        actions.appendChild(copyBtn);
+        if (check.install.canAutoInstall) {
+          const installBtn = document.createElement("button");
+          installBtn.type = "button";
+          installBtn.className = "btn small icon-only";
+          installBtn.title = `Install with ${check.install.label}`;
+          installBtn.setAttribute("aria-label", `Install with ${check.install.label}`);
+          installBtn.innerHTML = ICONS.install;
+          installBtn.addEventListener("click", async () => {
+            if (installBtn.disabled) return;
+            installBtn.disabled = true;
+            copyBtn.disabled = true;
+            installBtn.textContent = "...";
+            try {
+              const res = await window.opendive.installDependency(check.id);
+              if (res && res.ok) {
+                showNote(`${check.label} installed.`);
+                if (res.checks) renderPermChecks({ checks: res.checks, summary: res.summary });
+                else await loadPermChecks();
+                return;
+              }
+              showNote((res && res.error) || "Install did not complete.");
+              if (res && res.command) {
+                try {
+                  await window.opendive.copyText(res.command);
+                } catch {
+                  /* ignore */
+                }
+              }
+            } catch (err) {
+              showNote(err instanceof Error ? err.message : "Install did not complete.");
+            } finally {
+              installBtn.disabled = false;
+              copyBtn.disabled = false;
+              installBtn.innerHTML = ICONS.install;
+            }
+          });
+          actions.appendChild(installBtn);
+        }
+        body.appendChild(actions);
+      }
+      row.appendChild(dot);
+      row.appendChild(body);
+      el.permChecks.appendChild(row);
+    }
+  }
+
+  async function loadPermChecks() {
+    if (!el.permChecks) return;
+    if (el.permRefresh) {
+      el.permRefresh.disabled = true;
+      el.permRefresh.textContent = "Checking...";
+    }
+    try {
+      renderPermChecks(await window.opendive.onboardingChecks());
+    } catch {
+      if (el.permChip) el.permChip.textContent = "Checks unavailable";
+    } finally {
+      if (el.permRefresh) {
+        el.permRefresh.disabled = false;
+        el.permRefresh.textContent = "Refresh checks";
+      }
+    }
+  }
+
   function applyState(s) {
     if (!s) return;
     currentSettings = s;
@@ -607,9 +740,7 @@
     alwaysListen = !alwaysListen;
     el.alwaysListen.setAttribute("aria-checked", alwaysListen ? "true" : "false");
   });
-  el.openOnboarding?.addEventListener("click", () => {
-    window.opendive.openOnboarding("checks").catch(() => {});
-  });
+  el.permRefresh?.addEventListener("click", () => void loadPermChecks());
   el.applyPreset?.addEventListener("click", () => void applySettingsPreset());
   el.chromeA11yEnable?.addEventListener("click", async () => {
     if (!el.chromeA11yEnable || el.chromeA11yEnable.disabled) return;
@@ -652,6 +783,7 @@
     });
   }
   void refresh();
+  void loadPermChecks();
   void window.opendive
     .updateState()
     .then((u) => applyUpdateState(u))
