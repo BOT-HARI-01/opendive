@@ -26,7 +26,7 @@ export interface FocusedSnapshot {
   available: boolean;
   focused: SensitiveFieldInfo | null;
   /** Password-like controls visible in the active window, focused or not. */
-  sensitiveFields?: SensitiveFieldInfo[];
+  sensitiveFields: SensitiveFieldInfo[];
 }
 
 export interface FrameGeometry {
@@ -94,8 +94,8 @@ function geometryUsable(geometry: FrameGeometry): boolean {
  * Scale a screen-pixel box into frame pixels and clamp it to the frame.
  * Returns null when the box is invalid or lies completely outside the frame.
  */
-export function scaleFieldBox(box: number[], geometry: FrameGeometry): RedactionRect | null {
-  if (!validBox(box) || !geometryUsable(geometry)) return null;
+export function scaleFieldBox(box: number[] | null | undefined, geometry: FrameGeometry): RedactionRect | null {
+  if (box == null || !validBox(box) || !geometryUsable(geometry)) return null;
   const offsetX = geometry.offsetX ?? 0;
   const offsetY = geometry.offsetY ?? 0;
   const sx = geometry.frameWidth / geometry.screenWidth;
@@ -104,8 +104,8 @@ export function scaleFieldBox(box: number[], geometry: FrameGeometry): Redaction
   const y1 = (box[1] - offsetY) * sy;
   const x2 = (box[0] + box[2] - offsetX) * sx;
   const y2 = (box[1] + box[3] - offsetY) * sy;
-  const left = Math.max(0, Math.floor(Math.min(x1, x2)));
-  const top = Math.max(0, Math.floor(Math.min(y1, y2)));
+  const left = Math.max(0, Math.ceil(Math.min(x1, x2)));
+  const top = Math.max(0, Math.ceil(Math.min(y1, y2)));
   const right = Math.min(geometry.frameWidth, Math.ceil(Math.max(x1, x2)));
   const bottom = Math.min(geometry.frameHeight, Math.ceil(Math.max(y1, y2)));
   const width = right - left;

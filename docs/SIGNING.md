@@ -12,7 +12,7 @@ For a `v*` tag, `.github/workflows/release.yml` builds Linux x64, macOS arm64, m
 - `SHA256SUMS.sigstore.json`, a keyless Sigstore bundle for the checksum manifest,
 - GitHub build provenance attestations for every platform and for `SHA256SUMS`, attached as `opendive-<platform>.attestation.json` and `SHA256SUMS.attestation.json`.
 
-Older `v0.2.x` releases remain published for history and are superseded by v0.3.0. They do not have the full checksum, Sigstore, and attestation asset set described here.
+Older `v0.2.x` releases remain published for history and are superseded by v0.3.3. They do not have the full checksum, Sigstore, and attestation asset set described here.
 
 ## 1. Verify checksums
 
@@ -55,7 +55,7 @@ cosign verify-blob \
   SHA256SUMS
 ```
 
-Signing uses the GitHub Actions OIDC identity of the release workflow, not a long-lived private key and not a paid certificate. Each bundle records the workflow identity, commit, and transparency log entry. The identity regexp above pins verification to this repository's release workflow on a tag; tighten it to a single tag when you want stricter verification, for example `https://github.com/BOT-HARI-01/opendive/.github/workflows/release.yml@refs/tags/v0.3.0`.
+Signing uses the GitHub Actions OIDC identity of the release workflow, not a long-lived private key and not a paid certificate. Each bundle records the workflow identity, commit, and transparency log entry. The identity regexp above pins verification to this repository's release workflow on a tag; tighten it to a single tag when you want stricter verification, for example `https://github.com/BOT-HARI-01/opendive/.github/workflows/release.yml@refs/tags/v0.3.3`.
 
 ## 3. Verify GitHub build provenance attestations
 
@@ -90,7 +90,7 @@ macOS builds are unsigned or ad-hoc signed only. They are not signed with an App
 xattr -dr com.apple.quarantine /Applications/Opendive.app
 ```
 
-macOS builds remain experimental and are not the validated v0.3.0 target. Use them only after independent review or with test accounts.
+macOS builds remain experimental and are not the validated v0.3.3 target. Use them only after independent review or with test accounts.
 
 ### Windows
 

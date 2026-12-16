@@ -192,15 +192,16 @@ test("atspi bridge: spawned helper receives sanitized environment without API ke
     spawnFn,
   });
   try {
-    const pending = bridge.request({ op: "apps" });
-    assert.ok(child, "bridge should spawn the helper");
+    const pendingPromise = bridge.request({ op: "apps" });
+    const childRef = child as unknown as FakeChild;
+    assert.ok(childRef, "bridge should spawn the helper");
     assert.ok(capturedEnv, "spawn options should include env");
     assert.equal(capturedEnv.GEMINI_API_KEY, undefined);
     assert.equal(capturedEnv.OPENROUTER_API_KEY, undefined);
     assert.equal(capturedEnv.OPENDIVE_PID, String(process.pid));
-    const request = JSON.parse(child.written[0].trim());
-    child.emitDataForTest({ id: request.id, ok: true, apps: [] });
-    const response = await pending;
+    const request = JSON.parse(childRef.written[0].trim());
+    childRef.emitDataForTest?.({ id: request.id, ok: true, apps: [] });
+    const response = await pendingPromise;
     assert.equal(response.ok, true);
   } finally {
     bridge.shutdown();
@@ -302,7 +303,7 @@ test("frameGuard: scale, merge, redact and withhold plans", () => {
   assert.deepEqual(merged[0], { x: 10, y: 10, width: 35, height: 35 });
 
   assert.equal(planFrameRedaction(null, geometry).action, "send");
-  assert.equal(planFrameRedaction({ available: false, focused: null }, geometry).action, "send");
+  assert.equal(planFrameRedaction({ available: false, focused: null, sensitiveFields: [] }, geometry).action, "send");
   assert.equal(
     planFrameRedaction({ available: true, focused: { role: "push button", name: "Save", box: [0, 0, 10, 10] }, sensitiveFields: [] }, geometry)
       .action,
