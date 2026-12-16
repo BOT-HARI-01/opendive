@@ -395,19 +395,25 @@
   async function init() {
     try {
       if (checksOnly) {
+        document.body.classList.add("checks-only");
         document.title = "Permissions and environment";
         const heading = document.querySelector(".head h1");
         if (heading) heading.textContent = "Permissions and environment";
         const sub = document.querySelector(".head .sub");
         if (sub) sub.textContent = "Desktop tools, Chrome accessibility, and system packages";
         const cards = document.querySelectorAll(".scroll .card");
-        if (cards[0]) cards[0].hidden = true;
+        if (cards[0]) cards[0].style.display = "none";
+        for (const h2 of document.querySelectorAll(".scroll .card h2")) {
+          h2.textContent = h2.textContent.replace(/^\d+\.\s*/, "").trim();
+        }
         const footer = document.querySelector(".onboarding-actions");
-        if (footer) footer.hidden = true;
+        if (footer) footer.style.display = "none";
       }
       payload = await window.opendive.onboarding();
       if (!payload) throw new Error("No onboarding data");
-      if (payload.codex?.installed) {
+      if (checksOnly) {
+        if (el.subLine) el.subLine.textContent = "Desktop tools, Chrome accessibility, and system packages";
+      } else if (payload.codex?.installed) {
         el.subLine.textContent = `Codex CLI detected at ${payload.codex.path}`;
       } else if (payload.settings?.firstRunCompleted) {
         el.subLine.textContent = "Update providers and re-check your environment";

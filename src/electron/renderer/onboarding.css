@@ -338,3 +338,33 @@
   opacity: 0.45;
   cursor: default;
 }
+
+/* Checks-only mode opened from Settings: single flat card, no nested cards */
+body.checks-only {
+  background: #0f100e;
+}
+body.checks-only .glass {
+  background: #11120f !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.checks-only .scroll .card {
+  box-shadow: none;
+  background: rgba(255, 255, 255, 0.025);
+}
+body.checks-only .checks {
+  gap: 0;
+}
+body.checks-only .check-row {
+  border: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 9px 2px;
+}
+body.checks-only .check-row:last-child {
+  border-bottom: none;
+}
+body.checks-only .onboarding-actions {
+  display: none !important;
+}
