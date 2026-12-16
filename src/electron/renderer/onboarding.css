@@ -270,7 +270,21 @@
   overflow-wrap: anywhere;
 }
 .btn.small {
-  padding: 4px 9px;
-  font-size: 10.5px;
+  padding: 5px 11px;
+  font-size: 11px;
   border-radius: 8px;
+  font-weight: 650;
+  background: #c8ff4d;
+  color: #0b0b0b;
+  border: 1px solid #c8ff4d;
+  cursor: pointer;
+  line-height: 1.2;
+}
+.btn.ghost.small {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f2f2;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.btn.small:hover:not([disabled]) {
+  filter: brightness(1.06);
 }
