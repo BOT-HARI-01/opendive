@@ -105,7 +105,77 @@ export function sanitizedChildEnv(
     env[name] = value;
   }
   for (const [name, value] of Object.entries(extra || {})) {
-    if (value !== undefined) env[name] = value;
+    if (value === undefined || isSecretEnvName(name)) continue;
+    env[name] = value;
+  }
+  return env;
+}
+
+/**
+ * Allowlist for child processes: session display/audio/locale variables only.
+ * Anything else (including custom API key names the generic secret regex does
+ * not know) is dropped.
+ */
+const CHILD_ENV_ALLOW = [
+  /^PATH$/,
+  /^HOME$/,
+  /^USER$/,
+  /^LOGNAME$/,
+  /^SHELL$/,
+  /^LANG$/,
+  /^LANGUAGE$/,
+  /^TZ$/,
+  /^TERM$/,
+  /^COLORTERM$/,
+  /^LC_[A-Z0-9_]+$/,
+  /^DISPLAY$/,
+  /^WAYLAND_DISPLAY$/,
+  /^XAUTHORITY$/,
+  /^XDG_[A-Z0-9_]+$/,
+  /^DBUS_SESSION_BUS_ADDRESS$/,
+  /^AT_SPI_BUS_ADDRESS$/,
+  /^GTK_[A-Z0-9_]+$/,
+  /^PULSE_[A-Z0-9_]+$/,
+  /^PIPEWIRE_[A-Z0-9_]+$/,
+  /^TMPDIR$/,
+  /^TMP$/,
+  /^TEMP$/,
+  /^LD_LIBRARY_PATH$/,
+  /^DYLD_[A-Z0-9_]+$/,
+  /^SYSTEMROOT$/,
+  /^WINDIR$/,
+  /^COMSPEC$/,
+  /^PATHEXT$/,
+  /^USERPROFILE$/,
+  /^APPDATA$/,
+  /^LOCALAPPDATA$/,
+  /^OPENDIVE_[A-Z0-9_]+$/,
+];
+
+/** True when an environment variable is safe to pass to a desktop helper. */
+export function isAllowedChildEnvName(name: string): boolean {
+  if (!name || isSecretEnvName(name)) return false;
+  return CHILD_ENV_ALLOW.some((pattern) => pattern.test(name));
+}
+
+/**
+ * Minimal environment for child processes (AT-SPI helper, install commands,
+ * Chrome relaunch, tesseract, ffmpeg, Whisper, launchers): only session
+ * display/audio/locale/path variables survive, plus explicit non-secret extras.
+ */
+export function minimalChildEnv(
+  source: Record<string, string | undefined> = process.env,
+  extra: Record<string, string | undefined> = {},
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source || {})) {
+    if (value === undefined) continue;
+    if (!isAllowedChildEnvName(name)) continue;
+    env[name] = value;
+  }
+  for (const [name, value] of Object.entries(extra || {})) {
+    if (value === undefined || isSecretEnvName(name)) continue;
+    env[name] = value;
   }
   return env;
 }

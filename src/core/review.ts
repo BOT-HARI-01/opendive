@@ -158,7 +158,21 @@ export async function reviewAction(input: ReviewInput): Promise<ActionReviewResu
         input.signal,
       );
       const threshold = input.deciderThreshold ?? 0.6;
-      if (answered.answer === true && answered.confidence >= threshold) {
+      // A decider that returns an error or is not confident enough that the
+      // action is benign must fail closed: this path only runs for ambiguous
+      // labelled clicks after typing, so escalation is the safe outcome.
+      if (answered.error || answered.confidence < threshold) {
+        return {
+          review: true,
+          risky: true,
+          kind: "decider",
+          reason: `decider ${answered.backend} failed or was not confident (${answered.error || `confidence ${answered.confidence}`})`,
+          question: `Approve clicking "${String(label).slice(0, 40)}"? It may submit or change data. ${summary}`,
+          label,
+          decider: answered,
+        };
+      }
+      if (answered.answer === true) {
         return {
           review: true,
           risky: true,
@@ -170,9 +184,18 @@ export async function reviewAction(input: ReviewInput): Promise<ActionReviewResu
         };
       }
       return { review: false, risky: false, kind: "none", reason: "", question: "", label, decider: answered };
-    } catch {
-      // Decider failure must never block benign actions; deterministic review already passed.
-      return { review: false, risky: false, kind: "none", reason: "", question: "", label };
+    } catch (err) {
+      // Fail closed: ambiguous typed-context click with an unreachable or
+      // timed-out decider requires human confirmation instead of silent allow.
+      const why = err instanceof Error ? err.message : String(err);
+      return {
+        review: true,
+        risky: true,
+        kind: "decider",
+        reason: `decider unavailable (${why.slice(0, 120)})`,
+        question: `Approve clicking "${String(label).slice(0, 40)}"? It may submit or change data. ${summary}`,
+        label,
+      };
     }
   }
 

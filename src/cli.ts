@@ -12,7 +12,7 @@ import {
   savePortalState,
 } from "./config";
 import { EventLogger } from "./core/logger";
-import { sanitizedChildEnv, scrubSecrets, secretValuesFromEnv } from "./core/scrub";
+import { minimalChildEnv, scrubSecrets, secretValuesFromEnv } from "./core/scrub";
 import { StaticFrameProvider, syntheticFrame } from "./core/frames";
 import { AgentSession, type FrameProvider } from "./core/session";
 import { DeepSeekActor, MockActor } from "./model";
@@ -67,7 +67,7 @@ function which(bin: string): string | null {
 
 function runCmd(bin: string, args: string[], timeoutMs = 4000): Promise<{ ok: boolean; code: number | null; out: string }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout: timeoutMs, encoding: "utf8", env: sanitizedChildEnv() }, (err, stdout, stderr) => {
+    execFile(bin, args, { timeout: timeoutMs, encoding: "utf8", env: minimalChildEnv() }, (err, stdout, stderr) => {
       const code = err && typeof (err as any).code === "number" ? (err as any).code : err ? 1 : 0;
       resolve({ ok: !err, code, out: `${stdout || ""}${stderr || ""}`.trim() });
     });

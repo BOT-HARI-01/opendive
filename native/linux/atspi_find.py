@@ -8,6 +8,7 @@ Usage: atspi_find.py "<query>" [limit]   (search by name)
        atspi_find.py --resolve <query> [--window <token>]
                                          (fresh find + verify in one invocation)
        atspi_find.py --apps              (list running AT-SPI applications)
+       atspi_find.py --focused           (focused control + password fields with extents)
 Prints a JSON list of matches with screen-pixel extents plus stable `window`
 and `control` tokens. Results prefer the frontmost window's application and
 tag fallback sibling-window hits with their own window token. On X11,
@@ -397,6 +398,84 @@ def list_apps(desktop, ignored=None):
 
 
 
+def password_like(role, name):
+    role_l = (role or "").casefold()
+    if "password" in role_l or "passwd" in role_l or "secure" in role_l:
+        return True
+    return bool(SECRET_RE.search(name or ""))
+
+
+def field_record(node, role, name):
+    ext = node_extents(node)
+    box = None
+    if ext is not None:
+        x, y, w, h = ext
+        if 2 <= w <= 5000 and 2 <= h <= 5000:
+            box = [x, y, w, h]
+    return {
+        "role": role,
+        "name": name[:80],
+        "password": password_like(role, name),
+        "sensitive": password_like(role, name),
+        "box": box,
+    }
+
+
+def focused_info(desktop, ignored=None, wayland=False):
+    """Return the focused control and password-like visible fields in the active window."""
+    if ignored is None:
+        ignored = ignored_pids()
+    scope_app, scope_win, scope_token, _source = resolve_active_scope(desktop, ignored, wayland)
+    root = scope_win or scope_app
+    result = {"ok": True, "focused": None, "sensitive_fields": [], "window": scope_token or ""}
+    if root is None:
+        return result
+    budget = [NODE_BUDGET]
+    focused = [None]
+    fields = []
+    seen = set()
+
+    def walk(node, depth=0):
+        if depth > MAX_DEPTH or budget[0] <= 0:
+            return
+        budget[0] -= 1
+        try:
+            count = min(node.get_child_count(), 120)
+        except Exception:
+            return
+        for i in range(count):
+            if budget[0] <= 0:
+                return
+            try:
+                child = node.get_child_at_index(i)
+            except Exception:
+                continue
+            if child is None:
+                continue
+            role = node_role(child)
+            name = node_name(child)
+            states = state_set(child)
+            visible = states is None or (has_state(states, "SHOWING") and has_state(states, "VISIBLE"))
+            if visible:
+                is_focus = has_state(states, "FOCUSED")
+                pw = password_like(role, name)
+                if is_focus or pw:
+                    rec = field_record(child, role, name)
+                    if is_focus and focused[0] is None:
+                        focused[0] = rec
+                    if pw:
+                        key = (rec["name"], tuple(rec["box"] or []), role)
+                        if key not in seen:
+                            seen.add(key)
+                            fields.append(rec)
+            walk(child, depth + 1)
+
+    walk(root)
+    result["focused"] = focused[0]
+    result["sensitive_fields"] = fields
+    return result
+
+
 def run_query(
     desktop,
     op,
@@ -750,6 +829,8 @@ def serve_loop():
                 desktop = Atspi.get_desktop(0)
                 if op == "apps":
                     response = {"id": req_id, "ok": True, "apps": list_apps(desktop, ignored)}
+                elif op == "focused":
+                    response = {"id": req_id, "ok": True, "match": focused_info(desktop, ignored, wayland)}
                 elif op == "find":
                     hits = run_query(
                         desktop, "find", query=req.get("target") or "",
@@ -800,6 +881,7 @@ def main():
         return
     list_mode = bool(raw_args and raw_args[0] == "--list")
     apps_mode = bool(raw_args and raw_args[0] == "--apps")
+    focused_mode = bool(raw_args and raw_args[0] == "--focused")
     matches_mode = bool(raw_args and raw_args[0] == "--matches")
     resolve_mode = bool(raw_args and raw_args[0] == "--resolve")
     match_window = ""
@@ -809,6 +891,8 @@ def main():
     if list_mode:
         raw_args = raw_args[1:]
     elif apps_mode:
+        raw_args = raw_args[1:]
+    elif focused_mode:
         raw_args = raw_args[1:]
     elif matches_mode:
         raw_args = raw_args[1:]
@@ -838,6 +922,9 @@ def main():
     desktop = Atspi.get_desktop(0)
     if apps_mode:
         print(json.dumps(list_apps(desktop, ignored)))
+        return
+    if focused_mode:
+        print(json.dumps(focused_info(desktop, ignored)))
         return
 
     limit = 48 if list_mode else 12

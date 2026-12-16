@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { sanitizedChildEnv } from "../core/scrub";
+import { minimalChildEnv } from "../core/scrub";
 
 export interface EchoCancelSource {
   /** PulseAudio/PipeWire source name to capture from. */
@@ -10,7 +10,7 @@ export interface EchoCancelSource {
 
 function pactl(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("pactl", args, { timeout: 3000, env: sanitizedChildEnv() }, (err, stdout) => {
+    execFile("pactl", args, { timeout: 3000, env: minimalChildEnv() }, (err, stdout) => {
       if (err) reject(err);
       else resolve(String(stdout).trim());
     });

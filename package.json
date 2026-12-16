@@ -1,6 +1,6 @@
 {
   "name": "opendive",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Real-time voice and screen desktop agent with Gemini Live, OpenAI Realtime, OpenRouter, local Whisper, and GNOME Wayland portals.",
   "license": "MIT",
@@ -10,7 +10,7 @@
     "start": "npm run build --silent && ELECTRON_OZONE_PLATFORM_HINT=x11 electron --ozone-platform=x11 --class=Opendive --no-sandbox dist/src/electron/main.js",
     "cli": "npm run build --silent && node dist/src/cli.js",
     "doctor": "npm run build --silent && node dist/src/cli.js doctor",
-    "test": "npm run build --silent && node --test dist/test/core.test.js dist/test/model.test.js dist/test/voice.test.js dist/test/targeting.test.js dist/test/atspiBridge.test.js dist/test/liveLocal.test.js dist/test/phase2.test.js dist/test/phase3.test.js",
+    "test": "npm run build --silent && node --test dist/test/core.test.js dist/test/model.test.js dist/test/voice.test.js dist/test/targeting.test.js dist/test/atspiBridge.test.js dist/test/liveLocal.test.js dist/test/phase2.test.js dist/test/phase3.test.js dist/test/phase4.test.js",
     "clean": "node scripts/clean.mjs",
     "dist": "npm run build && electron-builder --publish never",
     "dist:linux": "npm run build && electron-builder --linux AppImage tar.gz --x64 --publish never",

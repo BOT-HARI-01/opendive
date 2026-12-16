@@ -6,14 +6,57 @@
  * Open, launch, type, click and arbitrary key chords stay with the model.
  */
 import { parseLocalCommand } from "./policy";
+import { findWorkflow, parseWorkflowCommand, type Workflow } from "./workflows";
 import type { Action } from "../types";
 
 export const LOCAL_SUPPRESS_WINDOW_MS = 2500;
+/** How long a show_numbers list stays valid for spoken "click number N". */
+export const NUMBERED_SELECTION_TTL_MS = 60_000;
+
+export interface NumberedControl {
+  n: number;
+  click_x: number;
+  click_y: number;
+  name?: string;
+  box?: number[];
+}
 
 export type LiveLocalCommand =
   | { kind: "scroll"; action: Action; summary: string; phrase: string; signature: string }
   | { kind: "key"; action: Action; summary: string; phrase: string; signature: string }
+  | { kind: "click-number"; action: Action; n: number; summary: string; phrase: string; signature: string }
+  | { kind: "workflow-run"; workflow: string; lines: string[]; summary: string; phrase: string; signature: string }
+  | { kind: "workflow-save"; workflow: string; lines: string[]; summary: string; phrase: string; signature: string }
+  | { kind: "workflow-delete"; workflow: string; summary: string; phrase: string; signature: string }
+  | { kind: "workflow-list"; summary: string; phrase: string; signature: "workflow-list" }
   | { kind: "stop"; action: null; summary: string; phrase: string; signature: "stop" };
+
+export interface LiveLocalParseContext {
+  numbered?: NumberedControl[];
+  workflows?: Workflow[];
+}
+
+export interface NumberedSelection {
+  n: number;
+  control: NumberedControl;
+}
+
+/** Parse "click number 3", "click 3", "press 3" against the latest badge list. */
+export function parseNumberedSelection(input: string, numbered: NumberedControl[] | undefined): NumberedSelection | null {
+  if (!numbered?.length) return null;
+  const text = stripWrapper(input)
+    .toLowerCase()
+    .replace(/[.!?,;:]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const m = /^(?:click|press|choose|select|tap)\s+(?:number\s+|#\s*)?(\d{1,2})$/.exec(text);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const control = numbered.find((item) => item.n === n);
+  if (!control) return null;
+  if (!Number.isFinite(control.click_x) || !Number.isFinite(control.click_y)) return null;
+  return { n, control };
+}
 
 const ALLOWED_LOCAL_CHORDS = new Set(["ctrl+tab", "ctrl+shift+tab", "ctrl+plus", "ctrl+minus", "ctrl+0"]);
 const STOP_PHRASES = new Set([
@@ -58,12 +101,67 @@ export function localActionSignature(action: Action): string {
 }
 
 /** Parse a spoken transcript into an allowed live local command, or null. */
-export function parseLiveLocalCommand(input: string): LiveLocalCommand | null {
+export function parseLiveLocalCommand(input: string, context: LiveLocalParseContext = {}): LiveLocalCommand | null {
   const raw = String(input || "").trim();
   if (!raw) return null;
   const stop = cleanStopPhrase(raw);
   if (STOP_PHRASES.has(stop)) {
     return { kind: "stop", action: null, summary: "Stopped.", phrase: raw, signature: "stop" };
+  }
+  const numbered = parseNumberedSelection(raw, context.numbered);
+  if (numbered) {
+    const label = numbered.control.name ? ` "${numbered.control.name}"` : "";
+    const action: Action = { type: "click", x: numbered.control.click_x, y: numbered.control.click_y };
+    return {
+      kind: "click-number",
+      action,
+      n: numbered.n,
+      summary: `Clicked control ${numbered.n}${label}.`,
+      phrase: raw,
+      signature: `click-number:${numbered.n}`,
+    };
+  }
+  const workflowCommand = parseWorkflowCommand(raw);
+  if (workflowCommand) {
+    if (workflowCommand.kind === "list") {
+      const names = (context.workflows || []).map((w) => w.name);
+      return {
+        kind: "workflow-list",
+        summary: names.length ? `Workflows: ${names.join(", ")}.` : "No workflows saved.",
+        phrase: raw,
+        signature: "workflow-list",
+      };
+    }
+    if (workflowCommand.kind === "save") {
+      if (workflowCommand.error) return null;
+      return {
+        kind: "workflow-save",
+        workflow: workflowCommand.name,
+        lines: workflowCommand.lines,
+        summary: `Saved workflow ${workflowCommand.name} with ${workflowCommand.lines.length} line${workflowCommand.lines.length === 1 ? "" : "s"}.`,
+        phrase: raw,
+        signature: `workflow-save:${workflowCommand.name}`,
+      };
+    }
+    if (workflowCommand.kind === "delete") {
+      return {
+        kind: "workflow-delete",
+        workflow: workflowCommand.name,
+        summary: `Deleted workflow ${workflowCommand.name}.`,
+        phrase: raw,
+        signature: `workflow-delete:${workflowCommand.name}`,
+      };
+    }
+    const found = findWorkflow(context.workflows || [], workflowCommand.name);
+    if (!found) return null;
+    return {
+      kind: "workflow-run",
+      workflow: found.name,
+      lines: found.lines,
+      summary: `Running workflow ${found.name} (${found.lines.length} line${found.lines.length === 1 ? "" : "s"}).`,
+      phrase: raw,
+      signature: `workflow-run:${found.name}`,
+    };
   }
   const parsed = parseLocalCommand(raw);
   if (!parsed) return null;

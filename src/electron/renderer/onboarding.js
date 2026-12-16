@@ -21,6 +21,8 @@
     chromeEnable: $("chromeEnable"),
     refreshChecks: $("refreshChecks"),
     saveNote: $("saveNote"),
+    keyStorageNote: $("keyStorageNote"),
+    discoveryNote: $("discoveryNote"),
     skip: $("skip"),
     continue: $("continue"),
   };
@@ -60,6 +62,29 @@
 
   function presetById(id) {
     return (payload?.presets || []).find((p) => p.id === id) || null;
+  }
+
+  function renderDiscovery(settings) {
+    if (el.keyStorageNote && settings?.keyStorage) {
+      el.keyStorageNote.textContent = settings.keyStorage.encrypted
+        ? "Keys are stored on this device and encrypted at rest with Electron safeStorage."
+        : settings.keyStorage.weakBackend
+          ? "Keys are stored on this device. safeStorage selected the weak basic_text backend, so keys stay in a permission-restricted (0600) local file instead."
+          : "Keys are stored on this device in a permission-restricted (0600) local file because safeStorage is unavailable.";
+    }
+    if (!el.discoveryNote) return;
+    const parts = [];
+    const ollama = settings?.discovery?.ollama;
+    if (ollama?.detected) {
+      const models = (ollama.models || []).slice(0, 3).join(", ");
+      parts.push(
+        `Ollama detected on localhost${models ? ": " + models : ""}${ollama.suggestedModel ? " (suggested model: " + ollama.suggestedModel + ")" : ""}`,
+      );
+    }
+    const hints = (settings?.discovery?.envHints || []).filter((h) => h.configured).map((h) => h.label);
+    if (hints.length) parts.push(`Environment provides: ${hints.join(", ")}`);
+    el.discoveryNote.hidden = parts.length === 0;
+    el.discoveryNote.textContent = parts.join(". ");
   }
 
   function renderPresets() {
@@ -113,11 +138,15 @@
         input.dataset.field = field.name;
         input.autocomplete = "off";
         input.spellcheck = false;
+        const discoveredOllama =
+          preset.id === "ollama" && payload?.settings?.discovery?.ollama?.detected
+            ? payload.settings.discovery.ollama.suggestedModel || payload.settings.discovery.ollama.models?.[0] || ""
+            : "";
         const defaultValue =
           field.name === "baseURL"
             ? preset.defaults?.baseURL || ""
             : field.name === "model"
-              ? preset.defaults?.model || ""
+              ? discoveredOllama || preset.defaults?.model || ""
               : "";
         input.value = defaultValue;
         if (field.name === "apiKey" && existing) {
@@ -418,6 +447,7 @@
       } else if (payload.settings?.firstRunCompleted) {
         el.subLine.textContent = "Update providers and re-check your environment";
       }
+      renderDiscovery(payload.settings);
       renderPresets();
       selectPreset("gemini");
       renderChecks(payload.checks, payload.summary);

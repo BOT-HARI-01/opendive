@@ -17,6 +17,49 @@ export interface SafeStorageLike {
   isEncryptionAvailable(): boolean;
   encryptString(plainText: string): Buffer;
   decryptString(encrypted: Buffer): string;
+  /** Electron Linux backend selector, e.g. "gnome_libsecret", "kwallet6", "basic_text". */
+  getSelectedStorageBackend?(): string;
+}
+
+/**
+ * Linux safeStorage can fall back to `basic_text`, a hardcoded obfuscation
+ * that is not real encryption. Treat it as unavailable so keys are never
+ * reported as encrypted at rest with that backend.
+ */
+export function isWeakSafeStorageBackend(backend: unknown): boolean {
+  return typeof backend === "string" && backend.trim().toLowerCase() === "basic_text";
+}
+
+/** Read the selected backend defensively; null when the platform has none. */
+export function selectedSafeStorageBackend(storage: SafeStorageLike | null | undefined): string | null {
+  if (!storage) return null;
+  try {
+    if (typeof storage.getSelectedStorageBackend !== "function") return null;
+    const backend = storage.getSelectedStorageBackend();
+    return typeof backend === "string" && backend.trim() ? backend.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface KeyStorageInfo {
+  encrypted: boolean;
+  backend: string;
+  weakBackend: boolean;
+}
+
+/** Status shown in Settings without exposing any key material. */
+export function keyStorageInfo(
+  storage: SafeStorageLike | null | undefined,
+  encryptedAtRest: boolean,
+): KeyStorageInfo {
+  const backend = selectedSafeStorageBackend(storage) || "none";
+  const weakBackend = isWeakSafeStorageBackend(backend);
+  return {
+    encrypted: Boolean(encryptedAtRest) && !weakBackend,
+    backend,
+    weakBackend,
+  };
 }
 
 export interface KeysEnvelope {
@@ -54,6 +97,17 @@ export interface VaultFs {
 const defaultFs: VaultFs = fs;
 
 function safeIsAvailable(storage: SafeStorageLike | null | undefined): boolean {
+  if (!storage) return false;
+  try {
+    if (storage.isEncryptionAvailable() !== true) return false;
+    return !isWeakSafeStorageBackend(selectedSafeStorageBackend(storage));
+  } catch {
+    return false;
+  }
+}
+
+/** Decrypting an existing envelope is allowed even on the weak backend so it can be migrated. */
+function canDecrypt(storage: SafeStorageLike | null | undefined): boolean {
   if (!storage) return false;
   try {
     return storage.isEncryptionAvailable() === true;
@@ -112,7 +166,7 @@ export function decodeKeysText(text: string, storage: SafeStorageLike | null | u
     return { keys: {}, encrypted: false, legacyPlaintext: false, error: "keys file is not valid JSON" };
   }
   if (isKeysEnvelope(parsed)) {
-    if (!safeIsAvailable(storage)) {
+    if (!canDecrypt(storage)) {
       return { keys: {}, encrypted: true, legacyPlaintext: false, error: "encrypted keys file needs safeStorage, which is unavailable" };
     }
     try {
@@ -184,6 +238,28 @@ export function readKeysFile(
     return { keys: {}, encrypted: decoded.encrypted, migrated: false, wrote: false, error: decoded.error };
   }
   if (decoded.encrypted) {
+    if (isWeakSafeStorageBackend(selectedSafeStorageBackend(storage))) {
+      // An envelope written under the weak basic_text backend is readable but
+      // must not stay marked as encrypted at rest; rewrite it as a warned 0600 file.
+      try {
+        writePrivateFile(file, JSON.stringify(decoded.keys, null, 2), fops);
+        return {
+          keys: decoded.keys,
+          encrypted: false,
+          migrated: true,
+          wrote: true,
+          warning: "safeStorage selected the weak basic_text backend; rewrote keys as a mode 0600 plaintext file instead",
+        };
+      } catch {
+        return {
+          keys: decoded.keys,
+          encrypted: false,
+          migrated: false,
+          wrote: false,
+          warning: "safeStorage selected the weak basic_text backend; keys are not encrypted at rest",
+        };
+      }
+    }
     return { keys: decoded.keys, encrypted: true, migrated: false, wrote: false };
   }
   if (!decoded.legacyPlaintext) {
@@ -205,7 +281,9 @@ export function readKeysFile(
       encrypted: false,
       migrated: false,
       wrote: true,
-      warning: "safeStorage is unavailable; keys stay in a mode 0600 plaintext file on this system",
+      warning: isWeakSafeStorageBackend(selectedSafeStorageBackend(storage))
+        ? "safeStorage selected the weak basic_text backend; keys stay in a mode 0600 plaintext file instead"
+        : "safeStorage is unavailable; keys stay in a mode 0600 plaintext file on this system",
     };
   } catch {
     return {

@@ -64,6 +64,12 @@ export interface AgentSessionOptions {
   verifyDone?: (action: Action, history: ActionRecord[]) => { allowed: boolean; result?: string };
   /** Optional semantic metadata for a click target (resolved labels). */
   semanticContext?: (action: Action) => ActionSemanticContext | undefined;
+  /** Optional fail-closed check for sensitive actions such as Return in password fields. */
+  sensitiveActionReview?: (
+    action: Action,
+    history: ActionRecord[],
+    signal: AbortSignal,
+  ) => Promise<{ review: boolean; question?: string }>;
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -314,6 +320,15 @@ export class AgentSession {
           if (signal.aborted) return this.finishStopped(step);
           if (review.review) question = review.question;
         }
+        if (!question && this.opts.sensitiveActionReview) {
+          try {
+            const sensitive = await this.opts.sensitiveActionReview(action, [...this.history], signal);
+            if (signal.aborted) return this.finishStopped(step);
+            if (sensitive.review) question = sensitive.question || "Approve this sensitive action?";
+          } catch {
+            /* non-fatal: the deterministic gate still applies */
+          }
+        }
         if (question) {
           this.setStatus("waiting_for_user", question);
           this.log("confirmation.requested", { step, action, question });
@@ -401,6 +416,15 @@ export class AgentSession {
       const review = await this.reviewFor(action, task, signal);
       if (signal.aborted) return { status: "stopped" };
       if (review.review) question = review.question;
+    }
+    if (!question && this.opts.sensitiveActionReview) {
+      try {
+        const sensitive = await this.opts.sensitiveActionReview(action, [...this.history], signal);
+        if (signal.aborted) return { status: "stopped" };
+        if (sensitive.review) question = sensitive.question || "Approve this sensitive action?";
+      } catch {
+        /* non-fatal */
+      }
     }
     if (question) {
       this.setStatus("waiting_for_user", question);

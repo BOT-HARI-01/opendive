@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { VoiceError, abortError } from "./recorder";
-import { sanitizedChildEnv } from "../core/scrub";
+import { minimalChildEnv } from "../core/scrub";
 
 export const DEFAULT_ASR_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
 export const DEFAULT_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1";
@@ -275,7 +275,7 @@ export class WhisperTranscriber implements SpeechTranscriber {
         const child = spawn(
           this.serverBin,
           ["-m", this.modelPath, "--host", "127.0.0.1", "--port", this.baseURL.split(":").pop()!, "-t", String(this.threads)],
-          { stdio: "ignore", detached: true, env: sanitizedChildEnv() },
+          { stdio: "ignore", detached: true, env: minimalChildEnv() },
         );
         child.once("error", () => {
           /* surfaced by the health timeout below */

@@ -8,8 +8,9 @@
  * kept pure enough to test with a fake child process.
  */
 import { spawn } from "node:child_process";
+import { minimalChildEnv } from "./scrub";
 
-export type AtspiOp = "find" | "list" | "resolve" | "matches" | "apps";
+export type AtspiOp = "find" | "list" | "resolve" | "matches" | "apps" | "focused";
 
 export interface AtspiBridgeRequestInput {
   op: AtspiOp;
@@ -179,11 +180,10 @@ export class AtspiBridge {
     try {
       child = this.spawnFn(this.opts.pythonBin, [this.opts.scriptPath, "--serve"], {
         stdio: ["pipe", "pipe", "pipe"],
-        env: {
-          ...process.env,
+        env: minimalChildEnv(process.env, {
           ...(this.opts.env ?? {}),
           OPENDIVE_PID: String(process.pid),
-        },
+        }),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

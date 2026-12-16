@@ -36,6 +36,7 @@
     openOnboarding: $("openOnboarding"),
     actorProviderLabel: $("actorProviderLabel"),
     keyStorageNote: $("keyStorageNote"),
+    discoveryNote: $("discoveryNote"),
     settingsPresets: $("settingsPresets"),
     settingsPresetDetail: $("settingsPresetDetail"),
     settingsPresetFields: $("settingsPresetFields"),
@@ -216,10 +217,14 @@
             ? currentSettings.actorBaseURL
             : preset.defaults?.baseURL || "";
       } else if (field.name === "model") {
+        const discoveredOllama =
+          preset.id === "ollama" && currentSettings?.discovery?.ollama?.detected
+            ? currentSettings.discovery.ollama.suggestedModel || currentSettings.discovery.ollama.models?.[0] || ""
+            : "";
         value =
           currentSettings.actorProvider === preset.id && currentSettings.actorModel
             ? currentSettings.actorModel
-            : preset.defaults?.model || "";
+            : discoveredOllama || preset.defaults?.model || "";
       }
       input.value = value;
       if (field.name === "apiKey" && hasSavedKey) {
@@ -592,7 +597,23 @@
     if (el.keyStorageNote) {
       el.keyStorageNote.textContent = s.keyStorage?.encrypted
         ? "Keys are encrypted at rest with Electron safeStorage."
-        : "safeStorage is unavailable on this system; keys are stored in a permission-restricted (0600) local file.";
+        : s.keyStorage?.weakBackend
+          ? "safeStorage selected the weak basic_text backend on Linux; keys are stored in a permission-restricted (0600) local file instead."
+          : "safeStorage is unavailable on this system; keys are stored in a permission-restricted (0600) local file.";
+    }
+    if (el.discoveryNote) {
+      const parts = [];
+      const ollama = s.discovery?.ollama;
+      if (ollama?.detected) {
+        const models = (ollama.models || []).slice(0, 3).join(", ");
+        parts.push(
+          `Ollama detected on localhost${models ? ": " + models : ""}${ollama.suggestedModel ? " (suggested model: " + ollama.suggestedModel + ")" : ""}`,
+        );
+      }
+      const hints = (s.discovery?.envHints || []).filter((h) => h.configured).map((h) => h.label);
+      if (hints.length) parts.push(`Environment provides: ${hints.join(", ")}`);
+      el.discoveryNote.hidden = parts.length === 0;
+      el.discoveryNote.textContent = parts.join(". ");
     }
     el.version.textContent = s.version || "0.2.1";
     if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.1";

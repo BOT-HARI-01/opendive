@@ -383,7 +383,9 @@ test("review: semantic labels, coordinate boxes, and decider gating", async () =
       },
     },
   });
-  assert.equal(lowConfidence.review, false);
+  assert.equal(lowConfidence.review, true);
+  assert.equal(lowConfidence.kind, "decider");
+  assert.match(lowConfidence.reason, /not confident|confidence/);
 
   const failing = await reviewAction({
     action: { type: "click", target: "Continue", x: 500, y: 500 },
@@ -397,7 +399,56 @@ test("review: semantic labels, coordinate boxes, and decider gating", async () =
       },
     },
   });
-  assert.equal(failing.review, false);
+  assert.equal(failing.review, true);
+  assert.equal(failing.kind, "decider");
+  assert.match(failing.reason, /decider unavailable/);
+
+  const errorAnswer = await reviewAction({
+    action: { type: "click", target: "Continue", x: 500, y: 500 },
+    task: "open settings",
+    history: typed,
+    decider: {
+      name: "stub",
+      backend: "stub",
+      async answer() {
+        return { answer: true, confidence: 0.99, backend: "stub", latencyMs: 0, error: "timeout" };
+      },
+    },
+  });
+  assert.equal(errorAnswer.review, true);
+  assert.equal(errorAnswer.kind, "decider");
+
+  const confidentBenign = await reviewAction({
+    action: { type: "click", target: "Continue", x: 500, y: 500 },
+    task: "open settings",
+    history: typed,
+    decider: {
+      name: "stub",
+      backend: "stub",
+      async answer() {
+        return { answer: false, confidence: 0.95, backend: "stub", latencyMs: 0 };
+      },
+    },
+  });
+  assert.equal(confidentBenign.review, false);
+
+  // Confident local heuristics allow benign clicks while ambiguous typed clicks escalate.
+  const localDecider = new LocalHeuristicDecider();
+  const localBenign = await reviewAction({
+    action: { type: "click", target: "Settings", x: 10, y: 10 },
+    task: "open settings",
+    history: typed,
+    decider: localDecider,
+  });
+  assert.equal(localBenign.review, false);
+  const localAmbiguous = await reviewAction({
+    action: { type: "click", target: "Continue", x: 500, y: 500 },
+    task: "open settings",
+    history: typed,
+    decider: localDecider,
+  });
+  assert.equal(localAmbiguous.review, true);
+  assert.equal(localAmbiguous.kind, "decider");
 });
 
 // ---------------------------------------------------------------------------

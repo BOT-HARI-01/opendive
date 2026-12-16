@@ -17,8 +17,25 @@ import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
 import { isOfflineDemoSupported, isOfflineShowNumbersCommand, parseOfflineCommand, OFFLINE_DEMO_SAMPLES, PROVIDER_PRESETS, codexAvailability, collectOnboardingChecks, shouldShowOnboarding, summarizeOnboardingChecks, validateApiKey, validateBaseUrl, validateModelName, validatePresetInput, OLLAMA_BASE_URL, OLLAMA_MODEL, isLoopbackUrl, type CodexAvailability, type EnvironmentCheck, type EnvironmentFacts } from "../core/onboarding";
 import { createInstallContext, installHintFor, type PackageManager } from "../core/installHints";
-import { readKeysFile, writeKeysFile, type SafeStorageLike, type StoredKeys } from "../core/keyVault";
-import { sanitizedChildEnv, scrubSecrets, scrubValue, secretValuesFromEnv } from "../core/scrub";
+import { readKeysFile, selectedSafeStorageBackend, isWeakSafeStorageBackend, keyStorageInfo, writeKeysFile, type SafeStorageLike, type StoredKeys } from "../core/keyVault";
+import { minimalChildEnv, scrubSecrets, scrubValue, secretValuesFromEnv } from "../core/scrub";
+import { isTrustedSender } from "../core/ipcTrust";
+import {
+  blackoutBitmap,
+  parseFocusedSnapshot,
+  planFrameRedaction,
+  returnNeedsConfirmation,
+  type FocusedSnapshot,
+  type FrameGeometry,
+} from "../core/frameGuard";
+import { detectEnvProviderHints, detectOllama, pickOllamaModel, type OllamaDiscovery } from "../core/discovery";
+import {
+  defaultWorkflowsFile,
+  deleteWorkflow,
+  loadWorkflows,
+  upsertWorkflow,
+  type Workflow,
+} from "../core/workflows";
 import { AgentSession } from "../core/session";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
 import { diffGray, type FrameDiff } from "../core/frameDiff";
@@ -52,6 +69,7 @@ import {
 } from "../core/targeting";
 import { AtspiBridge, AtspiBridgeError, type AtspiBridgeRequestInput, type AtspiBridgeResponse, type AtspiOp } from "../core/atspiBridge";
 import {
+  NUMBERED_SELECTION_TTL_MS,
   findDuplicateLocalExecution,
   localActionSignature,
   localCommandNote,
@@ -60,7 +78,9 @@ import {
   resolveLiveLocalTranscript,
   type LiveLocalCommand,
   type LocalExecutionRecord,
+  type NumberedControl,
 } from "../core/localLane";
+import { LIVE_ACTIVE_WINDOW_MS, LIVE_IDLE_FRAME_GAP_MS, liveLineWaitMs, liveSettleOptions } from "../core/latency";
 import {
   matchOcrWords,
   ocrLabelAt,
@@ -247,6 +267,14 @@ let chromeAccessibilityWarned = false;
 let chromeAccessibilityTimer: NodeJS.Timeout | null = null;
 let chromeRestartInProgress = false;
 let atspiBridge: AtspiBridge | null = null;
+let liveNumberedControls: { at: number; controls: NumberedControl[] } | null = null;
+let ollamaDiscovery: OllamaDiscovery = {
+  detected: false,
+  baseURL: "http://127.0.0.1:11434",
+  models: [],
+};
+let ollamaDiscoveryRefresh: Promise<OllamaDiscovery> | null = null;
+let ollamaDiscoveryCheckedAt = 0;
 let liveLocalListener: ContinuousVoiceListener | null = null;
 let liveLocalToken: object | null = null;
 let liveLocalRestartTimer: NodeJS.Timeout | null = null;
@@ -385,9 +413,22 @@ const activeSafeStorage: SafeStorageLike = {
   isEncryptionAvailable() {
     try {
       if (!app.isReady()) return false;
-      return safeStorage.isEncryptionAvailable();
+      if (!safeStorage.isEncryptionAvailable()) return false;
+      // Refuse Linux's weak basic_text backend: it is hardcoded obfuscation,
+      // not real encryption, so keys must stay in a warned mode-0600 file.
+      if (isWeakSafeStorageBackend(selectedSafeStorageBackend(activeSafeStorage))) return false;
+      return true;
     } catch {
       return false;
+    }
+  },
+  getSelectedStorageBackend() {
+    try {
+      if (process.platform !== "linux") return "";
+      if (typeof safeStorage.getSelectedStorageBackend !== "function") return "";
+      return safeStorage.getSelectedStorageBackend();
+    } catch {
+      return "";
     }
   },
   encryptString(plainText: string) {
@@ -715,13 +756,93 @@ const nativePreviewOps: PreviewImageOps = {
   },
 };
 
+const protectedFrameCache = new WeakMap<Buffer, Promise<Buffer | null>>();
+
+/** Ask the persistent AT-SPI helper for the focused control and secure fields. */
+async function atspiFocusedSnapshot(signal?: AbortSignal): Promise<FocusedSnapshot> {
+  if (process.platform !== "linux") return { available: false, focused: null, sensitiveFields: [] };
+  const response = await atspiRequest({ op: "focused" }, ["--focused"], signal);
+  if (!response || !response.ok || !response.match) {
+    return { available: false, focused: null, sensitiveFields: [] };
+  }
+  return parseFocusedSnapshot(response.match);
+}
+
+function modelFrameGeometry(frame?: { width?: number; height?: number } | null): FrameGeometry {
+  const geom = currentScreenGeometry();
+  const latest = liveBus?.latest();
+  const frameWidth = Number(frame?.width || latest?.width || geom.width) || geom.width;
+  const frameHeight = Number(frame?.height || latest?.height || geom.height) || geom.height;
+  return {
+    frameWidth,
+    frameHeight,
+    screenWidth: geom.width,
+    screenHeight: geom.height,
+    offsetX: geom.offsetX,
+    offsetY: geom.offsetY,
+  };
+}
+
+function redactJpegRegions(jpeg: Buffer, rects: Array<{ x: number; y: number; width: number; height: number }>): Buffer | null {
+  try {
+    const img = nativeImage.createFromBuffer(jpeg);
+    if (img.isEmpty()) return null;
+    const size = img.getSize();
+    if (!size.width || !size.height) return null;
+    const bmp = Buffer.from(img.toBitmap());
+    const changed = blackoutBitmap(bmp, size.width, size.height, rects);
+    if (!changed) return null;
+    const out = nativeImage.createFromBitmap(bmp, { width: size.width, height: size.height });
+    if (out.isEmpty()) return null;
+    return out.toJPEG(cfg.jpegQuality);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Redact password/secure-field regions before a frame leaves for the model.
+ * Returns null when the frame must be withheld (focused password field with
+ * unknown or unmappable extents). Cached per source frame buffer so the frame
+ * loop, tool results and approval previews decode/encode a frame only once.
+ */
+function protectFrameForModel(
+  jpeg: Buffer,
+  dims?: { width?: number; height?: number } | null,
+  signal?: AbortSignal,
+): Promise<Buffer | null> {
+  if (!Buffer.isBuffer(jpeg) || !jpeg.length) return Promise.resolve(jpeg);
+  const cached = protectedFrameCache.get(jpeg);
+  if (cached) return cached;
+  const task = (async (): Promise<Buffer | null> => {
+    const snapshot = await atspiFocusedSnapshot(signal);
+    const plan = planFrameRedaction(snapshot, modelFrameGeometry(dims));
+    if (plan.action === "send") return jpeg;
+    if (plan.action === "withhold") {
+      console.error(`[frames] withholding frame from model: ${plan.reason}`);
+      return null;
+    }
+    const redacted = redactJpegRegions(jpeg, plan.rects);
+    if (!redacted) {
+      console.error(`[frames] withholding frame from model: redaction-failed (${plan.reason})`);
+      return null;
+    }
+    console.error(`[frames] redacted ${plan.rects.length} password field region(s) (${plan.reason})`);
+    return redacted;
+  })().catch(() => null);
+  protectedFrameCache.set(jpeg, task);
+  return task;
+}
+
 /** Build a compact approval preview from the newest live frame, if available. */
-function approvalPreviewForAction(action: Action, label?: string): ApprovalPreview | null {
+async function approvalPreviewForAction(action: Action, label?: string): Promise<ApprovalPreview | null> {
   const frame = liveBus?.latest();
   if (!frame) return null;
   const target = previewTargetForAction(action, label);
   if (!target) return null;
-  return buildApprovalPreview(nativePreviewOps, frame.jpeg, target, { patchWidth: 320, quality: 60 });
+  const safeFrame = await protectFrameForModel(frame.jpeg, { width: frame.width, height: frame.height });
+  if (!safeFrame) return null;
+  return buildApprovalPreview(nativePreviewOps, safeFrame, target, { patchWidth: 320, quality: 60 });
 }
 
 function getDecider(): Decider {
@@ -1005,7 +1126,7 @@ async function runSession(opts: {
     confirm: async (question, signal, meta) => {
       const restoreHidden = taskHidesUi;
       if (restoreHidden) showAgentWindows({ focusable: true, showOverlay: false });
-      const preview = meta?.preview ?? (meta?.action ? approvalPreviewForAction(meta.action) : null);
+      const preview = meta?.preview ?? (meta?.action ? await approvalPreviewForAction(meta.action) : null);
       const approved = await requestConfirmation(question, signal, preview);
       if (restoreHidden && taskHidesUi) {
         setBarFocusable(false);
@@ -1031,6 +1152,7 @@ async function runSession(opts: {
     coordinateReview: freshCoordinateReviewBoxes,
     decider: getDecider(),
     semanticContext: (action) => ({ label: action.target || undefined }),
+    sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
     onEvent: (type, data) => {
       if (type === "model.decision") {
         sendBar({
@@ -1084,6 +1206,10 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
   const task = String(taskRaw || "").trim();
   if (!task) return { ok: false, error: "Type a task first." };
   if (running) return { ok: false, error: "A task is already running." };
+  if (!virtual) {
+    const typedLocal = await tryHandleTypedLocalCommand(task);
+    if (typedLocal.handled) return typedLocal.ok ? { ok: true } : { ok: false, error: typedLocal.error };
+  }
   if (liveBackend || liveStarting) {
     liveResumeAfterTask = !voicePaused;
     cleanupLive();
@@ -1122,6 +1248,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
           sendBar({ type: "error", message });
           return;
         }
+        rememberNumberedControls(items);
         sendOverlay({ type: "numbers", items: items.map((it) => ({ n: it.n, x: it.click_x, y: it.click_y })) });
         setState("idle");
         const summary = `Showing ${items.length} numbered accessible controls for a few seconds.`;
@@ -1751,6 +1878,42 @@ export interface DoneGuardResult {
   note: string;
 }
 
+function isReturnKeyAction(action: Action): boolean {
+  if (action.type !== "key") return false;
+  const keys = action.keys;
+  return Boolean(
+    keys &&
+      keys.length === 1 &&
+      /^(?:return|enter|kp_enter|kpenter|return_key|enter_key)$/i.test(String(keys[0]).trim()),
+  );
+}
+
+/** Return/Enter in a focused password field or ambiguous context needs approval. */
+async function sensitiveReturnReview(
+  action: Action,
+  history: ActionRecord[],
+  signal?: AbortSignal,
+): Promise<{ review: boolean; question?: string }> {
+  if (!isReturnKeyAction(action)) return { review: false };
+  const snapshot = await atspiFocusedSnapshot(signal);
+  const typedRecently = history
+    .slice(-4)
+    .some((r) => r.action.type === "type" && String(r.action.text || "").trim().length > 0);
+  const decision = returnNeedsConfirmation({
+    actionType: action.type,
+    keys: action.keys,
+    focusedField: snapshot.focused,
+    focusedAvailable: snapshot.available,
+    sensitiveContext: typedRecently,
+  });
+  if (!decision.review) return { review: false };
+  const why =
+    decision.reason === "return-in-password-field"
+      ? "A password or secure field is focused, so Return may submit or confirm secret input."
+      : "Field focus is unclear after recent typing, so Return may submit sensitive input.";
+  return { review: true, question: `Approve pressing Return? ${why}` };
+}
+
 async function executeLiveLines(
   lines: unknown,
   signal: AbortSignal,
@@ -1852,6 +2015,8 @@ async function executeLiveLines(
         break;
       }
     }
+    let question = "";
+    let preview: ApprovalPreview | null = null;
     if (cfg.confirm) {
       let boxes: GridControl[] = [];
       if (isRawCoordinateClick(action)) {
@@ -1869,15 +2034,28 @@ async function executeLiveLines(
         signal,
       });
       if (review.review) {
-        const preview = approvalPreviewForAction(action, review.label);
-        setState("waiting_for_user", "Approve this action in the island");
-        const approved = await requestConfirmation(review.question, signal, preview);
-        setState(liveReady ? "listening" : "working");
-        if (!approved) {
-          notes.push(`Denied by user: ${cmd.raw}`);
-          liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
-          continue;
+        question = review.question;
+        preview = await approvalPreviewForAction(action, review.label);
+      }
+    }
+    if (isReturnKeyAction(action)) {
+      const sensitive = await sensitiveReturnReview(action, liveRecords, signal);
+      if (sensitive.review) {
+        if (question) question = `${question} Password or secret context: confirm before submitting.`;
+        else {
+          question = sensitive.question || "Approve pressing Return?";
+          preview = await approvalPreviewForAction(action, "Return");
         }
+      }
+    }
+    if (question) {
+      setState("waiting_for_user", "Approve this action in the island");
+      const approved = await requestConfirmation(question, signal, preview);
+      setState(liveReady ? "listening" : "working");
+      if (!approved) {
+        notes.push(`Denied by user: ${cmd.raw}`);
+        liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
+        continue;
       }
     }
     const pointerX = action.x ?? action.from_x;
@@ -1966,10 +2144,9 @@ async function executeLiveLines(
       note += " (launching; the window may still be opening, look at the next frame before clicking)";
     }
     notes.push(note);
-    // Pointer actions need a beat for the UI to settle; keyboard input can
-    // chain immediately (click, type, press Return).
-    const keyboardLike = action.type === "type" || action.type === "key" || action.type === "launch";
-    await abortableLiveWait(keyboardLike ? 20 : 60, signal);
+    // Pointer actions need a short beat for the UI to settle; keyboard input
+    // can chain almost immediately (click, type, press Return).
+    await abortableLiveWait(liveLineWaitMs(action.type), signal);
   }
   return notes.join("; ") || "Executed";
 }
@@ -2101,9 +2278,34 @@ async function handleLiveLocalUtterance(
     liveAbort?.signal,
   );
   if (liveLocalToken !== token || !transcript.text) return;
-  const command = parseLiveLocalCommand(transcript.text);
+  const command = parseLiveLocalCommand(transcript.text, {
+    numbered: currentNumberedControls(),
+    workflows: loadWorkflows(workflowsFile()),
+  });
   if (!command) return;
   await executeLocalLiveCommand(token, command, transcript.source, Date.now() - started);
+}
+
+function workflowsFile(): string {
+  return defaultWorkflowsFile(cfg.configDir);
+}
+
+/** Save/list/delete workflows: pure local metadata, no desktop action or model. */
+function runWorkflowMetaCommand(command: LiveLocalCommand): { ok: boolean; summary: string } {
+  if (command.kind === "workflow-list") return { ok: true, summary: command.summary };
+  if (command.kind === "workflow-save") {
+    const result = upsertWorkflow(workflowsFile(), command.workflow, command.lines);
+    return result.ok
+      ? { ok: true, summary: command.summary }
+      : { ok: false, summary: `Could not save workflow: ${result.error || "error"}` };
+  }
+  if (command.kind === "workflow-delete") {
+    const result = deleteWorkflow(workflowsFile(), command.workflow);
+    return result.removed
+      ? { ok: true, summary: command.summary }
+      : { ok: false, summary: `Workflow ${command.workflow} was not found.` };
+  }
+  return { ok: false, summary: "" };
 }
 
 async function executeLocalLiveCommand(
@@ -2128,6 +2330,14 @@ async function executeLocalLiveCommand(
     console.error(`[live] local command stop in ${Date.now() - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`);
     return;
   }
+  if (command.kind === "workflow-list" || command.kind === "workflow-save" || command.kind === "workflow-delete") {
+    const meta = runWorkflowMetaCommand(command);
+    sendBar(meta.ok ? { type: "done", summary: meta.summary } : { type: "error", message: meta.summary });
+    rememberLive("action", `${command.phrase} -> ${meta.summary}`.slice(0, 600));
+    deliverLiveNote(meta.summary);
+    console.error(`[live] local workflow ${command.kind} ${meta.ok ? "ok" : "failed"} (transcript ${transcriptMs}ms, ${transcriptSource})`);
+    return;
+  }
   const executor = liveExecutor;
   if (!executor) return;
   let release = tryAcquireLiveAct(`local:${command.kind}`);
@@ -2147,20 +2357,42 @@ async function executeLocalLiveCommand(
   let succeeded = false;
   try {
     if (liveLocalToken !== token) return;
-    const action = command.action;
+    const action =
+      command.kind === "scroll" || command.kind === "key" || command.kind === "click-number" ? command.action : null;
     const signal = liveAbort?.signal;
     let res: ExecResult;
-    if (action.type === "scroll") {
+    let extraNote = "";
+    if (command.kind === "workflow-run") {
+      if (!signal || liveBackend === null) {
+        res = { ok: false, error: "No live session is open." };
+      } else {
+        const workflowOutput = await executeLiveLines(command.lines, signal, `workflow ${command.workflow}`);
+        const failed = /: failed\b|Denied by user|Skipped |Rejected lines|No screen-control session|Stopped by user/.test(workflowOutput);
+        res = failed ? { ok: false, error: workflowOutput.slice(-200) } : { ok: true, detail: workflowOutput };
+        extraNote = ` Result: ${workflowOutput.slice(0, 300)}`;
+      }
+    } else if (!action) {
+      return;
+    } else if (action.type === "scroll") {
       // undefined x/y keeps the pointer where the user left it.
       res = await executor.scroll(undefined, undefined, action.dx ?? 0, action.dy ?? 0, signal);
     } else if (action.type === "key") {
       res = await executor.key(action.keys ?? [], signal);
+    } else if (action.type === "click") {
+      res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
+      if (action.x != null && action.y != null) {
+        sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
+      }
     } else {
       return;
     }
     const finished = Date.now();
     succeeded = res.ok;
-    sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: finished - started });
+    if (action) {
+      sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: finished - started });
+    } else {
+      sendBar(res.ok ? { type: "done", summary: command.summary } : { type: "error", message: res.error || command.summary });
+    }
     if (res.ok) {
       liveLocalRecent = recordLocalExecution(liveLocalRecent, command.signature, command.summary, finished);
       liveLastActionAt = finished;
@@ -2169,7 +2401,7 @@ async function executeLocalLiveCommand(
     console.error(
       `[live] local command ${command.kind} ${res.ok ? "ok" : "failed"} in ${finished - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`,
     );
-    deliverLiveNote(localCommandNote(command));
+    deliverLiveNote(`${localCommandNote(command)}${extraNote}`);
   } catch (err) {
     console.error("[live] local command failed:", err instanceof Error ? err.message : String(err));
     deliverLiveNote(`Local command failed: ${command.summary} Do not assume it ran.`);
@@ -2178,6 +2410,67 @@ async function executeLocalLiveCommand(
       liveLocalRecent = liveLocalRecent.filter((r) => !(r.at === recordAt && r.signature === command.signature));
     }
     release?.();
+  }
+}
+
+/** Typed prompt local commands: numbered picks and workflows, without the model. */
+async function tryHandleTypedLocalCommand(
+  task: string,
+): Promise<{ handled: boolean; ok?: boolean; error?: string }> {
+  const workflows = loadWorkflows(workflowsFile());
+  const command = parseLiveLocalCommand(task, { numbered: currentNumberedControls(), workflows });
+  if (!command) return { handled: false };
+  if (command.kind === "workflow-list" || command.kind === "workflow-save" || command.kind === "workflow-delete") {
+    const meta = runWorkflowMetaCommand(command);
+    sendBar(meta.ok ? { type: "done", summary: meta.summary } : { type: "error", message: meta.summary });
+    rememberLive("action", `${command.phrase} -> ${meta.summary}`.slice(0, 600));
+    if (liveBackend && liveReady) deliverLiveNote(meta.summary);
+    return meta.ok ? { handled: true, ok: true } : { handled: true, ok: false, error: meta.summary };
+  }
+  if (command.kind !== "click-number" && command.kind !== "workflow-run") return { handled: false };
+  const executor = liveExecutor;
+  const signal = liveAbort?.signal;
+  if (!executor || !signal || signal.aborted || liveBackend === null) {
+    return {
+      handled: true,
+      ok: false,
+      error: "Start the live session first, then run workflows or click numbered controls.",
+    };
+  }
+  let release = tryAcquireLiveAct(`typed:${command.kind}`);
+  const deadline = Date.now() + 300;
+  while (!release && Date.now() < deadline) {
+    await sleep(20);
+    release = tryAcquireLiveAct(`typed:${command.kind}`);
+  }
+  if (!release) return { handled: true, ok: false, error: "Busy: another action is still running." };
+  try {
+    let res: ExecResult;
+    let extraNote = "";
+    if (command.kind === "click-number") {
+      const action = command.action;
+      res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
+      if (action.x != null && action.y != null) sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
+      sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error });
+    } else {
+      const output = await executeLiveLines(command.lines, signal, `workflow ${command.workflow}`);
+      const failed = /: failed\b|Denied by user|Skipped |Rejected lines|No screen-control session|Stopped by user/.test(output);
+      res = failed ? { ok: false, error: output.slice(-200) } : { ok: true, detail: output };
+      extraNote = ` Result: ${output.slice(0, 300)}`;
+      sendBar(res.ok ? { type: "done", summary: command.summary } : { type: "error", message: res.error || command.summary });
+    }
+    rememberLive("action", `${command.phrase} -> ${res.ok ? "ok locally" : `failed ${res.error || "error"}`}`.slice(0, 600));
+    if (res.ok) {
+      liveLastActionAt = Date.now();
+      deliverLiveNote(`${localCommandNote(command)}${extraNote}`);
+      return { handled: true, ok: true };
+    }
+    deliverLiveNote(`Local command failed: ${command.summary} Do not assume it ran.`);
+    return { handled: true, ok: false, error: res.error || command.summary };
+  } catch (err) {
+    return { handled: true, ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    release();
   }
 }
 
@@ -2193,7 +2486,9 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       console.error("[live] repeated call answered from cache:", call.name, call.id);
       liveLastToolResultAt = Date.now();
       if (liveBackend === backend) {
-        backend.sendToolResult(call.id, call.name, cached.output, cached.frame ?? liveBus?.latest()?.jpeg);
+        const rawFrame = cached.frame ?? liveBus?.latest()?.jpeg;
+        const safeFrame = rawFrame ? await protectFrameForModel(rawFrame, liveBus?.latest()) : null;
+        backend.sendToolResult(call.id, call.name, cached.output, safeFrame ?? undefined);
       }
       continue;
     }
@@ -2335,9 +2630,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
                   const { frame: frameAfter, changed: screenChanged } = await waitForSettledFrame(
                     frameBefore,
                     backend,
-                    launchesWindow
-                      ? { minMs: 150, settleMs: 320, timeoutMs: 2800 }
-                      : { minMs: 100, settleMs: 160, timeoutMs: 600 },
+                    launchesWindow ? liveSettleOptions(true) : liveSettleOptions(false),
                     ac.signal,
                   );
                   freshFrame = frameAfter;
@@ -2384,6 +2677,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
         if (!items.length) {
           output = "No accessible controls found in the active window. Use click box on the visible frame instead.";
         } else {
+          rememberNumberedControls(items);
           sendOverlay({ type: "numbers", items: items.map((it) => ({ n: it.n, x: it.click_x, y: it.click_y })) });
           output =
             JSON.stringify(items) +
@@ -2554,13 +2848,22 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       }
       if (liveBackend !== backend) return; // finally caches a cancelled answer
       if (!freshFrame) freshFrame = liveBus?.latest()?.jpeg;
-      if (freshFrame) liveModelFrameThumb = grayThumb(freshFrame) ?? liveModelFrameThumb;
+      let safeFreshFrame: Buffer | undefined;
+      if (freshFrame) {
+        liveModelFrameThumb = grayThumb(freshFrame) ?? liveModelFrameThumb;
+        const protectedFrame = await protectFrameForModel(freshFrame, liveBus?.latest());
+        if (protectedFrame) {
+          safeFreshFrame = protectedFrame;
+        } else {
+          output += "\n\nFrame withheld: a focused password field could not be safely redacted. Ask the user to move focus away before relying on vision.";
+        }
+      }
       const frameAge = liveBus?.latest() ? Date.now() - liveBus.latest()!.capturedAt : -1;
       console.error(`[live] tool result ${call.name} + frame age ${frameAge}ms`);
       liveLastToolResultAt = Date.now();
-      backend.sendToolResult(call.id, call.name, output, freshFrame);
+      backend.sendToolResult(call.id, call.name, output, safeFreshFrame);
       answered = true;
-      storeAnsweredCall(cacheKey, { output, frame: freshFrame });
+      storeAnsweredCall(cacheKey, { output, frame: safeFreshFrame });
       console.error(`[live] latency call->result ${Date.now() - callStarted}ms (${call.name})`);
     } finally {
       liveInFlightCalls.delete(cacheKey);
@@ -2577,7 +2880,7 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
   }
   if (liveBackend === backend && liveBus) {
     const f = liveBus.latest();
-    if (f) sendLiveFrame(backend, f.jpeg);
+    if (f) await sendLiveFrame(backend, f);
   }
 }
 
@@ -2657,7 +2960,7 @@ function execAtspi(args: string[], timeoutMs = ATSPI_TIMEOUT_MS, signal?: AbortS
           timeout: timeoutMs,
           maxBuffer: 512 * 1024,
           signal,
-          env: sanitizedChildEnv(process.env, { OPENDIVE_PID: String(process.pid) }),
+          env: minimalChildEnv(process.env, { OPENDIVE_PID: String(process.pid) }),
         },
         (err, stdout) => {
           if (err) return done(null);
@@ -2902,6 +3205,29 @@ function atspiToGrid(hits: AtspiHit[]): AtspiGridHit[] {
   return atspiHitsToGrid(hits, currentScreenGeometry());
 }
 
+function rememberNumberedControls(items: AtspiGridHit[]): void {
+  liveNumberedControls = {
+    at: Date.now(),
+    controls: items.map((it) => ({
+      n: it.n,
+      click_x: it.click_x,
+      click_y: it.click_y,
+      name: it.name || undefined,
+      box: it.box,
+    })),
+  };
+}
+
+function currentNumberedControls(): NumberedControl[] {
+  const state = liveNumberedControls;
+  if (!state) return [];
+  if (Date.now() - state.at > NUMBERED_SELECTION_TTL_MS) {
+    liveNumberedControls = null;
+    return [];
+  }
+  return state.controls;
+}
+
 let tesseractChecked = false;
 let tesseractPath: string | null = null;
 
@@ -2972,7 +3298,7 @@ function ocrWordsOnFrame(frame: Frame, signal?: AbortSignal, timeoutMs = 1500): 
       finish({ available: true, words: [], error: "OCR aborted" });
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"], env: sanitizedChildEnv() });
+    const proc = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"], env: minimalChildEnv() });
     child = proc;
     timer = setTimeout(() => {
       killChild();
@@ -3219,7 +3545,7 @@ async function enableChromeAccessibility(): Promise<{
     }
     try {
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(plan.binary, plan.args, { detached: true, stdio: "ignore", env: sanitizedChildEnv() });
+        const child = spawn(plan.binary, plan.args, { detached: true, stdio: "ignore", env: minimalChildEnv() });
         child.once("spawn", () => {
           child.unref();
           resolve();
@@ -3318,9 +3644,7 @@ async function executeStreamingDelegateLine(
       const settled = await waitForSettledFrame(
         beforeJpeg ?? undefined,
         backend,
-        launchesWindow
-          ? { minMs: 150, settleMs: 320, timeoutMs: 2800 }
-          : { minMs: 100, settleMs: 160, timeoutMs: 600 },
+        launchesWindow ? liveSettleOptions(true) : liveSettleOptions(false),
         signal,
       );
       changed = settled.changed;
@@ -3563,10 +3887,11 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
           coordinateReview: freshCoordinateReviewBoxes,
           decider: getDecider(),
           semanticContext: (action) => ({ label: action.target || undefined }),
+          sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
           ui: {
             status: () => {},
             confirm: async (question, signal, meta) => {
-              const preview = meta?.preview ?? (meta?.action ? approvalPreviewForAction(meta.action) : null);
+              const preview = meta?.preview ?? (meta?.action ? await approvalPreviewForAction(meta.action) : null);
               return requestConfirmation(question, signal, preview);
             },
           },
@@ -3613,7 +3938,7 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
       sendOverlay({ type: "agent-pointer", x: 500, y: 500, click: false });
       sendVoiceEvent("listening", { model: `${backend.provider}:${backend.model}` });
       flushLiveNotes(backend);
-      if (liveBus?.latest()) sendLiveFrame(backend, liveBus.latest()!.jpeg);
+      if (liveBus?.latest()) void sendLiveFrame(backend, liveBus.latest()!);
       // Only a connection that stays up resets the reconnect backoff, so a
       // provider that accepts then immediately drops cannot cause a storm.
       if (liveStableTimer) clearTimeout(liveStableTimer);
@@ -3634,12 +3959,12 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
       liveActionAbort?.abort();
       console.error("[live] user speech");
       sendVoiceEvent("speech");
-      if (liveBus?.latest()) sendLiveFrame(backend, liveBus.latest()!.jpeg);
+      if (liveBus?.latest()) void sendLiveFrame(backend, liveBus.latest()!);
       break;
     case "speech_end":
       liveUserSpeaking = false;
       liveSpeechEndedAt = Date.now();
-      if (liveBus?.latest()) sendLiveFrame(backend, liveBus.latest()!.jpeg);
+      if (liveBus?.latest()) void sendLiveFrame(backend, liveBus.latest()!);
       break;
     case "user_transcript": {
       // Gemini streams input transcription chunks; accumulate non-final ones.
@@ -3807,19 +4132,22 @@ function thumbChanged(prev: GrayThumb | null, next: GrayThumb | null): boolean {
   return diffGray(prev.data, next.data, prev.width, prev.height).changed;
 }
 
-/** Send a frame and remember it as the newest view the model has seen. */
-function sendLiveFrame(backend: LiveBackend, jpeg: Buffer): void {
+/** Redact, send a frame, and remember it as the newest view the model has seen. */
+async function sendLiveFrame(backend: LiveBackend, frame: Frame): Promise<void> {
+  if (liveBackend !== backend) return;
+  const safe = await protectFrameForModel(frame.jpeg, { width: frame.width, height: frame.height });
+  if (!safe || liveBackend !== backend) return;
   liveLastFrameSentAt = Date.now();
-  const thumb = grayThumb(jpeg);
+  const thumb = grayThumb(frame.jpeg);
   if (thumb) liveModelFrameThumb = thumb;
-  backend.sendFrame(jpeg);
+  backend.sendFrame(safe);
 }
 
 async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal: AbortSignal): Promise<void> {
   let lastId = bus.latest()?.id ?? 0;
   const maxFps = Math.max(0.1, backend.maxFps || 1);
   const minGap = 1000 / maxFps;
-  const idleGap = Math.max(minGap, 2000);
+  const idleGap = Math.max(minGap, LIVE_IDLE_FRAME_GAP_MS);
   while (!signal.aborted && liveBackend === backend) {
     const f = await bus.waitForNext(lastId, 500);
     if (signal.aborted || liveBackend !== backend) break;
@@ -3836,7 +4164,7 @@ async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal:
         const latest = bus.latest();
         if (latest) {
           lastId = Math.max(lastId, latest.id);
-          sendLiveFrame(backend, latest.jpeg);
+          await sendLiveFrame(backend, latest);
         }
       }
       continue;
@@ -3847,7 +4175,7 @@ async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal:
     // speech_start or action wake-up shortens the remaining wait at once.
     while (!signal.aborted && liveBackend === backend) {
       const active =
-        liveUserSpeaking || Date.now() - liveLastActionAt < 8000 || liveDelegateRunning || Boolean(liveDelegateSession);
+        liveUserSpeaking || Date.now() - liveLastActionAt < LIVE_ACTIVE_WINDOW_MS || liveDelegateRunning || Boolean(liveDelegateSession);
       const wait = active ? minGap : idleGap;
       const remain = wait - (Date.now() - liveLastFrameSentAt);
       if (remain <= 0) break;
@@ -3859,7 +4187,7 @@ async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal:
     lastId = Math.max(lastId, fresh.id);
     const freshThumb = grayThumb(fresh.jpeg);
     if (!thumbChanged(liveModelFrameThumb, freshThumb)) continue;
-    sendLiveFrame(backend, fresh.jpeg);
+    await sendLiveFrame(backend, fresh);
   }
 }
 
@@ -4054,7 +4382,7 @@ async function reconnectLiveBackend(attempt: number): Promise<void> {
     sendOverlay({ type: "status", state: "listening" });
     sendVoiceEvent("listening", { model: `${active.provider}:${active.model}` });
     flushLiveNotes(active);
-    if (bus.latest()) sendLiveFrame(active, bus.latest()!.jpeg);
+    if (bus.latest()) void sendLiveFrame(active, bus.latest()!);
     console.error("[live] reconnected", active.provider, active.model);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -4294,7 +4622,7 @@ async function startLiveSession(): Promise<void> {
     setState("listening");
     if (process.platform !== "linux") sendBar({ type: "live-mic", active: true });
     sendVoiceEvent("listening", { model: `${cfg.liveProvider}:${liveModelName()}` });
-    if (liveBus?.latest()) sendLiveFrame(backend, liveBus.latest()!.jpeg);
+    if (liveBus?.latest()) void sendLiveFrame(backend, liveBus.latest()!);
     const testText = (process.env.OPENDIVE_LIVE_TEST_TEXT || "").trim();
     if (testText) {
       setTimeout(() => {
@@ -4415,7 +4743,7 @@ function detectCodex(): CodexAvailability {
         const res = spawnSync(found, ["--version"], {
           timeout: 1500,
           encoding: "utf8",
-          env: sanitizedChildEnv(),
+          env: minimalChildEnv(),
         });
         const out = `${res.stdout || ""}${res.stderr || ""}`.trim().split(/\r?\n/)[0] || "";
         version = out ? out.slice(0, 80) : null;
@@ -4431,7 +4759,7 @@ function detectCodex(): CodexAvailability {
 function probeCommand(bin: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
     try {
-      execFile(bin, args, { timeout: 4000, encoding: "utf8", env: sanitizedChildEnv() }, (err, stdout, stderr) => {
+      execFile(bin, args, { timeout: 4000, encoding: "utf8", env: minimalChildEnv() }, (err, stdout, stderr) => {
         resolve({ ok: !err, out: `${stdout || ""}${stderr || ""}`.trim() });
       });
     } catch {
@@ -4516,6 +4844,22 @@ async function collectOnboardingChecksLive(): Promise<EnvironmentCheck[]> {
   );
 }
 
+async function refreshOllamaDiscovery(force = false): Promise<OllamaDiscovery> {
+  if (!force && ollamaDiscoveryCheckedAt && Date.now() - ollamaDiscoveryCheckedAt < 30_000) return ollamaDiscovery;
+  if (ollamaDiscoveryRefresh) return ollamaDiscoveryRefresh;
+  ollamaDiscoveryRefresh = detectOllama({ timeoutMs: 350 })
+    .then((result) => {
+      ollamaDiscovery = result;
+      ollamaDiscoveryCheckedAt = Date.now();
+      return result;
+    })
+    .catch(() => ollamaDiscovery)
+    .finally(() => {
+      ollamaDiscoveryRefresh = null;
+    });
+  return ollamaDiscoveryRefresh;
+}
+
 function settingsPayload(): Record<string, unknown> {
   const storedSettings = readJsonFile(SETTINGS_FILE);
   return {
@@ -4539,7 +4883,11 @@ function settingsPayload(): Record<string, unknown> {
     actorModel: cfg.model,
     presets: PROVIDER_PRESETS,
     codex: detectCodex(),
-    keyStorage: { encrypted: keysEncryptedAtRest },
+    keyStorage: keyStorageInfo(activeSafeStorage, keysEncryptedAtRest),
+    discovery: {
+      ollama: { ...ollamaDiscovery, suggestedModel: pickOllamaModel(ollamaDiscovery.models) },
+      envHints: detectEnvProviderHints(process.env),
+    },
     firstRunCompleted: storedSettings.firstRunCompleted === true,
     offlineDemo: cfg.offlineDemo,
     voiceAsrProvider: cfg.voiceAsrProvider,
@@ -4661,6 +5009,27 @@ function createOnboardingWindow(section?: string): void {
   void onboardingWin.loadFile(path.join(__dirname, "renderer", "onboarding.html"), query ? { query } : undefined);
 }
 
+function liveWindowContents(windows: Array<BrowserWindow | null>): Electron.WebContents[] {
+  return windows
+    .filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
+    .map((win) => win.webContents);
+}
+
+function isSettingsSender(evt: unknown): boolean {
+  const sender = (evt as { sender?: unknown } | null | undefined)?.sender;
+  return isTrustedSender(sender, liveWindowContents([settingsWin]));
+}
+
+function isSettingsOrOnboardingSender(evt: unknown): boolean {
+  const sender = (evt as { sender?: unknown } | null | undefined)?.sender;
+  return isTrustedSender(sender, liveWindowContents([settingsWin, onboardingWin]));
+}
+
+function isSettingsOnboardingOrBarSender(evt: unknown): boolean {
+  const sender = (evt as { sender?: unknown } | null | undefined)?.sender;
+  return isTrustedSender(sender, liveWindowContents([settingsWin, onboardingWin, bar]));
+}
+
 function registerIpc(): void {
   loadLiveHistory();
   ipcMain.handle("opendive:info", () => ({
@@ -4731,11 +5100,14 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("opendive:settings-open", () => {
+    void refreshOllamaDiscovery();
     createSettingsWindow();
     return true;
   });
 
-  ipcMain.handle("opendive:onboarding", async () => {
+  ipcMain.handle("opendive:onboarding", async (evt) => {
+    if (!isSettingsOrOnboardingSender(evt)) return { error: "Untrusted sender." };
+    await refreshOllamaDiscovery();
     const checks = await collectOnboardingChecksLive();
     return {
       version: appVersion(),
@@ -4748,7 +5120,10 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle("opendive:onboarding-checks", async () => {
+  ipcMain.handle("opendive:onboarding-checks", async (evt) => {
+    if (!isSettingsOnboardingOrBarSender(evt)) {
+      return { error: "Untrusted sender.", checks: [], summary: null, codex: null, chromeAccessibility: { ...chromeAccessibility } };
+    }
     const checks = await collectOnboardingChecksLive();
     return {
       checks,
@@ -4771,7 +5146,8 @@ function registerIpc(): void {
     deepseekApiKey: { cfgField: "deepseekApiKey", label: "DeepSeek" },
   };
 
-  ipcMain.handle("opendive:key-reveal", (_evt, field: unknown) => {
+  ipcMain.handle("opendive:key-reveal", (evt, field: unknown) => {
+    if (!isSettingsSender(evt)) return { ok: false, error: "Untrusted sender." };
     if (typeof field !== "string" || !KEY_FIELD_MAP[field]) return { ok: false, error: "Unknown key field." };
     const stored = readStoredKeys();
     const raw = (stored as Record<string, unknown>)[field];
@@ -4780,7 +5156,8 @@ function registerIpc(): void {
     return { ok: true, key: value };
   });
 
-  ipcMain.handle("opendive:key-clear", async (_evt, field: unknown) => {
+  ipcMain.handle("opendive:key-clear", async (evt, field: unknown) => {
+    if (!isSettingsSender(evt)) return { ok: false, error: "Untrusted sender." };
     if (typeof field !== "string" || !KEY_FIELD_MAP[field]) return { ok: false, error: "Unknown key field." };
     const meta = KEY_FIELD_MAP[field];
     const answer = await dialog.showMessageBox({
@@ -4815,12 +5192,14 @@ function registerIpc(): void {
     return { ok: true, settings: settingsPayload() };
   });
 
-  ipcMain.handle("opendive:clipboard-write", (_evt, text: unknown) => {
+  ipcMain.handle("opendive:clipboard-write", (evt, text: unknown) => {
+    if (!isSettingsOnboardingOrBarSender(evt)) return false;
     if (typeof text === "string") clipboard.writeText(text.slice(0, 4000));
     return true;
   });
 
-  ipcMain.handle("opendive:install-dependency", async (_evt, id: unknown) => {
+  ipcMain.handle("opendive:install-dependency", async (evt, id: unknown) => {
+    if (!isSettingsOrOnboardingSender(evt)) return { ok: false, error: "Untrusted sender." };
     if (typeof id !== "string") return { ok: false, error: "Unknown dependency." };
     const managers: PackageManager[] = [];
     const managerBins: Array<[PackageManager, string]> = [
@@ -4862,7 +5241,7 @@ function registerIpc(): void {
       execFile(
         command,
         args,
-        { timeout: 300_000, maxBuffer: 1024 * 1024, env: { ...process.env } },
+        { timeout: 300_000, maxBuffer: 1024 * 1024, env: minimalChildEnv(process.env) },
         (err, stdout, stderr) => {
           const tail = `${stdout || ""}\n${stderr || ""}`.trim().slice(-600);
           if (err) {
@@ -4890,7 +5269,10 @@ function registerIpc(): void {
     if (onboardingWin && !onboardingWin.isDestroyed()) onboardingWin.close();
   });
 
-  ipcMain.handle("opendive:settings", () => settingsPayload());
+  ipcMain.handle("opendive:settings", async () => {
+    await refreshOllamaDiscovery();
+    return settingsPayload();
+  });
 
   ipcMain.handle("opendive:chrome-enable-accessibility", () => enableChromeAccessibility());
 
@@ -5228,11 +5610,24 @@ function registerShortcuts(): void {
   }
 }
 
+function warmAtspiBridge(): void {
+  if (process.platform !== "linux" || !atspiScriptPath()) return;
+  const bridge = getAtspiBridge();
+  if (!bridge) return;
+  void bridge
+    .request({ op: "apps", pid: process.pid, wayland: isWaylandEnv() }, { timeoutMs: ATSPI_BRIDGE_TIMEOUT_MS })
+    .catch(() => {
+      /* warm-up is best effort */
+    });
+}
+
 app.whenReady().then(() => {
   applyStoredSettings();
   setupUpdater();
   registerIpc();
   createWindows();
+  warmAtspiBridge();
+  void refreshOllamaDiscovery(true);
   setupTray();
   if (app.isPackaged) setTimeout(() => void checkForUpdates(true), 4500);
   writePidFile();

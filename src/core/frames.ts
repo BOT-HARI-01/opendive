@@ -2,6 +2,7 @@
  * Synthetic frame providers for virtual runs, UI dry-runs, and tests.
  */
 import { execFileSync } from "node:child_process";
+import { minimalChildEnv } from "./scrub";
 import type { Frame } from "../types";
 import type { FrameProvider } from "./session";
 
@@ -19,7 +20,7 @@ export function syntheticFrame(width = 1280, height = 800): Frame {
         "-loglevel", "error", "-f", "lavfi", "-i", `color=c=0x10161f:s=${width}x${height}`,
         "-frames:v", "1", "-q:v", "8", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
       ],
-      { timeout: 5000, maxBuffer: 8 * 1024 * 1024 },
+      { timeout: 5000, maxBuffer: 8 * 1024 * 1024, env: minimalChildEnv() },
     );
   } catch {
     jpeg = TINY_FALLBACK_JPEG;

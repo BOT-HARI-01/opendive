@@ -3,7 +3,7 @@
  * PipeWire) and pure TypeScript PCM analysis. No native modules, no Python.
  */
 import { spawn } from "node:child_process";
-import { sanitizedChildEnv } from "../core/scrub";
+import { minimalChildEnv } from "../core/scrub";
 
 export class VoiceError extends Error {
   readonly code?: string;
@@ -292,7 +292,7 @@ export class RawMicStream {
     const args = ["-hide_banner", "-loglevel", "error", "-f", inputFormat, "-i", input, "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"];
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
+      child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
     } catch (err) {
       this.stopped = true;
       this.opts.onFatal?.(new VoiceError(`could not start microphone stream: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
@@ -492,7 +492,7 @@ export class ContinuousVoiceListener {
     let child: ReturnType<typeof spawn>;
     try {
       const spawnFn = o.spawnProcess ?? spawn;
-      child = spawnFn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child = spawnFn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
     } catch (err) {
       this.stopped = true;
       o.onFatal?.(new VoiceError(`could not start microphone capture: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
@@ -631,7 +631,7 @@ export class VoiceRecorder {
       ];
       let child: ReturnType<typeof spawn>;
       try {
-        child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: sanitizedChildEnv() });
+        child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
       } catch (err) {
         reject(new VoiceError(`could not start microphone capture: ${err instanceof Error ? err.message : String(err)}`, "spawn"));
         return;
