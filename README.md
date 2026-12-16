@@ -8,7 +8,7 @@
 
 Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. First-run onboarding picks a provider, checks permissions and Chrome accessibility, and offers an offline local-command demo with no key. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
 
-- Publisher: `BOT-HARI-01` | Version: `0.3.0` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.3.2` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website: <https://bot-hari-01.github.io/opendive/>
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
@@ -35,13 +35,13 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.3.2 release.** Linux x64 AppImage and tar.gz are published on the [v0.3.2 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.2); macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.2.
+**Status: v0.3.2 release workflow.** Linux x64 AppImage and tar.gz are attached to the [v0.3.2 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.2) once the release workflow completes; macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.2.
 
 ```bash
 # Linux x64: download the v0.3.2 assets, then verify and run
 sha256sum -c SHA256SUMS
-chmod +x Opendive-Linux-0.3.0-x86_64.AppImage
-./Opendive-Linux-0.3.0-x86_64.AppImage
+chmod +x Opendive-Linux-0.3.2-x86_64.AppImage
+./Opendive-Linux-0.3.2-x86_64.AppImage
 ```
 
 Each tag release publishes `SHA256SUMS`, per-artifact keyless Sigstore bundles (`*.sigstore.json`), and GitHub build provenance attestations (`*.attestation.json`). Verify with `cosign verify-blob` and `gh attestation verify` using the commands in [docs/SIGNING.md](./docs/SIGNING.md). Linux binaries are unsigned and verified by checksums and signatures. macOS builds are ad-hoc signed or unsigned and not notarized because Apple notarization requires a paid Apple Developer account. Windows installers are signed through the free SignPath Foundation only when the repository signing variables and secret are configured; otherwise they stay unsigned. No paid signing account or fake secret is used.
@@ -358,7 +358,7 @@ This table reflects this repository and public project documentation reviewed on
 - [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks, fixed task list, and how to reproduce them. Local smoke numbers are measured; live provider latency and task success remain unfilled until recorded from a live session log.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
 - [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, key storage, scrubbing, and reporting.
-- [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.2.md](./docs/PLAN-v0.3.2.md): architecture notes and v0.3.2 plan.
+- [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.0.md](./docs/PLAN-v0.3.0.md): architecture notes and v0.3.2 plan.
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [SUPPORT.md](./SUPPORT.md), [CHANGELOG.md](./CHANGELOG.md).
 
 ## Development
@@ -399,7 +399,7 @@ opendive/
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
   scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, release-checksums.mjs
   site/                     # landing page, Skydive alternative page, download resolver
-  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.2.md
+  docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.0.md
   .github/                  # workflows (ci.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
 ```
 
