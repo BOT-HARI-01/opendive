@@ -61,13 +61,28 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
   const quoted = (rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'"));
 
   // click @"Control name", double @"...", rightclick @"..." resolve through
-  // AT-SPI at dispatch time instead of trusting model coordinates.
+  // AT-SPI at dispatch time instead of trusting model coordinates. Optional
+  // trailing window=<token>/control=<token> pins the exact accessible control.
   if (rest.startsWith("@") && ["click", "double", "doubleclick", "rightclick", "right_click"].includes(verb)) {
-    const target = unquote(rest.slice(1).trim());
+    let body = rest.slice(1).trim();
+    let windowToken = "";
+    let controlToken = "";
+    for (let n = 0; n < 2; n += 1) {
+      const mTok = /\s+(window|control)=("[^"]*"|'[^']*'|\S+)\s*$/.exec(body);
+      if (!mTok) break;
+      const val = unquote(mTok[2]);
+      if (mTok[1] === "window" && !windowToken) windowToken = val;
+      else if (mTok[1] === "control" && !controlToken) controlToken = val;
+      body = body.slice(0, mTok.index).trim();
+    }
+    const target = unquote(body);
     if (!target) return null;
     const type =
       verb === "click" ? "click" : verb === "double" || verb === "doubleclick" ? "double_click" : "right_click";
-    return { kind: "action", action: { type, target }, raw };
+    const action: Action = { type, target };
+    if (windowToken) action.window = windowToken;
+    if (controlToken) action.control = controlToken;
+    return { kind: "action", action, raw };
   }
 
   switch (verb) {

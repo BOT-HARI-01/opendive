@@ -23,6 +23,8 @@
     voiceInput: $("voiceInput"),
     voiceAsr: $("voiceAsr"),
     captureInfo: $("captureInfo"),
+    chromeA11yCard: $("chromeA11yCard"),
+    chromeA11yNote: $("chromeA11yNote"),
     sessionMeta: $("sessionMeta"),
     historyCount: $("historyCount"),
     clearHistory: $("clearHistory"),
@@ -123,8 +125,8 @@
 
   function applyState(s) {
     if (!s) return;
-    el.version.textContent = s.version || "0.2.0";
-    if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.0";
+    el.version.textContent = s.version || "0.2.1";
+    if (el.versionFooter) el.versionFooter.textContent = s.version || "0.2.1";
     if (s.update) applyUpdateState(s.update);
     el.liveProvider.value = s.liveProviderPreference || "auto";
     const pick = (select, value) => {
@@ -172,6 +174,12 @@
       }
     } else {
       el.sessionMeta.textContent = "clean";
+    }
+    const chrome = s.chromeAccessibility;
+    if (el.chromeA11yCard && el.chromeA11yNote) {
+      const warning = chrome && chrome.warning ? String(chrome.warning) : "";
+      el.chromeA11yCard.hidden = !warning;
+      el.chromeA11yNote.textContent = warning;
     }
     el.shortcuts.replaceChildren();
     const entries = [
@@ -265,6 +273,11 @@
     if (!ev) return;
     if (ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
     if (ev.type === "update") applyUpdateState(ev);
+    if (ev.type === "chrome-accessibility" && ev.chromeAccessibility && el.chromeA11yCard && el.chromeA11yNote) {
+      const warning = ev.chromeAccessibility.warning ? String(ev.chromeAccessibility.warning) : "";
+      el.chromeA11yCard.hidden = !warning;
+      el.chromeA11yNote.textContent = warning;
+    }
   });
   el.save.addEventListener("click", () => void save());
   for (const [, id] of keyInputs) {

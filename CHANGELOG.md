@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-16
+
+### Added
+
+- **Active-window AT-SPI targeting:** `native/linux/atspi_find.py` scopes results to the frontmost window's application using X11 `_NET_ACTIVE_WINDOW` / `_NET_WM_PID` via optional `python-xlib`, with an AT-SPI `ACTIVE` window-role fallback. Hits include stable `window` and `control` tokens. New `--matches <window> <control> <name>` mode re-queries the active window and prints `{ok, x, y, width, height}`; new `--apps` mode lists AT-SPI applications.
+- **Fresh dispatch verification:** `click @"Name"` / `double` / `rightclick` support optional `window=<token> control=<token>` pinning and always re-query `--matches` at dispatch time, updating coordinates or failing with a fresh-frame note if the control vanished or changed. Only `find`/`show_numbers` queries are cached (~2 s).
+- **Unlabelled click review:** with confirmation enabled, raw coordinate clicks get a concise preview through the existing bar confirmation flow when the context is risky or the target is not near any accessible control from the cached active-window list.
+- **OCR fallback for `find`:** when AT-SPI misses and `tesseract` is on `PATH`, `find` returns local OCR text boxes/click coordinates from the live frame (marked `source: "ocr"`); unavailable tesseract is skipped gracefully with a note.
+- **Chrome accessibility check:** startup/runtime detection warns once, sends a bar notice, and shows a Settings card when Chrome is running without AT-SPI. Docs include `--force-renderer-accessibility` and `chrome://accessibility`; Chrome is never restarted.
+- **Tests:** pure helper tests for token parsing/matching, review/stale/Chrome decisions, OCR parsing, plus a node-invoked Python mock test for `--list`, `--matches`, and `--apps`.
+
+### Fixed
+
+- Stale-target ROI rejection uses the shared pure guard helper against the frame the model actually saw.
+
 ## [Unreleased]
 
 ### Added

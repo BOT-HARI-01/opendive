@@ -8,7 +8,7 @@
 
 Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
 
-- Publisher: `BOT-HARI-01` | Version: `0.2.0` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.2.1` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website: <https://bot-hari-01.github.io/opendive/>
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
@@ -35,12 +35,12 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.2.0 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.0 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.0); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
+**Status: v0.2.1 release.** Linux x64 AppImage and tar.gz are published on the [v0.2.1 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.2.1); macOS and Windows builds are produced by the release workflow on their native runners (experimental, unsigned). You can also build from source with the commands below.
 
 ```bash
-# Linux x64: download from the v0.2.0 release, then
-chmod +x Opendive-Linux-0.2.0-x86_64.AppImage
-./Opendive-Linux-0.2.0-x86_64.AppImage
+# Linux x64: download from the v0.2.1 release, then
+chmod +x Opendive-Linux-0.2.1-x86_64.AppImage
+./Opendive-Linux-0.2.1-x86_64.AppImage
 ```
 
 | Platform | Assets produced by electron-builder | Command | Status |

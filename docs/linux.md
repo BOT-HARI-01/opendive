@@ -23,14 +23,36 @@ Optional components:
 
 - **Local speech-to-text:** whisper.cpp `whisper-server` and a `ggml-tiny.en.bin` or `ggml-base.en.bin` model (see below).
 - **Echo cancellation:** `pactl` from `pulseaudio-utils` (or PipeWire's PulseAudio compatibility layer). Opendive loads a transient `module-echo-cancel` source and unloads it when the live session stops. Set `OPENDIVE_LIVE_AEC=0` to disable.
-- **AT-SPI target lookup (`find`, `show_numbers`, and `click @"Control name"`):** Python 3 with PyGObject and the AT-SPI 2.0 typelib. On Ubuntu 24.04 this is usually `python3-gi` and `gir1.2-atspi-2.0`. Verify with:
+- **AT-SPI target lookup (`find`, `show_numbers`, and `click @"Control name"`):** Python 3 with PyGObject and the AT-SPI 2.0 typelib. On Ubuntu 24.04 this is usually `python3-gi` and `gir1.2-atspi-2.0`. For active-window detection through X11 root properties, install `python3-xlib` as well. Verify with:
 
   ```bash
   python3 -c "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi; print('AT-SPI ok')"
+  python3 -c "import Xlib; print('python-xlib ok')"   # optional
   ```
 
-  This helper is optional. If it is missing or an app does not expose accessibility, `find` and `show_numbers` return no matches and the model falls back to visible-frame targeting. The core app does not need Python.
+  On Linux the helper scopes results to the frontmost window's application. It reads `_NET_ACTIVE_WINDOW` / `_NET_WM_PID` through `python-xlib` when available, and otherwise falls back to AT-SPI window roles with the `ACTIVE`/`VISIBLE` states. Every hit includes stable `window` and `control` tokens (X11 pid+xid or AT-SPI object path) alongside `name`, `role`, and screen-pixel `x`/`y`/`width`/`height`. `atspi_find.py --apps` lists running AT-SPI applications, and `atspi_find.py --matches <window> <control> <name>` re-queries the active window and prints `{ok, x, y, width, height}`.
+
+  This helper is optional. If it is missing or an app does not expose accessibility, `find` and `show_numbers` return no matches and the model falls back to visible-frame targeting (or OCR when tesseract is installed). The core app does not need Python.
+- **OCR fallback for `find` (optional):** `tesseract` with TSV output on `PATH`. When AT-SPI has no match, `find` runs `tesseract --psm 11 tsv` locally on the newest live frame and returns text boxes/click coordinates (marked `source: "ocr"`, not AX-verified). If `tesseract` is not installed the fallback is skipped gracefully with a clear note in the tool result, and the model uses `click box` on the visible frame.
 - **Diagnostics:** `gdbus`, `xwininfo`.
+
+## Chrome accessibility (AT-SPI)
+
+Chrome does not expose its accessibility tree to Linux AT-SPI unless accessibility is enabled. Opendive checks at startup and while running whether a Chrome/Chromium process is running and whether it appears in AT-SPI (`atspi_find.py --apps`). It never restarts or reconfigures Chrome for you. If Chrome is running without AT-SPI, Opendive logs a warning once, shows a notice on the bar, and displays a notice card in Settings.
+
+Start Chrome with the renderer accessibility flag:
+
+```bash
+google-chrome --force-renderer-accessibility
+```
+
+or, for Chromium:
+
+```bash
+chromium --force-renderer-accessibility
+```
+
+Alternatively, open `chrome://accessibility` in the running browser and enable **Accessibility mode** (or enable it for the relevant tabs). With either method, `find`, `show_numbers`, and `click @"Control name"` can resolve Chrome controls through AT-SPI. Without it, Chrome still works through visible-frame `click box` targeting and the optional OCR fallback in `find`.
 
 ## GNOME portal setup
 
@@ -121,14 +143,14 @@ This runs the strict TypeScript build, copies renderer assets into `dist/`, and 
 Run the AppImage:
 
 ```bash
-chmod +x release/Opendive-Linux-0.2.0-x86_64.AppImage
-./release/Opendive-Linux-0.2.0-x86_64.AppImage
+chmod +x release/Opendive-Linux-0.2.1-x86_64.AppImage
+./release/Opendive-Linux-0.2.1-x86_64.AppImage
 ```
 
 If your system does not have FUSE available, try:
 
 ```bash
-./release/Opendive-Linux-0.2.0-x86_64.AppImage --appimage-extract-and-run
+./release/Opendive-Linux-0.2.1-x86_64.AppImage --appimage-extract-and-run
 ```
 
 For the tarball, extract it and run the `opendive` executable inside.
@@ -143,7 +165,10 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 | Portal fails to start or no screen frame arrives | Run `npm run cli -- doctor` and confirm `ScreenCast v5`, `RemoteDesktop v2`, and GStreamer `pipewiresrc` are OK. Check `gst-inspect-1.0 pipewiresrc`. |
 | Microphone does not start | Confirm `ffmpeg -version` works, check `pactl info` for the default source, and set `OPENDIVE_AUDIO_INPUT` to the correct source name. `npm run cli -- listen --save clip.wav` saves a clip for inspection. |
 | Echo cancellation causes no microphone audio | Check `pactl list short modules` for `opendive_mic_*`; run with `OPENDIVE_LIVE_AEC=0` to compare. A stale module is removed at the next live start. |
-| No matching controls from `find` or `show_numbers` | Run the Python AT-SPI check above. Some apps, including several browsers, do not expose a full accessibility tree; visual frame targeting still works. |
+| No matching controls from `find` or `show_numbers` | Run the Python AT-SPI check above. Some apps, including Chrome without accessibility enabled, do not expose a full accessibility tree. For Chrome, see [Chrome accessibility](#chrome-accessibility-at-spi). Install `tesseract` for the OCR fallback in `find`, or use visual frame targeting with `click box`. |
+| `click @"Control"` fails saying the control vanished or changed | The control was re-verified against a fresh active-window query at dispatch time and no longer exists in the same window. Re-inspect the fresh frame and use `show_numbers` or `find` again; the model never clicks stale cached coordinates. |
+| An unlabelled coordinate click asks for review | With confirmation enabled, raw coordinate clicks are previewed when the task context is risky or the point is not near any accessible control returned by the cached active-window list. Approve to proceed; use `find`/`show_numbers` or `click box` for labelled targets. |
+| Chrome warning in Settings or log | Chrome is running without AT-SPI. Restart it yourself with `google-chrome --force-renderer-accessibility` or enable Accessibility mode at `chrome://accessibility`. Opendive does not restart Chrome. |
 | Global shortcuts do nothing | Wayland compositors can reserve shortcuts. Use the bar controls, the tray menu, or `npm run cli -- stop`. |
 | `open` or background launch is rejected | This is intentional. Live and delegated runs use a cursor-only policy: open apps and URLs visibly with the cursor and keyboard. |
 | A click lands on the wrong element | Wait for the next frame, prefer `click box x1 y1 x2 y2` or `find`, and check that the target window is in front. |

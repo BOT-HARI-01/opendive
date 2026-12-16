@@ -42,6 +42,9 @@ export interface Action {
   dy?: number;
   /** Launch target: URL or well-known app name. */
   target?: string;
+  /** Optional AT-SPI window/control tokens from find/show_numbers. */
+  window?: string;
+  control?: string;
   /** Wait duration; defaults to 500ms. */
   ms?: number;
   /** Annotation colour (CSS hex or name) or text colour. */

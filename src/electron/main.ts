@@ -10,15 +10,42 @@
  * core/session.ts (observe -> decide -> gate -> execute).
  */
 import { app, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, screen } from "electron";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadConfig, loadPortalState, savePortalState } from "../config";
 import { EventLogger } from "../core/logger";
 import { AgentSession } from "../core/session";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
-import { diffGray, roiDiff } from "../core/frameDiff";
-import { confirmationQuestion, parseLocalCommand, requiresConfirmation } from "../core/policy";
+import { diffGray } from "../core/frameDiff";
+import {
+  confirmationQuestion,
+  parseLocalCommand,
+  requiresConfirmation,
+} from "../core/policy";
+import {
+  atspiHitsToGrid,
+  atspiRectToGrid,
+  checkPointerTargetsStale,
+  decideCoordinateClickReview,
+  evaluateChromeAccessibility,
+  isRawCoordinateClick,
+  parseAtspiApps,
+  parseAtspiHits,
+  parseAtspiMatch,
+  type AtspiAppInfo,
+  type AtspiGridHit,
+  type AtspiHit,
+  type AtspiMatchResult,
+  type ChromeAccessibilityStatus,
+  type ScreenGeometry,
+} from "../core/targeting";
+import {
+  matchOcrWords,
+  ocrWordsToGrid,
+  parseTesseractTsv,
+  type OcrGridHit,
+} from "../core/ocr";
 import { parseLiveLines, type LiveLine } from "../core/liveCommands";
 import { createLiveBackend, resamplePcm16, type LiveBackend, type LiveEvent, type LiveTool } from "../live";
 import { DeepSeekActor, MockActor } from "../model";
@@ -133,6 +160,9 @@ let liveLastActThumb: GrayThumb | null = null;
 let liveLastActionBeforeThumb: GrayThumb | null = null;
 let liveLastActionBeforeJpeg: Buffer | null = null;
 let liveModelFrameThumb: GrayThumb | null = null;
+let chromeAccessibility: ChromeAccessibilityStatus = { running: false, exposed: true, warning: "", checkedAt: 0 };
+let chromeAccessibilityWarned = false;
+let chromeAccessibilityTimer: NodeJS.Timeout | null = null;
 let liveStarting = false;
 let liveReady = false;
 let liveUserSpeaking = false;
@@ -1187,7 +1217,7 @@ const LIVE_TOOLS: LiveTool[] = [
   {
     name: "act",
     description:
-      "Run desktop command lines in order. Lines: click x y or click box x1 y1 x2 y2 (clicks the exact center of the box), click @\"Control name\" (resolves through Linux accessibility at dispatch time), double @\"name\", rightclick @\"name\", double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", press key+key, wait ms. Coordinates are 0-1000 over the full screen. Everything must be done visibly on screen with the cursor and keyboard; there is no background launch.",
+      "Run desktop command lines in order. Lines: click x y or click box x1 y1 x2 y2 (clicks the exact center of the box), click @\"Control name\" (resolves and re-verifies through Linux accessibility at dispatch time; optional window=<token> control=<token> pins the exact control from find/show_numbers), double @\"name\", rightclick @\"name\", double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", press key+key, wait ms. Coordinates are 0-1000 over the full screen. Everything must be done visibly on screen with the cursor and keyboard; there is no background launch.",
     parameters: {
       type: "object",
       properties: {
@@ -1210,13 +1240,13 @@ const LIVE_TOOLS: LiveTool[] = [
   {
     name: "show_numbers",
     description:
-      "Number the clickable controls in the visible apps on screen (badges appear for a few seconds) and return each number with its role, name and click box in the 0-1000 grid. Use it when you need to pick a control but are unsure of its exact position.",
+      "Number the clickable controls in the frontmost window's application (badges appear for a few seconds) and return each number with its role, name, click box in the 0-1000 grid, and window/control tokens. Use it when you need to pick a control but are unsure of its exact position.",
     parameters: { type: "object", properties: {} },
   },
   {
     name: "find",
     description:
-      "Find a visible control by name through the Linux accessibility tree; returns its screen position and a click box in the 0-1000 grid. Use it before clicking buttons, fields, menu items or tabs in native apps and dialogs.",
+      "Find a visible control by name in the active window through the Linux accessibility tree; returns its screen position, click box in the 0-1000 grid, and window/control tokens. Falls back to local OCR (tesseract, if installed) on the live frame when no accessible control matches. Use it before clicking buttons, fields, menu items or tabs in native apps and dialogs.",
     parameters: { type: "object", properties: { target: { type: "string", description: "Control name or description." } }, required: ["target"] },
   },
   {
@@ -1251,13 +1281,14 @@ Act immediately with act as soon as the request is clear, even mid-sentence. Nev
 Tools:
 - act(lines): Runs ordered commands on a 0-1000 screen grid (origin top-left):
   click x y | click box x1 y1 x2 y2 | click @"Control name" | double @"Control name" | rightclick @"Control name"
+  click @"Control name" window=<token> control=<token>  (pins the exact control from find/show_numbers)
   double x y | rightclick x y | move x y
   drag x1 y1 x2 y2 | scroll x y dx dy (negative dy scrolls down, e.g. -300)
   type "text" | press KEY+KEY | wait 500
-  Target syntax (@) resolves the named control through Linux accessibility at dispatch time; if there is no match, use show_numbers or click box on the visible frame.
+  Target syntax (@) reads the frontmost window through Linux accessibility and re-verifies the exact control at dispatch time; if it vanished or changed, re-inspect the fresh frame and use show_numbers or find.
 - apps(query): Lists installed apps with exact names, ids, and running status.
-- show_numbers(): Badges clickable accessible controls with numbers and returns them with click boxes. Use it when several controls are visible and you want to pick the right one without guessing pixels; click the returned box for that number.
-- find(target): Finds a named control through Linux accessibility (native windows, dialogs, buttons, fields). Returns its click box in the 0-1000 grid; click the box center. Apps that do not expose accessibility (some browsers) return no match, then use click box on the visible frame.
+- show_numbers(): Badges clickable accessible controls in the frontmost window and returns them with click boxes and window/control tokens. Use it when several controls are visible and you want to pick the right one without guessing pixels; click the returned box for that number or use its tokens with click @"Name" window=... control=...
+- find(target): Finds a named control in the active window through Linux accessibility (native windows, dialogs, buttons, fields). Returns its click box in the 0-1000 grid plus window/control tokens; click the box center. When no accessible control matches it may fall back to OCR text boxes on the live frame (not AX-verified). Apps that do not expose accessibility (some browsers) return no match, then use click box on the visible frame.
 - check(question?): Verifies the last action with facts. Returns JSON {changed, sinceActionMs, controls} using the newest frame (waiting up to 600 ms) compared with the frame before the last action, plus up to 12 visible clickable controls. Call check before saying or finishing a mutating task, and only claim success when changed is true or the fresh frame and controls confirm it.
 - task(op, text): Delegates long multi-step work across screens to the background planner (op=delegate | status | stop). Keep quick actions on act. While a task runs, do not touch the screen unless the user interrupts—if they cancel or redirect, call task(op="stop") immediately.
 - say(text): Speaks a brief confirmation when finished.
@@ -1392,8 +1423,9 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       continue;
     }
     let action = cmd.action;
-    // click @"target" / double @"target" / rightclick @"target": resolve at
-    // dispatch time with a fresh AT-SPI query so coordinates are never stale.
+    // click @"target" / double @"target" / rightclick @"target": resolve and
+    // re-verify through a fresh --matches query at dispatch time so coordinates
+    // are never stale and a vanished/changed control is rejected.
     if (
       action.target &&
       action.x == null &&
@@ -1401,25 +1433,27 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
       (action.type === "click" || action.type === "double_click" || action.type === "right_click")
     ) {
       const target = action.target.trim();
-      const grid = atspiToGrid(await atspiFind(target, true)).slice(0, 1);
-      if (!grid.length) {
+      const resolved = await resolveAtspiTarget(action, target);
+      if (!resolved.ok) {
+        const why = resolved.error || "no accessible control matched";
         notes.push(
-          `${cmd.raw}: failed no accessible control matched "${target}". Use show_numbers or click box x1 y1 x2 y2 on the visible frame.`,
+          `${cmd.raw}: failed ${why}. Fresh frame attached; re-inspect and use show_numbers or find, or click box x1 y1 x2 y2 on the visible frame.`,
         );
         liveRecords.push({
           action,
           ok: false,
-          error: "no accessible control matched",
+          error: why,
           startedAt: Date.now(),
           finishedAt: Date.now(),
         });
         continue;
       }
-      const best = grid[0];
       action = {
         ...action,
-        x: Math.max(0, Math.min(1000, best.click_x)),
-        y: Math.max(0, Math.min(1000, best.click_y)),
+        x: Math.max(0, Math.min(1000, resolved.click_x ?? 0)),
+        y: Math.max(0, Math.min(1000, resolved.click_y ?? 0)),
+        window: resolved.window,
+        control: resolved.control,
       };
     }
     // On Windows and macOS, restore focus to the previous app before input and
@@ -1435,14 +1469,26 @@ async function executeLiveLines(lines: unknown, signal: AbortSignal, taskContext
         break;
       }
     }
-    if (cfg.confirm && requiresConfirmation(action, taskContext, liveRecords)) {
-      setState("waiting_for_user", "Approve this action in the island");
-      const approved = await requestConfirmation(confirmationQuestion(action, taskContext, liveRecords), signal);
-      setState(liveReady ? "listening" : "working");
-      if (!approved) {
-        notes.push(`Denied by user: ${cmd.raw}`);
-        liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
-        continue;
+    if (cfg.confirm) {
+      const risky = requiresConfirmation(action, taskContext, liveRecords);
+      let question = risky ? confirmationQuestion(action, taskContext, liveRecords) : "";
+      // Unlabelled coordinate clicks get a quick review preview when the
+      // context is risky or the point is not near any accessible control from
+      // the cached list query. Benign clicks near AX controls stay frictionless.
+      if (!risky && isRawCoordinateClick(action)) {
+        const cachedBoxes = atspiToGrid(await atspiList(48)).slice(0, 48);
+        const review = decideCoordinateClickReview(action, taskContext, liveRecords, cachedBoxes);
+        if (review.review) question = review.question;
+      }
+      if (question) {
+        setState("waiting_for_user", "Approve this action in the island");
+        const approved = await requestConfirmation(question, signal);
+        setState(liveReady ? "listening" : "working");
+        if (!approved) {
+          notes.push(`Denied by user: ${cmd.raw}`);
+          liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
+          continue;
+        }
       }
     }
     const pointerX = action.x ?? action.from_x;
@@ -1666,31 +1712,18 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
               liveActRepeats = 1;
               liveLastActThumb = latestThumb;
             }
-            // Stale-target check: reject a pointer action if the target region
-            // of any coordinate action in the batch changed since the frame the
-            // model actually saw.
-            let stale = false;
-            if (liveModelFrameThumb && latestThumb && latestThumb.width === liveModelFrameThumb.width) {
-              const pointers = actionCommands.filter(
-                (c) => c.action.type !== "launch" && (c.action.x != null || c.action.from_x != null),
-              );
-              for (const ptr of pointers) {
-                const nx = ptr.action.x ?? ptr.action.from_x ?? 500;
-                const ny = ptr.action.y ?? ptr.action.from_y ?? 500;
-                const roi = roiDiff(
-                  liveModelFrameThumb.data,
-                  latestThumb.data,
-                  latestThumb.width,
-                  latestThumb.height,
-                  nx,
-                  ny,
-                );
-                if (roi.changed) {
-                  stale = true;
-                  break;
-                }
-              }
-            }
+            // Stale-target check: reject a pointer action if the target patch
+            // of any raw coordinate action in the batch changed between the
+            // frame the model actually saw and the current frame right before
+            // dispatch. AX-token clicks are verified separately at dispatch.
+            const pointers = actionCommands
+              .filter((c) => c.action.type !== "launch" && (c.action.x != null || c.action.from_x != null))
+              .map((c) => ({
+                x: c.action.x ?? c.action.from_x ?? 500,
+                y: c.action.y ?? c.action.from_y ?? 500,
+              }));
+            const staleCheck = checkPointerTargetsStale(liveModelFrameThumb, latestThumb, pointers);
+            const stale = staleCheck.stale;
             if (stale) {
               freshFrame = latestJpeg;
               if (latestThumb) liveModelFrameThumb = latestThumb;
@@ -1761,12 +1794,12 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       } else if (handlerName === "show_numbers") {
         const items = atspiToGrid(await atspiList(48)).slice(0, 48);
         if (!items.length) {
-          output = "No accessible controls found on screen. Use click box on the visible frame instead.";
+          output = "No accessible controls found in the active window. Use click box on the visible frame instead.";
         } else {
           sendOverlay({ type: "numbers", items: items.map((it) => ({ n: it.n, x: it.click_x, y: it.click_y })) });
           output =
             JSON.stringify(items) +
-            "\nNumbered badges are shown on screen for a few seconds. Click the box for the number you want with click box x1 y1 x2 y2.";
+            "\nNumbered badges are shown on screen for a few seconds. Click the box for the number you want with click box x1 y1 x2 y2, or use click @\"Name\" window=<window> control=<control>.";
         }
       } else if (handlerName === "find") {
         const target = String(call.args.target || call.args.query || "").trim();
@@ -1774,10 +1807,22 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
           output = "find needs a target description.";
         } else {
           const matches = atspiToGrid(await atspiFind(target)).slice(0, 6);
-          output = matches.length
-            ? JSON.stringify(matches) +
-              "\nClick the box with click box x1 y1 x2 y2 (or click_x click_y) after confirming on the current frame."
-            : "No accessible control matched. Use click box on the visible frame instead.";
+          if (matches.length) {
+            output =
+              JSON.stringify(matches) +
+              "\nClick the box with click box x1 y1 x2 y2 (or click_x click_y), or re-verify with click @\"Name\" window=<window> control=<control> after confirming on the current frame.";
+          } else {
+            const ocr = await ocrFindOnLiveFrame(target);
+            if (!ocr.available) {
+              output = `No accessible control matched in the active window. OCR fallback unavailable (tesseract not installed): ${ocr.error || "tesseract not found on PATH"}. Use click box on the visible frame instead.`;
+            } else if (ocr.hits.length) {
+              output =
+                JSON.stringify(ocr.hits) +
+                "\nOCR match from the current live frame (not AX-verified). Click the box with click box x1 y1 x2 y2 after confirming on the current frame.";
+            } else {
+              output = "No accessible control matched in the active window and OCR found no matching text. Use click box on the visible frame instead.";
+            }
+          }
         }
       } else if (handlerName === "check") {
         const question = String(call.args.question || "").trim();
@@ -1801,9 +1846,17 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
             changed = true;
           }
         }
-        const controls = atspiToGrid(await atspiList(12))
+        const controls = atspiToGrid(await atspiList(12, true))
           .slice(0, 12)
-          .map((c) => ({ name: c.name, role: c.role, click_x: c.click_x, click_y: c.click_y, box: c.box }));
+          .map((c) => ({
+            name: c.name,
+            role: c.role,
+            click_x: c.click_x,
+            click_y: c.click_y,
+            box: c.box,
+            window: c.window,
+            control: c.control,
+          }));
         const sinceActionMs = liveLastActionAt ? Date.now() - liveLastActionAt : null;
         const payload: Record<string, unknown> = { changed, sinceActionMs, controls };
         if (diff) {
@@ -1875,71 +1928,270 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
   }
 }
 
-interface AtspiHit {
-  name: string;
-  role: string;
-  score: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+function currentScreenGeometry(): ScreenGeometry {
+  const disp = screen.getPrimaryDisplay().bounds;
+  return {
+    width: livePortal?.stream.width || disp.width,
+    height: livePortal?.stream.height || disp.height,
+    offsetX: livePortal?.stream.positionX || disp.x,
+    offsetY: livePortal?.stream.positionY || disp.y,
+  };
 }
 
 const atspiCache = new Map<string, { at: number; hits: AtspiHit[] }>();
+const ATSPI_CACHE_TTL_MS = 2000;
 
-function atspiQuery(args: string[], cacheKey: string, fresh = false): Promise<AtspiHit[]> {
+function atspiScriptPath(): string | null {
+  const script = app.isPackaged
+    ? path.join(process.resourcesPath, "native", "linux", "atspi_find.py")
+    : path.join(app.getAppPath(), "native", "linux", "atspi_find.py");
+  return fs.existsSync(script) ? script : null;
+}
+
+function execAtspi(args: string[], timeoutMs = 4000): Promise<string | null> {
   return new Promise((resolve) => {
-    if (process.platform !== "linux") return resolve([]);
-    const cached = atspiCache.get(cacheKey);
-    if (!fresh && cached && Date.now() - cached.at < 2000) return resolve(cached.hits);
-    const script = app.isPackaged
-      ? path.join(process.resourcesPath, "native", "linux", "atspi_find.py")
-      : path.join(app.getAppPath(), "native", "linux", "atspi_find.py");
-    if (!fs.existsSync(script)) return resolve([]);
-    execFile("python3", [script, ...args], { timeout: 5000, maxBuffer: 512 * 1024 }, (err, stdout) => {
-      if (err) return resolve([]);
-      try {
-        const parsed = JSON.parse(String(stdout));
-        const hits = Array.isArray(parsed) ? (parsed as AtspiHit[]) : [];
-        atspiCache.set(cacheKey, { at: Date.now(), hits });
-        if (atspiCache.size > 16) atspiCache.delete(atspiCache.keys().next().value as string);
-        resolve(hits);
-      } catch {
-        resolve([]);
-      }
+    if (process.platform !== "linux") return resolve(null);
+    const script = atspiScriptPath();
+    if (!script) return resolve(null);
+    execFile("python3", [script, ...args], { timeout: timeoutMs, maxBuffer: 512 * 1024 }, (err, stdout) => {
+      if (err) return resolve(null);
+      resolve(String(stdout || ""));
     });
   });
 }
 
+/** Cached query for find/show_numbers only; fresh requests never read or write the cache. */
+async function atspiQuery(args: string[], opts: { cacheKey?: string; fresh?: boolean } = {}): Promise<AtspiHit[]> {
+  if (process.platform !== "linux") return [];
+  const key = opts.fresh ? undefined : opts.cacheKey;
+  if (key) {
+    const cached = atspiCache.get(key);
+    if (cached && Date.now() - cached.at < ATSPI_CACHE_TTL_MS) return cached.hits;
+  }
+  const out = await execAtspi(args, 4000);
+  if (out == null) return [];
+  const hits = parseAtspiHits(out);
+  if (key) {
+    atspiCache.set(key, { at: Date.now(), hits });
+    if (atspiCache.size > 16) {
+      const oldest = atspiCache.keys().next().value;
+      if (oldest !== undefined) atspiCache.delete(oldest);
+    }
+  }
+  return hits;
+}
+
 function atspiFind(target: string, fresh = false): Promise<AtspiHit[]> {
-  return atspiQuery([target], target.trim().toLowerCase(), fresh);
+  return atspiQuery([target], { cacheKey: `find:${target.trim().toLowerCase()}`, fresh });
 }
 
-function atspiList(limit = 48): Promise<AtspiHit[]> {
-  return atspiQuery(["--list", String(limit)], `--list:${limit}`);
+function atspiList(limit = 48, fresh = false): Promise<AtspiHit[]> {
+  return atspiQuery(["--list", String(limit)], { cacheKey: `--list:${limit}`, fresh });
 }
 
-function atspiToGrid(hits: AtspiHit[]): Array<{ n: number; name: string; role: string; click_x: number; click_y: number; box: number[] }> {
-  const g = (v: number) => Math.max(0, Math.min(1000, Math.round(v * 1000)));
-  const disp = screen.getPrimaryDisplay().bounds;
-  const sw = livePortal?.stream.width || disp.width;
-  const sh = livePortal?.stream.height || disp.height;
-  const ox = livePortal?.stream.positionX || disp.x;
-  const oy = livePortal?.stream.positionY || disp.y;
-  const out: Array<{ n: number; name: string; role: string; click_x: number; click_y: number; box: number[] }> = [];
-  for (const h of hits) {
-    const box = [g((h.x - ox) / sw), g((h.y - oy) / sh), g((h.x - ox + h.width) / sw), g((h.y - oy + h.height) / sh)];
-    if (box[2] <= box[0] || box[3] <= box[1]) continue;
-    out.push({
-      n: out.length + 1,
-      name: h.name,
-      role: h.role,
-      click_x: g(((h.x - ox) + h.width / 2) / sw),
-      click_y: g(((h.y - oy) + h.height / 2) / sh),
-      box,
+/** Always fresh (never cached): confirms the exact control still exists in the active window. */
+async function atspiMatches(windowToken: string, controlToken: string, name: string): Promise<AtspiMatchResult> {
+  if (process.platform !== "linux") return { ok: false, error: "AT-SPI is Linux-only" };
+  if (!windowToken || !controlToken) return { ok: false, error: "missing window or control token" };
+  const out = await execAtspi(["--matches", windowToken, controlToken, name], 3500);
+  if (out == null) return { ok: false, error: "AT-SPI helper unavailable" };
+  return parseAtspiMatch(out);
+}
+
+async function atspiApps(): Promise<AtspiAppInfo[]> {
+  if (process.platform !== "linux") return [];
+  const out = await execAtspi(["--apps"], 3000);
+  if (out == null) return [];
+  return parseAtspiApps(out);
+}
+
+interface AtspiResolution {
+  ok: boolean;
+  click_x?: number;
+  click_y?: number;
+  window?: string;
+  control?: string;
+  error?: string;
+}
+
+async function resolveAtspiTarget(action: Action, target: string): Promise<AtspiResolution> {
+  let windowToken = action.window?.trim() || "";
+  let controlToken = action.control?.trim() || "";
+  let nameForMatch = target;
+  if (!windowToken || !controlToken) {
+    // Fresh find query (not cached) to discover the current tokens, then a
+    // fresh --matches verification below. Cached find/show_numbers results are
+    // never trusted for dispatch.
+    const grid = atspiToGrid(await atspiFind(target, true)).slice(0, 1);
+    if (!grid.length) return { ok: false, error: `no accessible control matched "${target}" in the active window` };
+    const best = grid[0];
+    if (!best.window || !best.control) return { ok: false, error: `accessible control "${target}" has no verification token` };
+    if (action.window && best.window !== action.window.trim()) {
+      return { ok: false, error: `active window changed for "${target}"` };
+    }
+    if (action.control && best.control !== action.control.trim()) {
+      return { ok: false, error: `control "${target}" changed since it was located` };
+    }
+    windowToken = best.window;
+    controlToken = best.control;
+    nameForMatch = best.name || target;
+  }
+  const match = await atspiMatches(windowToken, controlToken, nameForMatch);
+  if (!match.ok) {
+    return {
+      ok: false,
+      error: `control "${target}" vanished or changed since it was located (${match.error || "no longer in the active window"})`,
+    };
+  }
+  const cell = atspiRectToGrid(
+    { x: match.x ?? 0, y: match.y ?? 0, width: match.width ?? 0, height: match.height ?? 0 },
+    currentScreenGeometry(),
+  );
+  if (!cell) return { ok: false, error: `control "${target}" moved outside the captured frame` };
+  return { ok: true, click_x: cell.click_x, click_y: cell.click_y, window: windowToken, control: controlToken };
+}
+
+function atspiToGrid(hits: AtspiHit[]): AtspiGridHit[] {
+  return atspiHitsToGrid(hits, currentScreenGeometry());
+}
+
+let tesseractChecked = false;
+let tesseractPath: string | null = null;
+
+function findTesseract(): string | null {
+  if (tesseractChecked) return tesseractPath;
+  tesseractChecked = true;
+  tesseractPath = null;
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const candidate = path.join(dir, "tesseract");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      tesseractPath = candidate;
+      break;
+    } catch {
+      /* keep looking */
+    }
+  }
+  return tesseractPath;
+}
+
+interface OcrFindResult {
+  available: boolean;
+  hits: OcrGridHit[];
+  error?: string;
+}
+
+/** Optional local OCR fallback on the newest live frame; skipped if tesseract is absent. */
+function ocrFindOnLiveFrame(query: string): Promise<OcrFindResult> {
+  const bin = findTesseract();
+  if (!bin) return Promise.resolve({ available: false, hits: [], error: "tesseract not found on PATH" });
+  const frame = liveBus?.latest();
+  if (!frame) return Promise.resolve({ available: true, hits: [], error: "no live frame" });
+  return new Promise((resolve) => {
+    let done = false;
+    let stdout = "";
+    const finish = (result: OcrFindResult) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const child = spawn(bin, ["stdin", "stdout", "--psm", "11", "tsv"], { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+      finish({ available: true, hits: [], error: "OCR timed out" });
+    }, 3000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+      if (stdout.length > 2_000_000) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* ignore */
+        }
+        finish({ available: true, hits: [], error: "OCR output too large" });
+      }
+    });
+    child.on("error", () => finish({ available: true, hits: [], error: "OCR failed to start" }));
+    child.on("close", () => {
+      if (done) return;
+      const words = parseTesseractTsv(stdout);
+      const matched = matchOcrWords(words, query, 6);
+      finish({ available: true, hits: ocrWordsToGrid(matched, currentScreenGeometry()) });
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(frame.jpeg);
+  });
+}
+
+/** Detect a running Chrome/Chromium process without touching or restarting it. */
+function isChromeProcessRunning(): boolean {
+  if (process.platform !== "linux") return false;
+  const names = new Set(["chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]);
+  try {
+    for (const entry of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        const comm = fs.readFileSync(`/proc/${entry}/comm`, "utf8").trim().toLowerCase();
+        if (names.has(comm)) return true;
+      } catch {
+        /* process exited or unreadable */
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function broadcastChromeAccessibility(): void {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.webContents.send("opendive:event", {
+      type: "chrome-accessibility",
+      chromeAccessibility: { ...chromeAccessibility },
     });
   }
-  return out;
+}
+
+/**
+ * Startup/runtime check: warn once when Chrome is running but does not expose
+ * AT-SPI accessibility, and remember the status for Settings. Never restarts
+ * or reconfigures Chrome.
+ */
+async function checkChromeAccessibility(): Promise<ChromeAccessibilityStatus> {
+  if (process.platform !== "linux") {
+    chromeAccessibility = { running: false, exposed: true, warning: "", checkedAt: Date.now() };
+    return chromeAccessibility;
+  }
+  const running = isChromeProcessRunning();
+  if (!running) {
+    const wasWarning = Boolean(chromeAccessibility.warning);
+    chromeAccessibility = { running: false, exposed: true, warning: "", checkedAt: Date.now() };
+    if (chromeAccessibilityWarned || wasWarning) chromeAccessibilityWarned = false;
+    broadcastChromeAccessibility();
+    return chromeAccessibility;
+  }
+  const apps = await atspiApps();
+  const next = evaluateChromeAccessibility(true, apps, Date.now());
+  const changed = next.warning !== chromeAccessibility.warning || next.exposed !== chromeAccessibility.exposed;
+  chromeAccessibility = next;
+  if (next.warning) {
+    if (!chromeAccessibilityWarned) {
+      chromeAccessibilityWarned = true;
+      console.error("[chrome]", next.warning);
+    }
+    if (changed) sendBar({ type: "notice", message: next.warning });
+  } else {
+    chromeAccessibilityWarned = false;
+    if (changed) console.error("[chrome] AT-SPI accessibility exposed");
+  }
+  if (changed) broadcastChromeAccessibility();
+  return chromeAccessibility;
 }
 
 /**
@@ -2525,6 +2777,7 @@ async function startLiveSession(): Promise<void> {
   if (!cfg.liveConfigured || voicePaused || quitting) return;
   if (liveBackend || liveStarting) return;
   liveStarting = true;
+  void checkChromeAccessibility();
   const abort = new AbortController();
   liveAbort = abort;
   liveReady = false;
@@ -2832,6 +3085,7 @@ function settingsPayload(): Record<string, unknown> {
     historyCount: liveHistory.length,
     historySince: liveHistory.length ? liveHistory[0].ts : null,
     shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape", voice: "Ctrl+Shift+M" },
+    chromeAccessibility: { ...chromeAccessibility },
     configDir: cfg.configDir,
   };
 }
@@ -2879,6 +3133,8 @@ function createSettingsWindow(): void {
     settingsWin?.show();
     settingsWin?.focus();
     broadcastUpdateState();
+    broadcastChromeAccessibility();
+    void checkChromeAccessibility();
     if (app.isPackaged && updateState.status === "idle") void checkForUpdates(true);
   });
   settingsWin.on("closed", () => {
@@ -3224,6 +3480,11 @@ app.whenReady().then(() => {
       });
     }
     registerShortcuts();
+    void checkChromeAccessibility();
+    if (!chromeAccessibilityTimer) {
+      chromeAccessibilityTimer = setInterval(() => void checkChromeAccessibility(), 60_000);
+      chromeAccessibilityTimer.unref?.();
+    }
     const auto = (process.env.OPENDIVE_AUTOSTART || "").trim();
     if (auto) {
       const virtual = ["1", "true", "yes"].includes((process.env.OPENDIVE_SIMULATE || "").toLowerCase());
@@ -3256,6 +3517,10 @@ process.on("SIGTERM", () => {
 app.on("before-quit", () => {
   quitting = true;
   voicePaused = true;
+  if (chromeAccessibilityTimer) {
+    clearInterval(chromeAccessibilityTimer);
+    chromeAccessibilityTimer = null;
+  }
   if (liveRestartTimer) {
     clearTimeout(liveRestartTimer);
     liveRestartTimer = null;

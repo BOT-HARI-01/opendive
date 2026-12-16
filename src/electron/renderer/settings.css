@@ -159,6 +159,10 @@ h2 {
   display: none;
 }
 
+.card[hidden] {
+  display: none;
+}
+
 .card {
   border-radius: 15px;
   border: 1px solid var(--line);
