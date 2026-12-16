@@ -527,7 +527,7 @@ test("live commands: @target syntax emits a target action for AT-SPI resolution"
   assert.deepEqual(coord.action, { type: "double_click", x: 100, y: 200 });
 });
 
-test("config: provider routes for OpenRouter, Ollama, and compatible gateways", () => {
+test("config: provider routes for OpenRouter, TrustedRouter, Ollama, and compatible gateways", () => {
   const managedKeys = [
     "OPENDIVE_PROVIDER",
     "OPENDIVE_BASE_URL",
@@ -539,6 +539,7 @@ test("config: provider routes for OpenRouter, Ollama, and compatible gateways", 
     "NVIDIA_BASE_URL",
     "OPENDIVE_NIM_MODEL",
     "OPENROUTER_API_KEY",
+    "TRUSTEDROUTER_API_KEY",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
@@ -578,6 +579,21 @@ test("config: provider routes for OpenRouter, Ollama, and compatible gateways", 
     assert.equal(cfg.baseURL, "https://gateway.example/v1");
     assert.equal(cfg.apiKey, "openrouter-fallback-key");
     assert.equal(cfg.actorConfigured, true);
+
+    for (const key of managedKeys) process.env[key] = "";
+    process.env.TRUSTEDROUTER_API_KEY = "trustedrouter-test-key";
+    assert.equal(loadConfig().provider, "none");
+    process.env.OPENDIVE_PROVIDER = "trustedrouter";
+    process.env.OPENDIVE_BASE_URL = "https://other.example/v1";
+    process.env.OPENDIVE_API_KEY = "other-key";
+    cfg = loadConfig();
+    assert.equal(cfg.provider, "trustedrouter");
+    assert.equal(cfg.baseURL, "https://api.trustedrouter.com/v1");
+    assert.equal(cfg.apiKey, "trustedrouter-test-key");
+    assert.equal(cfg.model, "anthropic/claude-haiku-5.5");
+    assert.equal(cfg.actorConfigured, true);
+    process.env.TRUSTEDROUTER_API_KEY = "";
+    assert.equal(loadConfig().actorConfigured, false);
 
     for (const key of managedKeys) process.env[key] = "";
     process.env.OPENDIVE_PROVIDER = "ollama";

@@ -10,6 +10,7 @@ import {
   loadConfig,
   loadPortalState,
   savePortalState,
+  trustedRouterActorConfig,
 } from "./config";
 import { EventLogger } from "./core/logger";
 import { StaticFrameProvider, syntheticFrame } from "./core/frames";
@@ -94,7 +95,7 @@ async function cmdDoctor(): Promise<number> {
     "actor",
     cfg.actorConfigured
       ? `provider=${cfg.provider} model=${cfg.model} base=${cfg.baseURL}${cfg.provider === "ollama" || (cfg.provider === "compatible" && cfg.apiKey === "not-needed") ? "" : " (key present)"}`
-      : "no actor provider configured (DEEPSEEK_API_KEY, NVIDIA_API_KEY, or OPENDIVE_PROVIDER=openrouter|ollama|compatible) - mock/virtual still work",
+      : "no actor provider configured (DEEPSEEK_API_KEY, NVIDIA_API_KEY, TRUSTEDROUTER_API_KEY, or OPENDIVE_PROVIDER=openrouter|trustedrouter|ollama|compatible) - mock/virtual still work",
   );
   line(
     cfg.nvidiaConfigured ? "OK" : "WARN",
@@ -274,7 +275,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
 
   let actor: Actor;
   let actorLabel = "mock";
-  const providerChoices = ["auto", "deepseek", "nim", "nvidia", "openrouter", "ollama", "compatible", "custom", "openai", "openai-compatible"];
+  const providerChoices = ["auto", "deepseek", "nim", "nvidia", "openrouter", "trustedrouter", "ollama", "compatible", "custom", "openai", "openai-compatible"];
   if (modelChoice === "mock") {
     actor = new MockActor();
   } else if (providerChoices.includes(modelChoice)) {
@@ -287,8 +288,8 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
     let model = cfg.model;
     if (modelChoice !== "auto") {
       provider =
-        modelChoice === "openrouter"
-          ? "openrouter"
+        modelChoice === "openrouter" || modelChoice === "trustedrouter"
+          ? modelChoice
           : modelChoice === "ollama"
             ? "ollama"
             : modelChoice === "compatible" || modelChoice === "custom" || modelChoice === "openai" || modelChoice === "openai-compatible"
@@ -308,6 +309,8 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
         apiKey = ((process.env.OPENDIVE_API_KEY || process.env.OPENROUTER_API_KEY) || "").trim();
         baseURL = explicitBase || "https://openrouter.ai/api/v1";
         model = explicitModel || "deepseek/deepseek-chat";
+      } else if (provider === "trustedrouter") {
+        ({ apiKey, baseURL, model } = trustedRouterActorConfig());
       } else if (provider === "ollama") {
         apiKey = (process.env.OPENDIVE_API_KEY || "ollama").trim();
         baseURL = explicitBase || "http://127.0.0.1:11434/v1";
@@ -327,7 +330,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
           : Boolean(apiKey && baseURL && model);
     if (!configured) {
       console.error(
-        `No configured provider for '${modelChoice === "auto" ? provider : modelChoice}'. Set DEEPSEEK_API_KEY, NVIDIA_API_KEY, or OPENDIVE_PROVIDER=openrouter|ollama|compatible with OPENDIVE_API_KEY / OPENDIVE_BASE_URL / OPENDIVE_MODEL, or use --model mock.`,
+        `No configured provider for '${modelChoice === "auto" ? provider : modelChoice}'. Set DEEPSEEK_API_KEY, NVIDIA_API_KEY, TRUSTEDROUTER_API_KEY, or OPENDIVE_PROVIDER=openrouter|trustedrouter|ollama|compatible with OPENDIVE_API_KEY / OPENDIVE_BASE_URL / OPENDIVE_MODEL, or use --model mock.`,
       );
       return 2;
     }
@@ -344,7 +347,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
     });
     console.log(`[actor] ${actorLabel} via ${baseURL}`);
   } else {
-    console.error(`unknown model '${modelChoice}' (use mock, auto, deepseek, nim, openrouter, ollama, or compatible)`);
+    console.error(`unknown model '${modelChoice}' (use mock, auto, deepseek, nim, openrouter, trustedrouter, ollama, or compatible)`);
     return 2;
   }
 
@@ -546,9 +549,9 @@ Usage:
   opendive doctor                         Check portals, GStreamer, Chrome, keys
   opendive run --task "..." [options]     Run a task
       --virtual                           Do not touch the desktop (dry-run)
-      --model mock|auto|deepseek|nim|openrouter|ollama|compatible
+      --model mock|auto|deepseek|nim|openrouter|trustedrouter|ollama|compatible
                                           Actor (default: auto; DeepSeek Flash if key present, else NIM Nemotron Omni)
-      --provider deepseek|nim|openrouter|ollama|compatible
+      --provider deepseek|nim|openrouter|trustedrouter|ollama|compatible
                                           Same as --model for the actor provider
       --image path.jpg                    Screenshot for --virtual tests
       --no-confirm                        Skip human confirmation gates (tests only)

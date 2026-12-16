@@ -95,8 +95,11 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 | Local Whisper | Speech-to-text | none | `whisper-server` on loopback | Preferred when installed; offline |
 | DeepSeek | Legacy actor, background planner, fallback ASR | `DEEPSEEK_API_KEY` | `deepseek-flash` actor, `deepseek-asr` ASR | Optional; also used for `task` delegate |
 | NVIDIA NIM | Legacy actor and fallback ASR | `NVIDIA_API_KEY` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Optional; no longer used by the live path |
-| OpenRouter chat (legacy actor) | Legacy actor, background planner | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` | `deepseek/deepseek-chat` | `OPENDIVE_PROVIDER=openrouter`, chat-completions planner only |
-| Custom OpenAI-compatible / Ollama | Legacy planner actor | `OPENDIVE_API_KEY` (optional for local Ollama) | `qwen2.5vl:7b` for Ollama or `gpt-4o-mini` for compatible | `OPENDIVE_PROVIDER=ollama` or `compatible` with `OPENDIVE_BASE_URL` and `OPENDIVE_MODEL`; needs image input and tool calls |
+| OpenRouter chat (legacy actor) | Legacy actor, background planner | `TRUSTEDROUTER_API_KEY` | none | TrustedRouter key for the chat planner when selected |
+| `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` | `deepseek/deepseek-chat` | `OPENDIVE_PROVIDER=openrouter`, chat-completions planner only |
+| TrustedRouter chat | Legacy actor, background planner | `TRUSTEDROUTER_API_KEY` | `anthropic/claude-haiku-5.5` | `OPENDIVE_PROVIDER=trustedrouter`, chat-completions planner only |
+| Custom OpenAI-compatible / Ollama | Legacy planner actor | `TRUSTEDROUTER_API_KEY` | none | TrustedRouter key for the chat planner when selected |
+| `OPENDIVE_API_KEY` (optional for local Ollama) | `qwen2.5vl:7b` for Ollama or `gpt-4o-mini` for compatible | `OPENDIVE_PROVIDER=ollama` or `compatible` with `OPENDIVE_BASE_URL` and `OPENDIVE_MODEL`; needs image input and tool calls |
 
 `OPENDIVE_LIVE_PROVIDER=auto|gemini|openai|openrouter|none` controls live selection. `auto` prefers Gemini, then OpenRouter, then OpenAI when a key exists. With no live key, Opendive falls back to local Whisper speech-to-text (or DeepSeek/NIM ASR) plus the legacy step planner.
 
@@ -213,7 +216,7 @@ npm run cli -- listen --run
 npm run cli -- stop
 ```
 
-`run` flags: `--task "..."` (required), `--virtual` (dry run), `--model mock|auto|deepseek|nim|openrouter|ollama|compatible`, `--provider deepseek|nim|openrouter|ollama|compatible`, `--image path.jpg` (with `--virtual`), `--no-confirm` (tests only), `--no-local`, `--steps N`.
+`run` flags: `--task "..."` (required), `--virtual` (dry run), `--model mock|auto|deepseek|nim|openrouter|trustedrouter|ollama|compatible`, `--provider deepseek|nim|openrouter|trustedrouter|ollama|compatible`, `--image path.jpg` (with `--virtual`), `--no-confirm` (tests only), `--no-local`, `--steps N`.
 
 Instant local commands skip the model in the legacy/CLI path: `type hello`, `scroll down 5`, `scroll up 3`, `press ctrl+l`, `label Ship it`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. The `open` local command is rejected by the cursor-only policy in the current build. Simple app names resolve from installed desktop entries in the legacy launcher when available.
 
@@ -254,9 +257,10 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_JPEG_QUALITY` | `75` | JPEG quality |
 | `DEEPSEEK_API_KEY` | none | Optional legacy actor, delegate planner, or DeepSeek ASR |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek actor and ASR base URL |
-| `OPENDIVE_PROVIDER` | `auto` | Legacy actor slot: `auto`, `deepseek`, `nim`, `openrouter`, `ollama`, `compatible` |
+| `OPENDIVE_PROVIDER` | `auto` | Legacy actor slot: `auto`, `deepseek`, `nim`, `openrouter`, `trustedrouter`, `ollama`, `compatible` |
 | `OPENDIVE_MODEL` | provider-specific | Legacy actor model (`deepseek-flash` for DeepSeek) |
 | `OPENDIVE_BASE_URL` | provider-specific | Optional actor base URL override |
+| `TRUSTEDROUTER_API_KEY` | none | TrustedRouter key for the chat planner when selected |
 | `OPENDIVE_API_KEY` | none | Generic actor key for OpenRouter chat, Ollama, or compatible slots |
 | `NVIDIA_API_KEY` | none | Optional legacy actor or fallback ASR |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM base URL |
@@ -290,7 +294,7 @@ An open-source Skydive alternative and computer-use agent for the desktop. It he
 Yes. MIT licensed with source on GitHub. You bring your own model provider key. Local Whisper speech-to-text is optional and free.
 
 **Which providers work?**
-Gemini Live is the default (`gemini-4-live`), with OpenAI Realtime (`gpt-realtime-2.1`) and OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live key is configured, with DeepSeek ASR and NVIDIA NIM fallbacks. The legacy planner and background delegate also support DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and any OpenAI-compatible endpoint through `OPENDIVE_PROVIDER`, `OPENDIVE_BASE_URL`, `OPENDIVE_MODEL`, and `OPENDIVE_API_KEY`.
+Gemini Live is the default (`gemini-4-live`), with OpenAI Realtime (`gpt-realtime-2.1`) and OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live key is configured, with DeepSeek ASR and NVIDIA NIM fallbacks. The legacy planner and background delegate also support DeepSeek, NVIDIA NIM, OpenRouter chat, TrustedRouter, Ollama, and any OpenAI-compatible endpoint through `OPENDIVE_PROVIDER`, `OPENDIVE_BASE_URL`, `OPENDIVE_MODEL`, and `OPENDIVE_API_KEY`.
 
 **Which platforms are supported?**
 Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental and unsigned; the CLI live portal path is Linux-only. Mac and Windows use Electron `desktopCapturer` and native helper scripts.
@@ -319,7 +323,7 @@ This table reflects this repository and public project documentation reviewed on
 | License and source | MIT, source on GitHub | Closed, in the ChatGPT desktop app | MIT, source on GitHub (Freefall LICENSE) | MIT, source on GitHub |
 | Platforms | Linux GNOME Wayland validated; macOS and Windows experimental and unsigned | macOS ChatGPT desktop app (public rollout documented December 2026) | macOS 14+; Windows MSI and Linux AppImage in preview, unsigned (Freefall README) | macOS, Windows, Linux downloads; GNOME Wayland from source |
 | Voice and screen live loop | Gemini Live, OpenAI Realtime, OpenRouter | Live screen video and microphone audio in ChatGPT | Streams screen frames and voice, starts acting while you speak, and has live mode preview with OpenAI Realtime, Gemini Live, and Gemini Computer Use (Freefall README) | Gemini Live, OpenRouter, OpenAI Realtime, plus local/offline options |
-| Bring your own model | Gemini, OpenAI, OpenRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM, OpenAI-compatible servers, and ChatGPT via Codex CLI (Freefall README) | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
+| Bring your own model | Gemini, OpenAI, OpenRouter, TrustedRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM, OpenAI-compatible servers, and ChatGPT via Codex CLI (Freefall README) | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
 | Local speech-to-text | Optional local whisper.cpp server; DeepSeek/NIM fallback | Not documented as local in reviewed materials | Optional local whisper.cpp server via `--stt whisper-local`, loopback only (Freefall README) | Optional local Whisper |
 | Linux native path | XDG ScreenCast + RemoteDesktop portals, PipeWire/GStreamer; no root or ydotool | Not available on Linux in reviewed materials | Linux AppImage preview for X11 and Wayland via desktop portals, with AT-SPI accessibility reading (Freefall v0.2.3 release notes) | Linux builds target X11 and Hyprland; GNOME Wayland uses portals from source |
 | Accessibility targeting | Linux AT-SPI `find` and `show_numbers` via optional Python helper, with visual fallback | Not documented in reviewed materials | Reads the target app's accessibility tree into numbered elements with a pre-action re-check; live `find` uses accessibility first and a grounding model fallback (Freefall README) | Local active-window control lookup documented with differing behavior |
