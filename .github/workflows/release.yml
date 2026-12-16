@@ -130,17 +130,24 @@ jobs:
           cp "$signed_exe" "$target_exe"
           echo "Replaced $target_exe with SignPath-signed installer."
 
-      - name: Generate temporary checksums for provenance
+      - name: Remove electron-builder debug metadata
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
-        run: node scripts/release-checksums.mjs generate release
+        run: |
+          rm -f release/builder-debug.yml release/builder-debug.yaml release/builder-effective-config.yaml
+          ls -la release
 
       - name: Attest build provenance for release artifacts
         id: attest_build
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@v2
         with:
-          subject-checksums: release/SHA256SUMS
+          subject-path: |
+            release/*.AppImage
+            release/*.tar.gz
+            release/*.dmg
+            release/*.zip
+            release/*.exe
 
       - name: Save build provenance attestation bundle
         if: startsWith(github.ref, 'refs/tags/v')
@@ -148,7 +155,6 @@ jobs:
         run: |
           set -euo pipefail
           cp "${{ steps.attest_build.outputs.bundle-path }}" "release/opendive-${{ matrix.platform }}.attestation.json"
-          rm -f release/SHA256SUMS
           ls -lh "release/opendive-${{ matrix.platform }}.attestation.json"
 
       - name: Install cosign
