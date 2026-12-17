@@ -108,7 +108,16 @@ abstract class BaseLive implements LiveBackend {
     });
     // Avoid unhandled rejection noise when nobody awaits ready yet.
     void this.ready.catch(() => {});
-    this.ws = new WebSocket(url, { headers, handshakeTimeout: 12000, perMessageDeflate: false });
+    // Node's happy-eyeballs address selection can stall the TLS handshake on
+    // networks where one address family is black-holed; use the resolver's
+    // order and fail fast instead of hanging every live connection.
+    const wsOptions: WebSocket.ClientOptions & { autoSelectFamily?: boolean } = {
+      headers,
+      handshakeTimeout: 12000,
+      perMessageDeflate: false,
+      autoSelectFamily: false,
+    };
+    this.ws = new WebSocket(url, wsOptions);
     this.ws.on("open", () => {
       this.sendRaw(JSON.stringify(this.setupMessage()));
       for (const msg of this.queue.splice(0)) this.sendRaw(msg);
