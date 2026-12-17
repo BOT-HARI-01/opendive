@@ -58,7 +58,7 @@ Packaging writes to `release/`. Linux build instructions are in [docs/linux.md](
 
 ## Mobile (Android)
 
-The `mobile/` directory contains a Kotlin Multiplatform Android app that talks directly to the same live providers as desktop: Gemini Live (`gemini-4-live`, `gemini-3.8-live`) and OpenAI Realtime (`gpt-realtime-2.1`, `gpt-realtime-2.1-mini`). It uses your own API keys, encrypted on-device with Android Keystore; no keys are bundled or needed for builds and tests. The app requires Android 14 (API 34) or later and builds with JDK 21 against Android SDK Platform 37.0 (`compileSdk 37`, `arm64-v8a`).
+The `mobile/` directory contains a Kotlin Multiplatform Android app that talks directly to the same live providers as desktop: Gemini Live (`gemini-4-live`, `gemini-3.8-live`) and OpenAI Realtime (`gpt-realtime-2.1`, `gpt-realtime-2.1-mini`). It uses your own API keys, encrypted on-device with Android Keystore; no keys are bundled or needed for builds and tests. The app requires Android 14 (API 34) or later and builds with JDK 21 against Android SDK Platform 36.0 (`compileSdk 36`, `arm64-v8a`).
 
 ```sh
 cd mobile
@@ -66,7 +66,7 @@ JAVA_HOME=/path/to/jdk-21 ./gradlew :shared:testAndroidHostTest :androidApp:asse
 adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
 ```
 
-The `Mobile CI` workflow (`.github/workflows/mobile.yml`) runs shared host tests, debug APK assembly, and release lint, uploads the debug APK, and smoke-tests install and launch on Android 14, 15, 16, and 17 emulators. See [mobile/README.md](./mobile/README.md) for setup, usage, live session behavior, security, and signed release steps, and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for measured capture and latency notes.
+The `Mobile CI` workflow (`.github/workflows/mobile.yml`) runs shared host tests, debug APK assembly, and release lint, uploads the debug APK, and smoke-tests install and launch on Android 14, 15, and 16 emulators. See [mobile/README.md](./mobile/README.md) for setup, usage, live session behavior, security, and signed release steps, and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for measured capture and latency notes.
 
 ## Quick start (GNOME Wayland)
 
@@ -429,7 +429,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 
 - Strict TypeScript build and 113 unit tests across eight suites cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, renderer syntax, AT-SPI targeting and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, and release checksum generation and verification.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.3 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
-- The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 17 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
+- The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 16 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
 - macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
 - Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
 - The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential screens before approving.

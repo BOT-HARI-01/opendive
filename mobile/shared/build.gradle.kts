@@ -6,7 +6,7 @@ plugins {
 kotlin {
     android {
         namespace = "inc.fun.opendive.shared"
-        compileSdk = 37
+        compileSdk = 36
         minSdk = 34
 
         compilerOptions {

@@ -4,11 +4,11 @@ plugins {
 
 android {
     namespace = "inc.fun.opendive"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         applicationId = "inc.fun.opendive"
         minSdk = 34
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
@@ -38,7 +38,7 @@ android {
 dependencies {
     implementation(project(":shared"))
     implementation("androidx.activity:activity:1.13.0")
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.7.0")

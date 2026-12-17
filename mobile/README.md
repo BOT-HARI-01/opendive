@@ -7,11 +7,11 @@ The Android app talks directly to the same live providers as the desktop app: Ge
 ## Requirements
 
 - JDK 21
-- Android SDK Platform 37.0 (compileSdk 37), Build Tools 36.0.0 or newer
+- Android SDK Platform 36.0 (compileSdk 36), Build Tools 36.0.0 or newer
 - `ANDROID_HOME` pointing at the SDK
 - An ARM64 phone running Android 14 (API 34) or later
 
-Set `JAVA_HOME` to JDK 21 before building. CI verifies the debug build, shared tests, release lint, and install/launch smoke tests on Android 14 through 17 (API 34 to 37.0).
+Set `JAVA_HOME` to JDK 21 before building. CI verifies the debug build, shared tests, release lint, and install/launch smoke tests on Android 14 through 16 (API 34 to 36).
 
 ## Build
 
@@ -118,10 +118,10 @@ mobile/
 
 The `Mobile CI` workflow in `.github/workflows/mobile.yml` runs for changes under `mobile/`:
 
-- Uses JDK 21, Android SDK Platform 37.0, and Build Tools 36.0.0.
+- Uses JDK 21, Android SDK Platform 36.0, and Build Tools 36.0.0.
 - Runs `:shared:testAndroidHostTest`, `:androidApp:assembleDebug`, and `:androidApp:lintRelease`, with up to five attempts and exponential backoff for transient Maven Central rate limits.
 - Uploads the debug APK as the `opendive-mobile-debug` artifact.
-- Installs and launches the debug APK on Android 14 (API 34), 15 (API 35), 16 (API 36), and 17 (API 37.0) emulators and checks that the activity stays resumed with no fatal exception.
+- Installs and launches the debug APK on Android 14 (API 34), 15 (API 35), and 16 (API 36) emulators and checks that the activity stays resumed with no fatal exception.
 
 CI needs no API keys and makes no provider calls. Live provider checks stay manual on a physical device. Never commit `.env`, `local.properties`, keystores, or APKs; the root `.gitignore` covers mobile build output and signing files.
 

@@ -41,7 +41,7 @@ npm run cli -- portal-capture --seconds 6
 
 ### Mobile (Android)
 
-The `mobile/` directory is a separate Kotlin Multiplatform Android app. It needs JDK 21 and Android SDK Platform 37.0 with Build Tools 36.0.0. No API key is needed to build, lint, or run shared tests.
+The `mobile/` directory is a separate Kotlin Multiplatform Android app. It needs JDK 21 and Android SDK Platform 36.0 with Build Tools 36.0.0. No API key is needed to build, lint, or run shared tests.
 
 ```bash
 cd mobile
