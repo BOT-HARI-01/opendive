@@ -41,7 +41,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Test shared code, build debug APK, and lint release
-        run: ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease --no-daemon
+        shell: bash
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease --no-daemon; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            delay=$((15 * (1 << (attempt - 1))))
+            echo "Gradle attempt $attempt failed, likely transient Maven Central rate limiting. Retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

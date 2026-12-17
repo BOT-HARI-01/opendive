@@ -119,7 +119,7 @@ mobile/
 The `Mobile CI` workflow in `.github/workflows/mobile.yml` runs for changes under `mobile/`:
 
 - Uses JDK 21, Android SDK Platform 37.0, and Build Tools 36.0.0.
-- Runs `:shared:testAndroidHostTest`, `:androidApp:assembleDebug`, and `:androidApp:lintRelease`.
+- Runs `:shared:testAndroidHostTest`, `:androidApp:assembleDebug`, and `:androidApp:lintRelease`, with up to five attempts and exponential backoff for transient Maven Central rate limits.
 - Uploads the debug APK as the `opendive-mobile-debug` artifact.
 - Installs and launches the debug APK on Android 14 (API 34), 15 (API 35), 16 (API 36), and 17 (API 37.0) emulators and checks that the activity stays resumed with no fatal exception.
 
