@@ -360,6 +360,11 @@ export function launchCommand(target: string): { cmd: string; args: string[] } {
   throw new Error(`unsupported launch target ${JSON.stringify(target)}`);
 }
 
+export interface PortalPointerInfo {
+  /** True for the press that initiates a click (used for click feedback). */
+  click?: boolean;
+}
+
 export interface PortalExecutorOptions {
   /** Logical compositor width/height for pointer coordinates. */
   logicalWidth?: number;
@@ -370,32 +375,63 @@ export interface PortalExecutorOptions {
   doubleClickGapMs?: number;
   /** Number of interpolation steps for drags. */
   dragSteps?: number;
+  /** Delay between drag motion steps in ms. */
+  dragStepMs?: number;
+  /** Delay after pressing before the first drag motion (ms). */
+  dragHoldMs?: number;
+  /** Delay after the final drag motion before releasing (ms). */
+  releaseDelayMs?: number;
+  /** Delay after arriving at a target before pressing a button (ms). */
+  clickSettleMs?: number;
   /** Visible cursor travel steps for move/click (set 1 to teleport). */
   moveSteps?: number;
   /** Delay between cursor travel steps in ms. */
   moveStepMs?: number;
+  /** Called with the real logical screen coordinates after each pointer move. */
+  onPointer?: (x: number, y: number, info?: PortalPointerInfo) => void;
 }
 
 export class PortalExecutor implements Executor {
+  readonly reportsPointer = true;
   private readonly width: number;
   private readonly height: number;
   private readonly clickHoldMs: number;
   private readonly doubleClickGapMs: number;
   private readonly dragSteps: number;
+  private readonly dragStepMs: number;
+  private readonly dragHoldMs: number;
+  private readonly releaseDelayMs: number;
+  private readonly clickSettleMs: number;
   private readonly moveSteps: number;
   private readonly moveStepMs: number;
+  private readonly onPointer?: (x: number, y: number, info?: PortalPointerInfo) => void;
   private lastPointer: { x: number; y: number };
 
   constructor(private readonly portal: PortalSession, opts: PortalExecutorOptions = {}) {
     this.width = opts.logicalWidth || portal.stream.width || 1920;
     this.height = opts.logicalHeight || portal.stream.height || 1080;
-    this.clickHoldMs = opts.clickHoldMs ?? 30;
+    this.clickHoldMs = opts.clickHoldMs ?? 35;
     this.doubleClickGapMs = opts.doubleClickGapMs ?? 70;
-    this.dragSteps = Math.max(2, opts.dragSteps ?? 8);
+    this.dragSteps = Math.max(2, opts.dragSteps ?? 12);
+    this.dragStepMs = Math.max(0, opts.dragStepMs ?? 14);
+    this.dragHoldMs = Math.max(0, opts.dragHoldMs ?? 55);
+    this.releaseDelayMs = Math.max(0, opts.releaseDelayMs ?? 45);
+    this.clickSettleMs = Math.max(0, opts.clickSettleMs ?? 40);
     this.moveSteps = Math.max(1, opts.moveSteps ?? 9);
     this.moveStepMs = Math.max(1, opts.moveStepMs ?? 14);
+    this.onPointer = opts.onPointer;
     // Start from screen center so the first cursor travel is also visible.
     this.lastPointer = { x: Math.round(this.width / 2), y: Math.round(this.height / 2) };
+  }
+
+  private emitPointer(x: number, y: number, info?: PortalPointerInfo): void {
+    if (!this.onPointer) return;
+    // Overlay feedback must never break input injection.
+    try {
+      this.onPointer(x, y, info);
+    } catch {
+      /* ignore */
+    }
   }
 
   /** Move the visible cursor along a short interpolated path. */
@@ -407,10 +443,13 @@ export class PortalExecutor implements Executor {
     const steps = this.moveSteps <= 1 || dist < 3 ? 1 : Math.min(this.moveSteps, Math.max(2, Math.ceil(dist / 55)));
     for (let i = 1; i <= steps; i += 1) {
       const t = i / steps;
-      const px = Math.round(from.x + dx * t);
-      const py = Math.round(from.y + dy * t);
+      const isFinal = i === steps;
+      // Keep the final target exact; only intermediate steps are rounded.
+      const px = isFinal ? Math.round(x) : Math.round(from.x + dx * t);
+      const py = isFinal ? Math.round(y) : Math.round(from.y + dy * t);
       await this.portal.moveAbsolute(px, py);
       this.lastPointer = { x: px, y: py };
+      this.emitPointer(px, py);
       if (i < steps && this.moveStepMs > 0) await abortableSleep(this.moveStepMs, signal);
       if (signal?.aborted) return false;
     }
@@ -447,13 +486,14 @@ export class PortalExecutor implements Executor {
     const stop = aborted(signal);
     if (stop) return stop;
     const code = BUTTON_CODE[button] ?? BUTTON_CODE.left;
-    const p = this.resolve(nx, ny);
+    const p = { x: Math.round((clamp(nx, 0, 1000) / 1000) * this.width), y: Math.round((clamp(ny, 0, 1000) / 1000) * this.height) };
     let pressed = false;
     try {
       if (!(await this.glideTo(p.x, p.y, signal))) return { ok: false, error: "aborted" };
-      await abortableSleep(35, signal);
+      await abortableSleep(this.clickSettleMs, signal);
       if (signal?.aborted) return { ok: false, error: "aborted" };
       for (let i = 0; i < Math.max(1, count); i += 1) {
+        if (i === 0) this.emitPointer(p.x, p.y, { click: true });
         await this.portal.pointerButton(code, 1);
         pressed = true;
         await abortableSleep(this.clickHoldMs, signal);
@@ -462,7 +502,7 @@ export class PortalExecutor implements Executor {
         if (i < count - 1) await abortableSleep(this.doubleClickGapMs, signal);
         if (signal?.aborted) return { ok: false, error: "aborted" };
       }
-      return { ok: true, detail: `${button} click x${count} -> ${Math.round(p.x)},${Math.round(p.y)}` };
+      return { ok: true, detail: `${button} click x${count} -> ${p.x},${p.y}` };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     } finally {
@@ -483,24 +523,34 @@ export class PortalExecutor implements Executor {
     if (stop) return stop;
     const a = this.resolve(fromX, fromY);
     const b = this.resolve(toX, toY);
+    const start = { x: Math.round(a.x), y: Math.round(a.y) };
+    const end = { x: Math.round(b.x), y: Math.round(b.y) };
     let pressed = false;
     try {
-      if (!(await this.glideTo(a.x, a.y, signal))) return { ok: false, error: "aborted" };
-      await abortableSleep(30, signal);
+      if (!(await this.glideTo(start.x, start.y, signal))) return { ok: false, error: "aborted" };
+      await abortableSleep(this.clickSettleMs, signal);
+      if (signal?.aborted) return { ok: false, error: "aborted" };
       await this.portal.pointerButton(BUTTON_CODE.left, 1);
       pressed = true;
+      // Let the app register the press before the pointer starts moving, then
+      // move slowly enough for sliders/timelines to receive every step.
+      if (this.dragHoldMs > 0) await abortableSleep(this.dragHoldMs, signal);
       for (let i = 1; i <= this.dragSteps; i += 1) {
         if (signal?.aborted) return { ok: false, error: "aborted" };
         const t = i / this.dragSteps;
-        const px = Math.round(a.x + (b.x - a.x) * t);
-        const py = Math.round(a.y + (b.y - a.y) * t);
+        const isFinal = i === this.dragSteps;
+        const px = isFinal ? end.x : Math.round(start.x + (end.x - start.x) * t);
+        const py = isFinal ? end.y : Math.round(start.y + (end.y - start.y) * t);
         await this.portal.moveAbsolute(px, py);
         this.lastPointer = { x: px, y: py };
-        await abortableSleep(12, signal);
+        this.emitPointer(px, py);
+        if (i < this.dragSteps && this.dragStepMs > 0) await abortableSleep(this.dragStepMs, signal);
       }
+      // Hold at the drop point so the final move is committed before release.
+      if (this.releaseDelayMs > 0) await abortableSleep(this.releaseDelayMs, signal);
       await this.portal.pointerButton(BUTTON_CODE.left, 0);
       pressed = false;
-      return { ok: true, detail: `drag ${Math.round(a.x)},${Math.round(a.y)} -> ${Math.round(b.x)},${Math.round(b.y)}` };
+      return { ok: true, detail: `drag ${start.x},${start.y} -> ${end.x},${end.y}` };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     } finally {

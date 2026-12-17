@@ -32,49 +32,25 @@ body {
   display: none;
 }
 
-/* Rounded lime skid pointer, shaped like a soft arrow wedge with a dark rim. */
+/* Direct lime pointer, anchored so the arrow tip is exactly at (0, 0). */
 .agent-cursor .cursor-arrow {
   position: absolute;
-  left: -5px;
-  top: -5px;
-  width: 40px;
-  height: 44px;
+  left: -2px;
+  top: -2px;
+  width: 32px;
+  height: 40px;
   overflow: visible;
-  transform-origin: 6px 5px;
-  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 9px rgba(200, 255, 77, 0.5));
-  animation: cursorIdle 2.6s ease-in-out infinite;
-}
-
-@keyframes cursorIdle {
-  0%,
-  100% {
-    transform: rotate(-3deg) translateY(0);
-  }
-  50% {
-    transform: rotate(2deg) translateY(-1.5px);
-  }
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 8px rgba(200, 255, 77, 0.42));
 }
 
 .agent-cursor.active .cursor-arrow {
-  animation: cursorSkid 0.38s cubic-bezier(0.2, 0.85, 0.25, 1) both, cursorIdle 2.6s ease-in-out 0.38s infinite;
-}
-
-@keyframes cursorSkid {
-  0% {
-    transform: translate(-9px, 3px) rotate(-22deg) scale(1.04, 0.96);
-  }
-  55% {
-    transform: translate(2px, -2px) rotate(9deg) scale(0.97, 1.04);
-  }
-  100% {
-    transform: translate(0, 0) rotate(-3deg) scale(1);
-  }
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 12px rgba(200, 255, 77, 0.72));
 }
 
 .agent-cursor .tag {
   position: absolute;
-  left: 22px;
-  top: 26px;
+  left: 24px;
+  top: 27px;
   padding: 3px 7px;
   border-radius: 6px;
   background: #0b0b0b;
@@ -92,29 +68,6 @@ body {
 .agent-cursor.active .tag {
   opacity: 1;
   transform: translateY(0);
-}
-
-.cursor-trail {
-  position: fixed;
-  width: 7px;
-  height: 7px;
-  margin-left: -3.5px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: #c8ff4d;
-  pointer-events: none;
-  animation: trailFade 0.55s ease-out forwards;
-}
-
-@keyframes trailFade {
-  from {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.25);
-  }
 }
 
 .pill {
@@ -160,6 +113,7 @@ body {
 
 .halo {
   position: fixed;
+  box-sizing: border-box;
   width: 34px;
   height: 34px;
   margin-left: -17px;

@@ -661,6 +661,37 @@ function sendOverlay(event: Record<string, unknown>): void {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send("opendive:overlay", event);
 }
 
+/**
+ * Mirror a real portal pointer coordinate (stream-local logical pixels) on
+ * the overlay. The stream offset is applied so the arrow tip lands on the same
+ * desktop pixel the portal just moved the real pointer to.
+ */
+function sendPortalPointer(
+  portal: PortalSession,
+  logicalWidth: number,
+  logicalHeight: number,
+  x: number,
+  y: number,
+  info?: { click?: boolean },
+): void {
+  const stream = portal.stream;
+  const sw = Math.max(1, stream.width || logicalWidth);
+  const sh = Math.max(1, stream.height || logicalHeight);
+  const b = screen.getPrimaryDisplay().bounds;
+  const px = (stream.positionX || 0) + x - b.x;
+  const py = (stream.positionY || 0) + y - b.y;
+  sendOverlay({
+    type: "agent-pointer",
+    x: (x / sw) * 1000,
+    y: (y / sh) * 1000,
+    px,
+    py,
+    screenWidth: b.width,
+    screenHeight: b.height,
+    click: Boolean(info?.click),
+  });
+}
+
 function setState(state: AgentUiState, detail?: string): void {
   const safeDetail = detail === undefined ? undefined : scrubForLog(detail);
   sendBar({ type: "state", state, detail: safeDetail });
@@ -1353,6 +1384,7 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
         },
       });
       activePortal = portal;
+      const portalSession = portal;
       if (portal.restoreToken && (portal.devices & 3) === 3) {
         savePortalState(cfg.configDir, { restoreToken: portal.restoreToken });
       }
@@ -1397,7 +1429,11 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
             maxRetries: 2,
             extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
           });
-      const executor = new PortalExecutor(portal, { logicalWidth, logicalHeight });
+      const executor = new PortalExecutor(portalSession, {
+        logicalWidth,
+        logicalHeight,
+        onPointer: (x, y, info) => sendPortalPointer(portalSession, logicalWidth, logicalHeight, x, y, info),
+      });
       await runSession({ actor, executor, frames: bus, task, abort, label: offlineAction ? "offline-demo" : "live" });
     } catch (err) {
       const message = scrubForLog(err instanceof Error ? err.message : String(err));
@@ -2061,6 +2097,7 @@ async function executeLiveLines(
     const pointerX = action.x ?? action.from_x;
     const pointerY = action.y ?? action.from_y;
     if (
+      !executor.reportsPointer &&
       pointerX != null &&
       pointerY != null &&
       (action.type === "move" ||
@@ -2129,7 +2166,7 @@ async function executeLiveLines(
     } catch (err) {
       res = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    if (action.type === "drag" && action.to_x != null && action.to_y != null) {
+    if (!executor.reportsPointer && action.type === "drag" && action.to_x != null && action.to_y != null) {
       sendOverlay({ type: "agent-pointer", x: action.to_x, y: action.to_y, click: false });
     }
     sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: Date.now() - started });
@@ -2380,7 +2417,7 @@ async function executeLocalLiveCommand(
       res = await executor.key(action.keys ?? [], signal);
     } else if (action.type === "click") {
       res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
-      if (action.x != null && action.y != null) {
+      if (!executor.reportsPointer && action.x != null && action.y != null) {
         sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
       }
     } else {
@@ -2450,7 +2487,9 @@ async function tryHandleTypedLocalCommand(
     if (command.kind === "click-number") {
       const action = command.action;
       res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
-      if (action.x != null && action.y != null) sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
+      if (!executor.reportsPointer && action.x != null && action.y != null) {
+        sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
+      }
       sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error });
     } else {
       const output = await executeLiveLines(command.lines, signal, `workflow ${command.workflow}`);
@@ -3935,7 +3974,6 @@ function handleLiveEvent(ev: LiveEvent, backend: LiveBackend): void {
       console.error("[live] ready", backend.provider, backend.model);
       setState("listening");
       sendOverlay({ type: "status", state: "listening" });
-      sendOverlay({ type: "agent-pointer", x: 500, y: 500, click: false });
       sendVoiceEvent("listening", { model: `${backend.provider}:${backend.model}` });
       flushLiveNotes(backend);
       if (liveBus?.latest()) void sendLiveFrame(backend, liveBus.latest()!);
@@ -4527,13 +4565,15 @@ async function startLiveSession(): Promise<void> {
       console.error(`[live] frame ${first.width}x${first.height} (desktop ${logicalWidth}x${logicalHeight}, jpeg ${first.jpeg.length} bytes)`);
       if (abort.signal.aborted || voicePaused) return;
       // Shorter cursor glide and hold for live: the visible cursor still
-      // travels, but a click lands sooner.
+      // travels, but a click lands sooner. Every real step is mirrored on the
+      // overlay by onPointer.
       liveExecutor = new PortalExecutor(portal, {
         logicalWidth,
         logicalHeight,
         moveSteps: 3,
         moveStepMs: 5,
         clickHoldMs: 20,
+        onPointer: (x, y, info) => sendPortalPointer(portal, logicalWidth, logicalHeight, x, y, info),
       });
     } else {
       // Windows and macOS: Electron desktopCapturer frames at physical pixel

@@ -6,62 +6,59 @@
   const pillDot = document.getElementById("pillDot");
   const pillText = document.getElementById("pillText");
 
-  // Smooth "beacon" agent cursor: an orbit ring with a center dot, an eased
-  // flight path, fading trail dots, and a label that only appears while moving.
+  // The overlay cursor mirrors real pointer positions. Executor steps arrive
+  // as they happen, so there is no easing loop or decorative wobble: the SVG
+  // arrow tip stays anchored to the exact coordinate being clicked.
   let curX = 0;
   let curY = 0;
-  let targetX = 0;
-  let targetY = 0;
   let cursorShown = false;
-  let rafId = 0;
   let activeTimer = 0;
-  let lastTrail = 0;
 
-  function setCursorTarget(xNorm, yNorm) {
+  function clamp01(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(1, Math.max(0, n));
+  }
+
+  function normToPx(nx, ny) {
+    return {
+      x: clamp01(Number(nx) / 1000) * window.innerWidth,
+      y: clamp01(Number(ny) / 1000) * window.innerHeight,
+    };
+  }
+
+  function desktopToOverlay(px, py, screenWidth, screenHeight) {
+    const w = Number(screenWidth);
+    const h = Number(screenHeight);
+    const iw = window.innerWidth;
+    const ih = window.innerHeight;
+    if (!(w > 0) || !(h > 0)) return { x: px, y: py };
+    // Electron CSS pixels already match logical desktop pixels when the
+    // fullscreen overlay covers the display (allow 1-2px WM rounding).
+    if (Math.abs(w - iw) <= 2 && Math.abs(h - ih) <= 2) return { x: px, y: py };
+    return { x: (px / w) * iw, y: (py / h) * ih };
+  }
+
+  function setCursorTarget(ev) {
     if (!agentCursor) return;
-    targetX = (Math.min(1000, Math.max(0, xNorm)) / 1000) * window.innerWidth;
-    targetY = (Math.min(1000, Math.max(0, yNorm)) / 1000) * window.innerHeight;
+    const hasPixels =
+      typeof ev.px === "number" &&
+      typeof ev.py === "number" &&
+      Number.isFinite(ev.px) &&
+      Number.isFinite(ev.py);
+    const p = hasPixels
+      ? desktopToOverlay(ev.px, ev.py, ev.screenWidth, ev.screenHeight)
+      : normToPx(typeof ev.x === "number" ? ev.x : 500, typeof ev.y === "number" ? ev.y : 500);
+    curX = p.x;
+    curY = p.y;
     if (!cursorShown) {
       cursorShown = true;
-      curX = targetX;
-      curY = targetY;
       agentCursor.hidden = false;
-      agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
     }
+    agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
     agentCursor.classList.add("active");
     clearTimeout(activeTimer);
     activeTimer = setTimeout(() => agentCursor.classList.remove("active"), 1200);
-    if (!rafId) rafId = requestAnimationFrame(tickCursor);
-  }
-
-  function tickCursor(now) {
-    if (!agentCursor || !cursorShown) {
-      rafId = 0;
-      return;
-    }
-    const dx = targetX - curX;
-    const dy = targetY - curY;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 0.4) {
-      curX += dx * 0.24;
-      curY += dy * 0.24;
-      agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
-      if (dist > 18 && now - lastTrail > 42) {
-        lastTrail = now;
-        const dot = document.createElement("div");
-        dot.className = "cursor-trail";
-        dot.style.left = curX + "px";
-        dot.style.top = curY + "px";
-        layer.appendChild(dot);
-        setTimeout(() => dot.remove(), 620);
-      }
-      rafId = requestAnimationFrame(tickCursor);
-      return;
-    }
-    curX = targetX;
-    curY = targetY;
-    agentCursor.style.transform = `translate(${curX}px, ${curY}px)`;
-    rafId = 0;
   }
 
   function hideAgentCursor() {
@@ -70,10 +67,21 @@
       agentCursor.hidden = true;
       agentCursor.classList.remove("active");
     }
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = 0;
-    }
+  }
+
+  function spawnHaloAt(x, y, ok = true) {
+    const el = document.createElement("div");
+    el.className = "halo" + (ok === false ? " fail" : "");
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 1000);
+  }
+
+  function addHalo(nx, ny, ok) {
+    if (typeof nx !== "number" || typeof ny !== "number") return;
+    const p = normToPx(nx, ny);
+    spawnHaloAt(p.x, p.y, ok !== false);
   }
 
   const STATE_LABEL = {
@@ -97,22 +105,13 @@
     for (const it of items) {
       const el = document.createElement("div");
       el.className = "num-badge";
-      el.style.left = (Math.min(1000, Math.max(0, Number(it.x) || 0)) / 10) + "vw";
-      el.style.top = (Math.min(1000, Math.max(0, Number(it.y) || 0)) / 10) + "vh";
+      const p = normToPx(it.x, it.y);
+      el.style.left = p.x + "px";
+      el.style.top = p.y + "px";
       el.textContent = String(it.n);
       layer.appendChild(el);
     }
     numbersTimer = setTimeout(() => layer.querySelectorAll(".num-badge").forEach((el) => el.remove()), 9000);
-  }
-
-  function addHalo(x, y, ok) {
-    if (typeof x !== "number" || typeof y !== "number") return;
-    const el = document.createElement("div");
-    el.className = "halo" + (ok === false ? " fail" : "");
-    el.style.left = (Math.min(1000, Math.max(0, x)) / 10) + "vw";
-    el.style.top = (Math.min(1000, Math.max(0, y)) / 10) + "vh";
-    layer.appendChild(el);
-    setTimeout(() => el.remove(), 1000);
   }
 
   function addAnnotation(action) {
@@ -122,8 +121,9 @@
     const color = typeof action.color === "string" && action.color.trim() ? action.color.trim() : "#c8ff4d";
     const el = document.createElement("div");
     el.className = "annotation";
-    el.style.left = (Math.min(1000, Math.max(0, x)) / 10) + "vw";
-    el.style.top = (Math.min(1000, Math.max(0, y)) / 10) + "vh";
+    const p = normToPx(x, y);
+    el.style.left = p.x + "px";
+    el.style.top = p.y + "px";
     el.style.setProperty("--c", color);
     const ring = document.createElement("div");
     ring.className = "ring";
@@ -157,18 +157,15 @@
         addHalo(ev.x, ev.y, ev.ok);
         break;
       case "agent-pointer": {
-        if (typeof ev.x !== "number" || typeof ev.y !== "number") break;
-        setCursorTarget(ev.x, ev.y);
-        if (ev.click) {
-          const x = Math.min(1000, Math.max(0, ev.x));
-          const y = Math.min(1000, Math.max(0, ev.y));
-          const pulse = document.createElement("div");
-          pulse.className = "halo";
-          pulse.style.left = x / 10 + "vw";
-          pulse.style.top = y / 10 + "vh";
-          layer.appendChild(pulse);
-          setTimeout(() => pulse.remove(), 950);
-        }
+        const hasNorm = typeof ev.x === "number" && typeof ev.y === "number";
+        const hasPixels =
+          typeof ev.px === "number" &&
+          typeof ev.py === "number" &&
+          Number.isFinite(ev.px) &&
+          Number.isFinite(ev.py);
+        if (!hasNorm && !hasPixels) break;
+        setCursorTarget(ev);
+        if (ev.click) spawnHaloAt(curX, curY, true);
         break;
       }
       case "agent-pointer-hide":

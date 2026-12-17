@@ -146,6 +146,104 @@ test("injector: launch mapping + coordinate resolution", () => {
   assert.deepEqual(exec.resolve(2000, -50), { x: 1920, y: 0 });
 });
 
+test("injector: portal executor reports exact pointer steps for clicks and drags", async () => {
+  const log: Array<Record<string, unknown>> = [];
+  const fakePortal = {
+    stream: { width: 1920, height: 1080, positionX: 0, positionY: 0 },
+    async moveAbsolute(x: number, y: number) {
+      log.push({ kind: "move", x, y });
+    },
+    async pointerButton(code: number, state: number) {
+      log.push({ kind: "button", code, state });
+    },
+  } as any;
+  const fast = {
+    moveSteps: 3,
+    moveStepMs: 1,
+    clickHoldMs: 2,
+    clickSettleMs: 0,
+    dragSteps: 3,
+    dragStepMs: 1,
+    dragHoldMs: 0,
+    releaseDelayMs: 0,
+  };
+  const exec = new PortalExecutor(fakePortal, {
+    ...fast,
+    onPointer: (x, y, info) => log.push({ kind: "pointer", x, y, click: Boolean(info?.click) }),
+  });
+  assert.equal(exec.reportsPointer, true);
+
+  // 113,857 on the 0..1000 grid maps to 216.96,925.56 -> rounded 217,926.
+  const click = await exec.click(113, 857);
+  assert.equal(click.ok, true);
+  assert.match(click.detail || "", /217,926/);
+  const clickEvents = log.splice(0);
+  const clickPointer = clickEvents.filter((e) => e.kind === "pointer" && e.click);
+  assert.equal(clickPointer.length, 1);
+  assert.deepEqual(
+    { x: clickPointer[0].x, y: clickPointer[0].y },
+    { x: 217, y: 926 },
+  );
+  const clickIdx = clickEvents.findIndex((e) => e.kind === "pointer" && e.click);
+  const downIdx = clickEvents.findIndex((e) => e.kind === "button" && e.state === 1);
+  assert.equal(clickEvents[clickIdx + 1].kind, "button");
+  assert.equal(clickEvents[clickIdx + 1].state, 1);
+  assert.ok(clickIdx < downIdx);
+  const lastMove = clickEvents.filter((e) => e.kind === "move").pop();
+  assert.deepEqual({ x: lastMove?.x, y: lastMove?.y }, { x: 217, y: 926 });
+
+  // Drag: press, stepped motion to the rounded end, hold, release.
+  const drag = await exec.drag(113, 857, 350, 700);
+  assert.equal(drag.ok, true);
+  const dragEvents = log.splice(0);
+  const down = dragEvents.findIndex((e) => e.kind === "button" && e.code === 272 && e.state === 1);
+  const up = dragEvents.findIndex((e) => e.kind === "button" && e.code === 272 && e.state === 0);
+  assert.ok(down >= 0 && up > down);
+  const movesDuringDrag = dragEvents.slice(down + 1, up).filter((e) => e.kind === "move");
+  assert.equal(movesDuringDrag.length, 3);
+  assert.deepEqual(
+    movesDuringDrag.map((e) => [e.x, e.y]),
+    [
+      [369, 869],
+      [520, 813],
+      [672, 756],
+    ],
+  );
+  const pointersDuringDrag = dragEvents.slice(down + 1, up).filter((e) => e.kind === "pointer");
+  assert.equal(pointersDuringDrag.length, 3);
+  assert.deepEqual(
+    pointersDuringDrag.map((e) => [e.x, e.y]),
+    [
+      [369, 869],
+      [520, 813],
+      [672, 756],
+    ],
+  );
+  assert.equal(dragEvents.slice(up).filter((e) => e.kind === "move").length, 0);
+  assert.equal(dragEvents.filter((e) => e.kind === "pointer" && e.click).length, 0);
+
+  // A throwing overlay callback must never break input injection.
+  const resilient = new PortalExecutor(fakePortal, {
+    ...fast,
+    onPointer: () => {
+      throw new Error("renderer crashed");
+    },
+  });
+  const res = await resilient.click(113, 857);
+  assert.equal(res.ok, true);
+});
+
+test("renderer: overlay CSS stays balanced and the pointer has no wobble or trail", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, "../../src/electron/renderer/overlay.css"), "utf8");
+  const html = fs.readFileSync(path.resolve(__dirname, "../../src/electron/renderer/overlay.html"), "utf8");
+  assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
+  assert.doesNotMatch(css, /cursorIdle|cursorSkid|trailFade|cursor-trail/);
+  assert.match(css, /\.halo\s*\{[^}]*box-sizing:\s*border-box/);
+  assert.match(css, /\.cursor-arrow\s*\{[^}]*left:\s*-2px;[^}]*top:\s*-2px/);
+  assert.match(html, /<svg class="cursor-arrow" viewBox="0 0 32 40"/);
+  assert.match(html, /d="M2 2\b/);
+});
+
 test("renderer scripts: bar, overlay, and landing page parse without syntax errors", () => {
   const files = [
     "../../src/electron/renderer/bar.js",

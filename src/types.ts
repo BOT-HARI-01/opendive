@@ -129,6 +129,8 @@ export interface ExecResult {
 
 /** Platform executor used by the session loop. */
 export interface Executor {
+  /** True when the executor reports every real pointer position as it moves. */
+  reportsPointer?: boolean;
   move(x: number, y: number, signal?: AbortSignal): Promise<ExecResult>;
   click(x: number, y: number, button?: MouseButton, count?: number, signal?: AbortSignal): Promise<ExecResult>;
   drag(fromX: number, fromY: number, toX: number, toY: number, signal?: AbortSignal): Promise<ExecResult>;
