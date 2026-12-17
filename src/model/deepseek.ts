@@ -11,7 +11,15 @@ import OpenAI from "openai";
 
 import { ACTION_TOOL, ACTION_TOOL_NAME, validateAction } from "./schema";
 import { SYSTEM_PROMPT, buildUserPrompt } from "./prompts";
-import type { Action, Actor, ActorDecision, ActorRequest, GatewayConfig } from "../types";
+import {
+  MAX_ACTIONS_PER_TURN,
+  type Action,
+  type Actor,
+  type ActorDecision,
+  type ActorRequest,
+  type Frame,
+  type GatewayConfig,
+} from "../types";
 
 /** Defaults; every value can be overridden through `GatewayConfig`/env. */
 export const DEFAULT_BASE_URL = "https://api.deepseek.com";
@@ -170,6 +178,24 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError(signal.reason);
 }
 
+/**
+ * DeepSeek chat/flash models can spend a turn emitting hidden reasoning
+ * tokens before the tool call. Thinking is useful for hard problems but slows
+ * the desktop control loop, so it is explicitly disabled for DeepSeek chat
+ * models (reasoning-specific models such as r1/reasoner are left alone).
+ */
+export function deepSeekDisableThinking(baseURL: string | undefined, model: string): boolean {
+  const lower = String(model || "").toLowerCase();
+  if (/reasoner|\br1\b|reasoning/.test(lower)) return false;
+  if (lower.includes("deepseek")) return true;
+  try {
+    const host = new URL(baseURL || DEFAULT_BASE_URL).hostname.toLowerCase();
+    return host === "deepseek.com" || host.endsWith(".deepseek.com");
+  } catch {
+    return false;
+  }
+}
+
 /** Abortable sleep used between retries. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(abortError(signal.reason));
@@ -202,6 +228,9 @@ export class DeepSeekActor implements Actor {
   private readonly maxRetries: number;
   private readonly retryBaseMs: number;
   private readonly extraBody: Record<string, unknown>;
+  private readonly prepareFrame?: (frame: Frame) => Frame | Promise<Frame>;
+  private readonly imageDetail: "low" | "high" | "auto";
+  private readonly disableThinking: boolean;
 
   constructor(config: GatewayConfig) {
     const baseURL = config.baseURL || process.env.DEEPSEEK_BASE_URL || DEFAULT_BASE_URL;
@@ -212,6 +241,9 @@ export class DeepSeekActor implements Actor {
     this.maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.retryBaseMs = config.retryBaseMs ?? BACKOFF_BASE_MS;
     this.extraBody = config.extraBody ?? {};
+    this.prepareFrame = config.prepareFrame;
+    this.imageDetail = config.imageDetail ?? "low";
+    this.disableThinking = config.disableThinking ?? deepSeekDisableThinking(baseURL, this.model);
     this.client = new OpenAI({
       apiKey: config.apiKey,
       baseURL,
@@ -243,10 +275,11 @@ export class DeepSeekActor implements Actor {
     }
   }
 
-  /** Single attempt: stream the completion, then parse the first tool call. */
+  /** Single attempt: stream the completion, then parse every validated tool call. */
   private async streamOnce(req: ActorRequest, startedAt: number): Promise<ActorDecision> {
     const requestOptions: OpenAI.RequestOptions = { signal: req.signal ?? undefined };
-    const stream = await this.client.chat.completions.create(this.buildBody(req), requestOptions);
+    const frame = this.prepareFrame ? await this.prepareFrame(req.frame) : req.frame;
+    const stream = await this.client.chat.completions.create(this.buildBody(req, frame), requestOptions);
 
     let ttftMs: number | undefined;
     let text = "";
@@ -280,11 +313,12 @@ export class DeepSeekActor implements Actor {
     }
 
     const totalMs = performance.now() - startedAt;
-    const action = this.parseAction(calls, text);
+    const actions = this.parseActions(calls, text);
     const trimmed = text.trim();
 
     return {
-      action,
+      action: actions[0],
+      actions,
       rawText: trimmed.length > 0 ? trimmed : undefined,
       ttftMs: ttftMs ?? totalMs,
       totalMs,
@@ -292,19 +326,25 @@ export class DeepSeekActor implements Actor {
     };
   }
 
-  private buildBody(req: ActorRequest): OpenAI.ChatCompletionCreateParamsStreaming {
-    const image = req.frame.jpeg.toString("base64");
+  private buildBody(req: ActorRequest, frame: Frame): OpenAI.ChatCompletionCreateParamsStreaming {
+    const image = frame.jpeg.toString("base64");
     const messages: OpenAI.ChatCompletionMessageParam[] = [
       { role: "system", content: `${SYSTEM_PROMPT}\n\n${COORDINATE_FORMAT_HINT}` },
       {
         role: "user",
         content: [
-          { type: "text", text: buildUserPrompt(req) },
-          { type: "image_url", image_url: { url: `data:image/jpeg;base64,${image}` } },
+          { type: "text", text: buildUserPrompt({ ...req, frame }) },
+          {
+            type: "image_url",
+            image_url: {
+              url: `data:image/jpeg;base64,${image}`,
+              ...(this.imageDetail ? { detail: this.imageDetail } : {}),
+            },
+          },
         ],
       },
     ];
-    return {
+    const body: Record<string, unknown> = {
       ...this.extraBody,
       model: this.model,
       messages,
@@ -313,16 +353,30 @@ export class DeepSeekActor implements Actor {
       stream: true,
       temperature: this.temperature,
       max_tokens: this.maxTokens,
-    } as OpenAI.ChatCompletionCreateParamsStreaming;
+    };
+    if (this.disableThinking && body.thinking === undefined) {
+      body.thinking = { type: "disabled" };
+    }
+    return body as unknown as OpenAI.ChatCompletionCreateParamsStreaming;
   }
 
-  /** Resolves the first `computer_action` call into a validated `Action`. */
-  private parseAction(calls: Map<number, ToolCallBuffer>, text: string): Action {
-    for (const buffer of calls.values()) {
+  /** Resolves up to MAX_ACTIONS_PER_TURN `computer_action` calls into validated actions. */
+  private parseActions(calls: Map<number, ToolCallBuffer>, text: string): Action[] {
+    const actions: Action[] = [];
+    const ordered = [...calls.entries()].sort((a, b) => a[0] - b[0]);
+    for (const [, buffer] of ordered) {
+      if (actions.length >= MAX_ACTIONS_PER_TURN) break;
       if (buffer.name && buffer.name !== ACTION_TOOL_NAME) continue;
       if (buffer.args.length === 0) continue;
-      return this.parseArguments(buffer.args);
+      try {
+        actions.push(this.parseArguments(buffer.args));
+      } catch (error) {
+        if (actions.length === 0) throw error;
+        // Keep the already validated prefix and stop at the malformed call.
+        break;
+      }
     }
+    if (actions.length > 0) return actions;
 
     // Some models answer with plain JSON instead of a tool call.
     const fallback = text.trim();
@@ -330,7 +384,7 @@ export class DeepSeekActor implements Actor {
       const start = fallback.indexOf("{");
       const end = fallback.lastIndexOf("}");
       if (start >= 0 && end > start) {
-        return this.parseArguments(fallback.slice(start, end + 1));
+        return [this.parseArguments(fallback.slice(start, end + 1))];
       }
     }
 

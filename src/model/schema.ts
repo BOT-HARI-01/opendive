@@ -6,7 +6,7 @@
  * `validateAction`, so a malformed model reply never reaches the desktop.
  */
 
-import type { Action, ActionType, MouseButton } from "../types";
+import { MAX_ACTIONS_PER_TURN, type Action, type ActionType, type MouseButton } from "../types";
 
 /** Every action the actor may emit, in schema order. */
 export const ACTION_NAMES = [
@@ -175,7 +175,12 @@ export const ACTION_PARAMETERS: ActionToolParameters = {
     },
     summary: {
       type: "string",
-      description: "One-line note for annotate, or the final summary for done.",
+      description: "One-line note for annotate or done, or a short result summary with finish_on_success.",
+    },
+    finish_on_success: {
+      type: "boolean",
+      description:
+        "Set true only when this action completing successfully finishes the whole task, so the agent skips a separate done turn. Add a concise summary when true.",
     },
   },
   required: ["action"],
@@ -184,14 +189,13 @@ export const ACTION_PARAMETERS: ActionToolParameters = {
 
 /**
  * OpenAI-compatible function tool definition. Passed as `tools` with
- * `tool_choice: "auto"` so the model answers with exactly one tool call.
+ * `tool_choice: "auto"`; the model may call it up to MAX_ACTIONS_PER_TURN times.
  */
 export const ACTION_TOOL: ComputerActionTool = {
   type: "function",
   function: {
     name: "computer_action",
-    description:
-      "Perform exactly one desktop action for the screenshot you were just given. Call it once per step.",
+    description: `Perform a desktop action for the screenshot you were just given. You may call it up to ${MAX_ACTIONS_PER_TURN} times per step for safe, independent actions.`,
     parameters: ACTION_PARAMETERS,
   },
 };
@@ -409,9 +413,16 @@ export function validateAction(input: unknown): Action {
     if (color !== undefined && color.trim().length > 0) action.color = color.trim();
   }
 
-  if (wants("summary")) {
-    const summary = readString(raw, "summary");
-    if (summary !== undefined) action.summary = summary;
+  const summary = readString(raw, "summary");
+  if (summary !== undefined) action.summary = summary;
+
+  if (!isMissing(raw.finish_on_success)) {
+    if (typeof raw.finish_on_success !== "boolean") {
+      throw new ActionValidationError(
+        `"finish_on_success" must be a boolean, got ${describe(raw.finish_on_success)}`,
+      );
+    }
+    if (raw.finish_on_success) action.finish_on_success = true;
   }
 
   return action;

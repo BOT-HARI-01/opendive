@@ -7,17 +7,19 @@
  *   confirmation unless explicitly disabled (tests only).
  * - The session is abortable between every action and inside long actions.
  */
-import type {
-  Action,
-  ActionRecord,
-  Actor,
-  AgentUiState,
-  ExecResult,
-  Executor,
-  Frame,
-  UiHooks,
+import {
+  MAX_ACTIONS_PER_TURN,
+  type Action,
+  type ActionRecord,
+  type Actor,
+  type AgentUiState,
+  type ExecResult,
+  type Executor,
+  type Frame,
+  type UiHooks,
 } from "../types";
 import { EventLogger } from "./logger";
+import { LEGACY_BATCH_BEAT_MS, legacyAdaptiveSettleProfile } from "./latency";
 import { parseLocalCommand, type ActionSemanticContext } from "./policy";
 import { reviewAction, type ActionReviewResult, type GridControl } from "./review";
 import { isRawCoordinateClick } from "./targeting";
@@ -45,6 +47,12 @@ export interface AgentSessionOptions {
   maxSteps?: number;
   /** Wait this long after an action before taking the next observation. */
   settleMs?: number;
+  /** Wait for the screen to settle instead of a fixed delay. Default true. */
+  adaptiveSettle?: boolean;
+  /** Pixel-level change check for adaptive settle (defaults to JPEG bytes). */
+  frameChanged?: (prev: Frame, next: Frame) => boolean;
+  /** Optional hook starting background work (for example coordinate review) before each decide. */
+  prefetchBeforeDecide?: () => void | Promise<void>;
   /** Require human approval for consequential actions. Default true. */
   confirm?: boolean;
   /** Match exact local commands (type/open/scroll/press/label) before calling the model. */
@@ -135,6 +143,125 @@ export class AgentSession {
     });
   }
 
+  /** Check a done claim (direct or synthetic after finish_on_success). */
+  private verifyDoneFor(
+    action: Action,
+    step: number,
+    meta: { sentAt: number; ttftMs: number; totalMs: number },
+  ): { allowed: boolean; note?: string } {
+    if (!this.opts.verifyDone) return { allowed: true };
+    let verdict: { allowed: boolean; result?: string } = { allowed: true };
+    try {
+      verdict = this.opts.verifyDone(action, [...this.history]);
+    } catch {
+      verdict = { allowed: true };
+    }
+    if (verdict.allowed) return { allowed: true };
+    const note = verdict.result || "Not verified: call check first.";
+    this.log("action.done_refused", { step, summary: action.summary || "", reason: note });
+    const now = Date.now();
+    this.history.push({
+      action,
+      ok: false,
+      error: note,
+      sentAt: meta.sentAt,
+      ttftMs: meta.ttftMs,
+      totalMs: meta.totalMs,
+      startedAt: now,
+      finishedAt: now,
+    });
+    return { allowed: false, note };
+  }
+
+  private waitForFrame(afterId: number | null, timeoutMs: number, signal: AbortSignal): Promise<Frame | null> {
+    if (signal.aborted) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (frame: Frame | null): void => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(frame);
+      };
+      const onAbort = (): void => finish(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.opts.frames.waitForNext(afterId, timeoutMs).then(
+        (frame) => finish(frame),
+        () => finish(null),
+      );
+    });
+  }
+
+  private async settleAfterAction(
+    baseline: Frame,
+    lastFrameId: number | null,
+    actionType: string,
+    settleMs: number,
+    adaptive: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (!adaptive) {
+      await abortableSleep(settleMs, signal);
+      let next = this.opts.frames.latest();
+      if (!next || next.id <= (lastFrameId ?? 0)) {
+        next = await this.waitForFrame(lastFrameId, 3000, signal);
+      }
+      return;
+    }
+
+    const profile = legacyAdaptiveSettleProfile(actionType);
+    const changedFn =
+      this.opts.frameChanged ??
+      ((prev: Frame, next: Frame): boolean => prev.jpeg !== next.jpeg && !prev.jpeg.equals(next.jpeg));
+    const startedAt = Date.now();
+    const deadline = startedAt + profile.timeoutMs;
+    let cursorId = baseline.id;
+    let previous = baseline;
+    let sawNewer = false;
+    let changed = false;
+    let lastChangeAt = 0;
+
+    for (;;) {
+      if (signal.aborted) return;
+      const now = Date.now();
+      if (sawNewer && settleMs <= 0) break;
+      if (sawNewer && changed && now - lastChangeAt >= settleMs) break;
+      if (sawNewer && !changed && now - startedAt >= settleMs) break;
+      if (now >= deadline) break;
+
+      const remainToDeadline = Math.max(1, deadline - now);
+      let slice = Math.min(profile.pollMs, remainToDeadline);
+      if (sawNewer && changed) {
+        slice = Math.min(slice, Math.max(1, settleMs - (now - lastChangeAt)));
+      } else if (sawNewer && !changed) {
+        slice = Math.min(slice, Math.max(1, settleMs - (now - startedAt)));
+      }
+      const waitStartedAt = now;
+      const frame = await this.waitForFrame(cursorId, slice, signal);
+      if (signal.aborted) return;
+      const polledAt = Date.now();
+      if (frame && frame.id > cursorId) {
+        cursorId = frame.id;
+        sawNewer = true;
+        if (changedFn(previous, frame)) {
+          changed = true;
+          lastChangeAt = polledAt;
+        }
+        previous = frame;
+      }
+      // Avoid a busy loop with providers that resolve waitForNext immediately.
+      if (polledAt - waitStartedAt < 1) {
+        await abortableSleep(1, signal);
+        if (signal.aborted) return;
+      }
+    }
+
+    if (!sawNewer) {
+      // The bounded wait expired without a fresh frame; keep the legacy fallback.
+      await this.waitForFrame(cursorId, 3000, signal);
+    }
+  }
+
   async run(task: string, externalSignal?: AbortSignal): Promise<SessionResult> {
     const signal = this.controller.signal;
     if (externalSignal) {
@@ -147,7 +274,8 @@ export class AgentSession {
 
     const maxSteps = Math.max(1, this.opts.maxSteps ?? 25);
     const confirmEnabled = this.opts.confirm !== false;
-    const settleMs = Math.max(0, this.opts.settleMs ?? 250);
+    const settleMs = Math.max(0, this.opts.settleMs ?? 80);
+    const adaptiveSettle = this.opts.adaptiveSettle !== false;
     const frameTimeoutMs = this.opts.frameTimeoutMs ?? 20_000;
 
     this.log("session.started", {
@@ -205,6 +333,14 @@ export class AgentSession {
         this.log("frame.observe", { step, frameId: frame.id, width: frame.width, height: frame.height, ageMs: Date.now() - frame.capturedAt });
 
         // ---------- decide ----------
+        try {
+          const pending = this.opts.prefetchBeforeDecide?.();
+          if (pending && typeof (pending as Promise<unknown>).then === "function") {
+            void (pending as Promise<unknown>).catch(() => {});
+          }
+        } catch {
+          /* non-fatal: prefetch is an optimization */
+        }
         const sentAt = Date.now();
         let decision;
         try {
@@ -223,170 +359,246 @@ export class AgentSession {
           this.opts.ui?.done?.(`Model error: ${message}`);
           return { ok: false, reason: `model error: ${message}`, steps: step - 1, history: this.history, decision: "error" };
         }
-        const action = decision.action;
+        const rawActions =
+          Array.isArray(decision.actions) && decision.actions.length > 0 ? decision.actions : [decision.action];
+        const actions = rawActions.slice(0, MAX_ACTIONS_PER_TURN);
+        const firstAction = actions[0] ?? decision.action;
+        const meta = {
+          sentAt,
+          ttftMs: Math.round(decision.ttftMs),
+          totalMs: Math.round(decision.totalMs),
+        };
         this.log("model.decision", {
           step,
-          action,
+          action: firstAction,
+          actionsCount: actions.length,
           ttftMs: Math.round(decision.ttftMs),
           totalMs: Math.round(decision.totalMs),
           sendToDecisionMs: Date.now() - sentAt,
         });
 
-        // ---------- done ----------
-        if (action.type === "done") {
-          if (this.opts.verifyDone) {
-            let verdict: { allowed: boolean; result?: string } = { allowed: true };
-            try {
-              verdict = this.opts.verifyDone(action, [...this.history]);
-            } catch {
-              verdict = { allowed: true };
-            }
+        let executedThisBatch = false;
+        let settleBaseline: Frame | null = null;
+        let lastExecutedType = "";
+
+        for (let batchIndex = 0; batchIndex < actions.length; batchIndex += 1) {
+          if (signal.aborted) return this.finishStopped(step);
+          const action = actions[batchIndex];
+          const batchSize = actions.length;
+          const batchMeta = batchSize > 1 ? { batchIndex, batchSize } : {};
+
+          // ---------- done ----------
+          if (action.type === "done") {
+            const verdict = this.verifyDoneFor(action, step, meta);
             if (!verdict.allowed) {
-              const note = verdict.result || "Not verified: call check first.";
-              this.log("action.done_refused", { step, summary: action.summary || "", reason: note });
+              this.setStatus("working");
+              break;
+            }
+            const now = Date.now();
+            const record: ActionRecord = {
+              action,
+              ok: true,
+              sentAt,
+              ttftMs: meta.ttftMs,
+              totalMs: meta.totalMs,
+              startedAt: now,
+              finishedAt: now,
+            };
+            this.history.push(record);
+            this.log("action.done", { step, summary: action.summary || "" });
+            this.setStatus("idle");
+            this.opts.ui?.done?.(action.summary || "Task complete.");
+            this.log("session.finished", { ok: true, reason: "done", steps: step });
+            return { ok: true, reason: "done", steps: step, history: this.history, decision: "done" };
+          }
+
+          // ---------- non-executing actions ----------
+          if (action.type === "annotate") {
+            this.opts.ui?.annotate?.(action);
+            const now = Date.now();
+            this.history.push({
+              action,
+              ok: true,
+              sentAt,
+              ttftMs: meta.ttftMs,
+              totalMs: meta.totalMs,
+              startedAt: now,
+              finishedAt: now,
+            });
+            this.log("action.annotate", { step, action });
+            continue;
+          }
+          if (action.type === "wait") {
+            const ms = Math.min(10_000, Math.max(0, action.ms ?? 500));
+            await abortableSleep(ms, signal);
+            const now = Date.now();
+            this.history.push({
+              action,
+              ok: true,
+              sentAt,
+              ttftMs: meta.ttftMs,
+              totalMs: meta.totalMs,
+              startedAt: now - ms,
+              finishedAt: now,
+            });
+            this.log("action.wait", { step, ms });
+            if (signal.aborted) return this.finishStopped(step);
+            continue;
+          }
+
+          // ---------- stuck-loop guard: stop three identical clicks in a row ----------
+          const isClickLike = action.type === "click" || action.type === "double_click" || action.type === "right_click";
+          if (isClickLike) {
+            const key = JSON.stringify([action.type, action.x, action.y, action.button]);
+            if (key === lastClickKey) clickRepeats += 1;
+            else {
+              lastClickKey = key;
+              clickRepeats = 1;
+            }
+            if (clickRepeats >= 3) {
+              this.log("loop.stuck", { step, action, repeats: clickRepeats });
+              this.setStatus("error");
+              const summary = "Stopped: the same click was repeated with no visible progress.";
+              this.opts.ui?.done?.(summary);
+              this.log("session.finished", { ok: false, reason: "repeated", steps: step });
+              return { ok: false, reason: "repeated action without progress", steps: step, history: this.history, decision: "error" };
+            }
+          } else if (action.type !== "move") {
+            lastClickKey = "";
+            clickRepeats = 0;
+          }
+
+          // ---------- safety gate ----------
+          let question = "";
+          if (confirmEnabled) {
+            const review = await this.reviewFor(action, task, signal);
+            if (signal.aborted) return this.finishStopped(step);
+            if (review.review) question = review.question;
+          }
+          if (!question && this.opts.sensitiveActionReview) {
+            try {
+              const sensitive = await this.opts.sensitiveActionReview(action, [...this.history], signal);
+              if (signal.aborted) return this.finishStopped(step);
+              if (sensitive.review) question = sensitive.question || "Approve this sensitive action?";
+            } catch {
+              /* non-fatal: the deterministic gate still applies */
+            }
+          }
+          if (question) {
+            this.setStatus("waiting_for_user", question);
+            this.log("confirmation.requested", { step, action, question });
+            let approved = false;
+            try {
+              approved = (await this.opts.ui?.confirm?.(question, signal, { action })) === true;
+            } catch {
+              approved = false;
+            }
+            this.log("confirmation.result", { step, approved });
+            if (signal.aborted) return this.finishStopped(step);
+            if (!approved) {
+              denials += 1;
+              const now = Date.now();
               this.history.push({
                 action,
                 ok: false,
-                error: note,
+                error: "denied by user",
                 sentAt,
-                ttftMs: Math.round(decision.ttftMs),
-                totalMs: Math.round(decision.totalMs),
-                startedAt: Date.now(),
-                finishedAt: Date.now(),
+                ttftMs: meta.ttftMs,
+                totalMs: meta.totalMs,
+                startedAt: now,
+                finishedAt: now,
               });
               this.setStatus("working");
-              continue;
+              if (denials >= 3) {
+                this.setStatus("stopped");
+                this.opts.ui?.done?.("Stopped after repeated confirmation denials.");
+                this.log("session.finished", { ok: false, reason: "denied", steps: step });
+                return { ok: false, reason: "denied by user", steps: step, history: this.history, decision: "stopped" };
+              }
+              break;
             }
+            this.setStatus("working");
           }
+
+          // ---------- execute ----------
+          const baseline = this.opts.frames.latest() ?? frame;
+          const result = await this.execute(action, signal);
+          const finishedAt = Date.now();
           const record: ActionRecord = {
             action,
-            ok: true,
+            ok: result.ok,
+            error: result.error,
+            capturedAt: frame.capturedAt,
             sentAt,
-            ttftMs: Math.round(decision.ttftMs),
-            totalMs: Math.round(decision.totalMs),
-            startedAt: Date.now(),
-            finishedAt: Date.now(),
+            ttftMs: meta.ttftMs,
+            totalMs: meta.totalMs,
+            startedAt: sentAt,
+            finishedAt,
           };
           this.history.push(record);
-          this.log("action.done", { step, summary: action.summary || "" });
-          this.setStatus("idle");
-          this.opts.ui?.done?.(action.summary || "Task complete.");
-          this.log("session.finished", { ok: true, reason: "done", steps: step });
-          return { ok: true, reason: "done", steps: step, history: this.history, decision: "done" };
-        }
+          this.log("action.executed", {
+            step,
+            action,
+            ok: result.ok,
+            error: result.error,
+            detail: result.detail,
+            execMs: finishedAt - sentAt,
+            totalStepMs: finishedAt - frame.capturedAt,
+            ...batchMeta,
+          });
+          if (signal.aborted || result.error === "aborted") return this.finishStopped(step);
 
-        // ---------- non-executing actions ----------
-        if (action.type === "annotate") {
-          this.opts.ui?.annotate?.(action);
-          this.history.push({ action, ok: true, sentAt, ttftMs: Math.round(decision.ttftMs), totalMs: Math.round(decision.totalMs), startedAt: Date.now(), finishedAt: Date.now() });
-          this.log("action.annotate", { step, action });
-          continue;
-        }
-        if (action.type === "wait") {
-          const ms = Math.min(10_000, Math.max(0, action.ms ?? 500));
-          await abortableSleep(ms, signal);
-          this.history.push({ action, ok: true, sentAt, ttftMs: Math.round(decision.ttftMs), totalMs: Math.round(decision.totalMs), startedAt: Date.now() - ms, finishedAt: Date.now() });
-          this.log("action.wait", { step, ms });
-          if (signal.aborted) return this.finishStopped(step);
-          continue;
-        }
+          executedThisBatch = true;
+          settleBaseline = baseline;
+          lastExecutedType = action.type;
 
-        // ---------- stuck-loop guard: stop three identical clicks in a row ----------
-        const isClickLike = action.type === "click" || action.type === "double_click" || action.type === "right_click";
-        if (isClickLike) {
-          const key = JSON.stringify([action.type, action.x, action.y, action.button]);
-          if (key === lastClickKey) clickRepeats += 1;
-          else {
-            lastClickKey = key;
-            clickRepeats = 1;
-          }
-          if (clickRepeats >= 3) {
-            this.log("loop.stuck", { step, action, repeats: clickRepeats });
-            this.setStatus("error");
-            const summary = "Stopped: the same click was repeated with no visible progress.";
-            this.opts.ui?.done?.(summary);
-            this.log("session.finished", { ok: false, reason: "repeated", steps: step });
-            return { ok: false, reason: "repeated action without progress", steps: step, history: this.history, decision: "error" };
-          }
-        } else if (action.type !== "move") {
-          lastClickKey = "";
-          clickRepeats = 0;
-        }
+          if (!result.ok) break;
 
-        // ---------- safety gate ----------
-        let question = "";
-        if (confirmEnabled) {
-          const review = await this.reviewFor(action, task, signal);
-          if (signal.aborted) return this.finishStopped(step);
-          if (review.review) question = review.question;
-        }
-        if (!question && this.opts.sensitiveActionReview) {
-          try {
-            const sensitive = await this.opts.sensitiveActionReview(action, [...this.history], signal);
-            if (signal.aborted) return this.finishStopped(step);
-            if (sensitive.review) question = sensitive.question || "Approve this sensitive action?";
-          } catch {
-            /* non-fatal: the deterministic gate still applies */
-          }
-        }
-        if (question) {
-          this.setStatus("waiting_for_user", question);
-          this.log("confirmation.requested", { step, action, question });
-          let approved = false;
-          try {
-            approved = (await this.opts.ui?.confirm?.(question, signal, { action })) === true;
-          } catch {
-            approved = false;
-          }
-          this.log("confirmation.result", { step, approved });
-          if (signal.aborted) return this.finishStopped(step);
-          if (!approved) {
-            denials += 1;
-            this.history.push({ action, ok: false, error: "denied by user", sentAt, ttftMs: Math.round(decision.ttftMs), totalMs: Math.round(decision.totalMs), startedAt: Date.now(), finishedAt: Date.now() });
-            this.setStatus("working");
-            if (denials >= 3) {
-              this.setStatus("stopped");
-              this.opts.ui?.done?.("Stopped after repeated confirmation denials.");
-              this.log("session.finished", { ok: false, reason: "denied", steps: step });
-              return { ok: false, reason: "denied by user", steps: step, history: this.history, decision: "stopped" };
+          // ---------- early completion for safe low-risk actions ----------
+          if (action.finish_on_success) {
+            const doneAction: Action = { type: "done", summary: action.summary || "Task complete." };
+            const verdict = this.verifyDoneFor(doneAction, step, meta);
+            if (!verdict.allowed) {
+              this.setStatus("working");
+              break;
             }
-            continue;
+            const now = Date.now();
+            this.history.push({
+              action: doneAction,
+              ok: true,
+              sentAt,
+              ttftMs: meta.ttftMs,
+              totalMs: meta.totalMs,
+              startedAt: now,
+              finishedAt: now,
+            });
+            this.log("action.done", { step, summary: doneAction.summary || "", early: true });
+            this.setStatus("idle");
+            this.opts.ui?.done?.(doneAction.summary || "Task complete.");
+            this.log("session.finished", { ok: true, reason: "done", steps: step });
+            return { ok: true, reason: "done", steps: step, history: this.history, decision: "done" };
           }
-          this.setStatus("working");
+
+          // Stop a batch after a confirmation-gated action, a launch, or a failure.
+          if (question || action.type === "launch") break;
+          if (batchIndex < actions.length - 1) {
+            await abortableSleep(LEGACY_BATCH_BEAT_MS, signal);
+            if (signal.aborted) return this.finishStopped(step);
+          }
         }
 
-        // ---------- execute ----------
-        const result = await this.execute(action, signal);
-        const finishedAt = Date.now();
-        const record: ActionRecord = {
-          action,
-          ok: result.ok,
-          error: result.error,
-          capturedAt: frame.capturedAt,
-          sentAt,
-          ttftMs: Math.round(decision.ttftMs),
-          totalMs: Math.round(decision.totalMs),
-          startedAt: sentAt,
-          finishedAt,
-        };
-        this.history.push(record);
-        this.log("action.executed", {
-          step,
-          action,
-          ok: result.ok,
-          error: result.error,
-          detail: result.detail,
-          execMs: finishedAt - sentAt,
-          totalStepMs: finishedAt - frame.capturedAt,
-        });
-        if (signal.aborted || result.error === "aborted") return this.finishStopped(step);
+        if (!executedThisBatch) continue;
 
         // ---------- settle + fetch a post-action observation ----------
-        await abortableSleep(settleMs, signal);
-        let next = this.opts.frames.latest();
-        if (!next || next.id <= (lastFrameId ?? 0)) {
-          next = await this.opts.frames.waitForNext(lastFrameId, 3000);
-        }
+        await this.settleAfterAction(
+          settleBaseline ?? frame,
+          lastFrameId,
+          lastExecutedType,
+          settleMs,
+          adaptiveSettle,
+          signal,
+        );
+        if (signal.aborted) return this.finishStopped(step);
         const newest = this.opts.frames.latest();
         if (newest) lastFrameId = newest.id;
       }
@@ -440,6 +652,16 @@ export class AgentSession {
     if (action.type === "annotate") {
       this.opts.ui?.annotate?.(action);
       this.history.push({ action, ok: true, startedAt: Date.now(), finishedAt: Date.now() });
+      return { status: "ok" };
+    }
+    if (action.type === "wait") {
+      const ms = Math.min(10_000, Math.max(0, action.ms ?? 500));
+      const startedAt = Date.now();
+      await abortableSleep(ms, signal);
+      if (signal.aborted) return { status: "stopped" };
+      const finishedAt = Date.now();
+      this.history.push({ action, ok: true, startedAt, finishedAt });
+      this.log("action.wait", { step, ms, local: true });
       return { status: "ok" };
     }
     const startedAt = Date.now();

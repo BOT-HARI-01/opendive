@@ -33,3 +33,19 @@ export function liveLineWaitMs(actionType: string): number {
     ? LIVE_KEYBOARD_WAIT_MS
     : LIVE_POINTER_WAIT_MS;
 }
+
+/** Legacy planner adaptive-settle profiles (bounded poll and change timeout). */
+export interface LegacyAdaptiveSettleProfile {
+  timeoutMs: number;
+  pollMs: number;
+}
+
+export const LEGACY_ADAPTIVE_SETTLE_NORMAL: LegacyAdaptiveSettleProfile = { timeoutMs: 900, pollMs: 25 };
+export const LEGACY_ADAPTIVE_SETTLE_LAUNCH: LegacyAdaptiveSettleProfile = { timeoutMs: 2400, pollMs: 25 };
+/** Short beat between actions executed from one batched assistant message. */
+export const LEGACY_BATCH_BEAT_MS = 20;
+
+export function legacyAdaptiveSettleProfile(actionType: string): LegacyAdaptiveSettleProfile {
+  const profile = actionType === "launch" ? LEGACY_ADAPTIVE_SETTLE_LAUNCH : LEGACY_ADAPTIVE_SETTLE_NORMAL;
+  return { timeoutMs: profile.timeoutMs, pollMs: profile.pollMs };
+}

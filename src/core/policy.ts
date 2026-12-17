@@ -389,6 +389,14 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     };
   }
 
+  m = /^wait(?:\s+for)?\s+(\d+(?:\.\d+)?)\s*(ms|msec|milliseconds?|s|secs?|seconds?)?$/i.exec(command);
+  if (m) {
+    const value = Number(m[1]);
+    const unit = (m[2] || "ms").toLowerCase();
+    const ms = Math.min(10_000, Math.max(0, Math.round(unit.startsWith("s") ? value * 1000 : value)));
+    return { action: { type: "wait", ms }, summary: `Waited ${ms} ms.` };
+  }
+
   m = /^press\s+([a-z0-9+_\-\s]+)$/i.exec(command);
   if (m) {
     const keys = m[1].trim().split(/\s*\+\s*/).map((k) => k.trim()).filter(Boolean);
@@ -410,6 +418,35 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
   }
   if (/^(?:reset|actual) zoom$/i.test(command)) {
     return { action: { type: "key", keys: ["ctrl", "0"] }, summary: "Reset zoom." };
+  }
+
+  // Common single-purpose editor and browser shortcuts. They stay local in the
+  // legacy planner; the live lane still gates arbitrary chords behind its own
+  // allowlist (see localLane.ts).
+  const hotkeys: Array<[RegExp, string[], string]> = [
+    [/^copy$/i, ["ctrl", "c"], "Copied."],
+    [/^cut$/i, ["ctrl", "x"], "Cut."],
+    [/^paste$/i, ["ctrl", "v"], "Pasted."],
+    [/^undo$/i, ["ctrl", "z"], "Undid the last change."],
+    [/^redo$/i, ["ctrl", "shift", "z"], "Redid the last change."],
+    [/^select all$/i, ["ctrl", "a"], "Selected all."],
+    [/^(?:save|save (?:the )?file)$/i, ["ctrl", "s"], "Saved."],
+    [/^find(?: (?:in|on) (?:the )?page)?$/i, ["ctrl", "f"], "Opened find."],
+    [/^(?:refresh|reload)(?: (?:the )?(?:page|tab))?$/i, ["ctrl", "r"], "Refreshed."],
+    [
+      /^(?:(?:focus|open|go to|edit) (?:the )?(?:address|url)(?: bar)?|(?:address|url) bar)$/i,
+      ["ctrl", "l"],
+      "Focused the address bar.",
+    ],
+    [/^(?:open )?(?:a )?new tab$/i, ["ctrl", "t"], "Opened a new tab."],
+    [/^close (?:the )?(?:current |this )?tab$/i, ["ctrl", "w"], "Closed the tab."],
+    [/^(?:reopen|restore) (?:(?:the )?(?:closed )?tab|closed tab)$/i, ["ctrl", "shift", "t"], "Reopened the closed tab."],
+    [/^full ?screen$/i, ["f11"], "Toggled full screen."],
+    [/^(?:go )?back$/i, ["alt", "left"], "Went back."],
+    [/^(?:go )?forward$/i, ["alt", "right"], "Went forward."],
+  ];
+  for (const [pattern, keys, summary] of hotkeys) {
+    if (pattern.test(command)) return { action: { type: "key", keys }, summary };
   }
 
   const openRaw = strippedOpenInput(raw);

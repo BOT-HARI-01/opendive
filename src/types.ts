@@ -53,7 +53,12 @@ export interface Action {
   color?: string;
   /** Optional free-form note used by annotate or done. */
   summary?: string;
+  /** When true, a successful low-risk action finishes the task without another model turn. */
+  finish_on_success?: boolean;
 }
+
+/** Maximum actions a single assistant message may batch. */
+export const MAX_ACTIONS_PER_TURN = 4;
 
 export interface Frame {
   id: number;
@@ -92,6 +97,8 @@ export interface ActorRequest {
 
 export interface ActorDecision {
   action: Action;
+  /** All validated actions from this model turn; action is the first entry. */
+  actions?: Action[];
   /** Raw assistant text, if any (for debugging). */
   rawText?: string;
   /** Time to first streamed token/tool-call delta, ms. */
@@ -118,6 +125,12 @@ export interface GatewayConfig {
   retryBaseMs?: number;
   /** Extra OpenAI-compatible request fields, e.g. NIM chat_template_kwargs. */
   extraBody?: Record<string, unknown>;
+  /** Optional screenshot preprocessor (for example downscaling before upload). */
+  prepareFrame?: (frame: Frame) => Frame | Promise<Frame>;
+  /** Vision detail hint sent with the screenshot (default low). */
+  imageDetail?: "low" | "high" | "auto";
+  /** Explicitly enable/disable DeepSeek thinking; auto-disabled for DeepSeek chat models. */
+  disableThinking?: boolean;
 }
 
 export interface ExecResult {

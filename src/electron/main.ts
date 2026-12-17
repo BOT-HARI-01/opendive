@@ -37,6 +37,7 @@ import {
   type Workflow,
 } from "../core/workflows";
 import { AgentSession } from "../core/session";
+import { createCoordinateReviewCache } from "../core/atspiReviewCache";
 import { StaticFrameProvider, syntheticFrame } from "../core/frames";
 import { diffGray, type FrameDiff } from "../core/frameDiff";
 import {
@@ -1127,8 +1128,7 @@ function removePidFile(): void {
   }
 }
 
-async function freshCoordinateReviewBoxes(
-  _action: Action,
+async function loadCoordinateReviewBoxes(
   signal: AbortSignal,
 ): Promise<Array<{ box: number[]; name?: string; role?: string; window?: string; control?: string }>> {
   if (process.platform !== "linux") return [];
@@ -1140,6 +1140,64 @@ async function freshCoordinateReviewBoxes(
     window: item.window,
     control: item.control,
   }));
+}
+
+function makeCoordinateReviewCache() {
+  return createCoordinateReviewCache((signal) => loadCoordinateReviewBoxes(signal), {
+    ttlMs: 5000,
+    staleMs: 20_000,
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[atspi] coordinate review prefetch failed:", scrubForLog(message));
+    },
+  });
+}
+
+const modelFrameCache = new WeakMap<Buffer, Frame>();
+
+/** Downscale the screenshot sent to the model while keeping capture coordinates. */
+function prepareFrameForModel(frame: Frame): Frame {
+  if (cfg.modelImageMaxEdge <= 0) return frame;
+  const cached = modelFrameCache.get(frame.jpeg);
+  if (cached) return cached;
+  const longest = Math.max(frame.width, frame.height);
+  if (longest <= cfg.modelImageMaxEdge) {
+    modelFrameCache.set(frame.jpeg, frame);
+    return frame;
+  }
+  let prepared = frame;
+  try {
+    const img = nativeImage.createFromBuffer(frame.jpeg);
+    if (!img.isEmpty()) {
+      const size = img.getSize();
+      const edge = Math.max(size.width, size.height);
+      if (edge > cfg.modelImageMaxEdge) {
+        const scale = cfg.modelImageMaxEdge / edge;
+        const width = Math.max(1, Math.round(size.width * scale));
+        const height = Math.max(1, Math.round(size.height * scale));
+        const resized = img.resize({ width, height, quality: "good" });
+        const jpeg = resized.toJPEG(cfg.modelImageQuality);
+        if (jpeg && jpeg.length > 0) {
+          const outSize = resized.getSize();
+          prepared = {
+            ...frame,
+            jpeg,
+            width: outSize.width || width,
+            height: outSize.height || height,
+          };
+        }
+      }
+    }
+  } catch {
+    prepared = frame;
+  }
+  modelFrameCache.set(frame.jpeg, prepared);
+  return prepared;
+}
+
+function screenshotChanged(prev: Frame, next: Frame): boolean {
+  if (prev.jpeg === next.jpeg) return false;
+  return thumbChanged(grayThumb(prev.jpeg), grayThumb(next.jpeg));
 }
 
 async function runSession(opts: {
@@ -1170,6 +1228,7 @@ async function runSession(opts: {
       logger.write("ui.done", { summary });
     },
   };
+  const reviewCache = makeCoordinateReviewCache();
   const session = new AgentSession({
     actor: opts.actor,
     executor: opts.executor,
@@ -1178,9 +1237,12 @@ async function runSession(opts: {
     ui,
     maxSteps: cfg.maxSteps,
     settleMs: cfg.settleMs,
+    adaptiveSettle: cfg.adaptiveSettle,
+    frameChanged: screenshotChanged,
     confirm: cfg.confirm,
     localCommands: true,
-    coordinateReview: freshCoordinateReviewBoxes,
+    coordinateReview: (action, signal) => reviewCache.get(action, signal),
+    prefetchBeforeDecide: () => reviewCache.prefetch(),
     decider: getDecider(),
     semanticContext: (action) => ({ label: action.target || undefined }),
     sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
@@ -1194,6 +1256,7 @@ async function runSession(opts: {
           totalMs: data.totalMs,
         });
       } else if (type === "action.executed") {
+        reviewCache.invalidate();
         const action = data.action as Action;
         if (["click", "double_click", "right_click"].includes(action.type)) {
           sendOverlay({ type: "halo", x: action.x, y: action.y, kind: action.type, ok: data.ok });
@@ -1360,6 +1423,8 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
               timeoutMs: 60_000,
               maxRetries: 2,
               extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+              prepareFrame: prepareFrameForModel,
+              imageDetail: cfg.modelImageDetail,
             });
         const nativeExecutor = new NativeExecutor({
           platform: process.platform,
@@ -1428,6 +1493,8 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
             timeoutMs: 60_000,
             maxRetries: 2,
             extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+            prepareFrame: prepareFrameForModel,
+            imageDetail: cfg.modelImageDetail,
           });
       const executor = new PortalExecutor(portalSession, {
         logicalWidth,
@@ -3629,6 +3696,8 @@ function plannerGatewayConfig(): GatewayConfig {
     timeoutMs: 60_000,
     maxRetries: 0,
     extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+    prepareFrame: prepareFrameForModel,
+    imageDetail: cfg.modelImageDetail,
   };
 }
 
@@ -3904,6 +3973,8 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
           timeoutMs: 60_000,
           maxRetries: 2,
           extraBody: cfg.provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+          prepareFrame: prepareFrameForModel,
+          imageDetail: cfg.modelImageDetail,
         });
         const blockedLaunch = async (): Promise<ExecResult> => ({
           ok: false,
@@ -3917,13 +3988,18 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
             return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
           },
         });
+        const reviewCache = makeCoordinateReviewCache();
         const session = new AgentSession({
           actor,
           executor: cursorExecutor,
           frames: bus,
+          settleMs: cfg.settleMs,
+          adaptiveSettle: cfg.adaptiveSettle,
+          frameChanged: screenshotChanged,
           confirm: cfg.confirm,
           localCommands: true,
-          coordinateReview: freshCoordinateReviewBoxes,
+          coordinateReview: (action, signal) => reviewCache.get(action, signal),
+          prefetchBeforeDecide: () => reviewCache.prefetch(),
           decider: getDecider(),
           semanticContext: (action) => ({ label: action.target || undefined }),
           sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
@@ -3935,7 +4011,10 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
             },
           },
           onEvent: (type, data) => {
-            if (type === "action.executed") liveLastActionAt = Date.now();
+            if (type === "action.executed") {
+              reviewCache.invalidate();
+              liveLastActionAt = Date.now();
+            }
             if (type === "action.executed" || type === "model.decision") {
               console.error("[live] delegate", type, JSON.stringify(data).slice(0, 160));
             }

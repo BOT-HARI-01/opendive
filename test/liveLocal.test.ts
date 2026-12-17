@@ -57,6 +57,26 @@ test("live local lane: stop phrases are local, other commands stay with the mode
   // Arbitrary key chords and generic press phrases are model-owned in live mode.
   assert.equal(parseLiveLocalCommand("press ctrl+t"), null);
   assert.equal(parseLiveLocalCommand("press ctrl+tab"), null);
+  // Commands added to the legacy planner local lane stay model-owned in live mode.
+  for (const phrase of [
+    "wait 500",
+    "copy",
+    "paste",
+    "undo",
+    "select all",
+    "save",
+    "find in page",
+    "reload the page",
+    "address bar",
+    "new tab",
+    "close tab",
+    "reopen closed tab",
+    "full screen",
+    "go back",
+    "go forward",
+  ]) {
+    assert.equal(parseLiveLocalCommand(phrase), null, phrase);
+  }
   assert.equal(parseLiveLocalCommand(""), null);
 });
 

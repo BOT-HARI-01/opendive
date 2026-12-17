@@ -274,9 +274,14 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_VOICE_SILENCE_MS` | `400` | Silence that ends an utterance |
 | `OPENDIVE_VOICE_START_TIMEOUT_MS` | `8000` | Give up if no speech starts |
 | `OPENDIVE_VOICE_MAX_MS` | `15000` | Maximum utterance length |
-| `OPENDIVE_CAPTURE_FPS` | `4` | Capture frame rate |
+| `OPENDIVE_CAPTURE_FPS` | `10` | Capture frame rate |
 | `OPENDIVE_CAPTURE_WIDTH`, `OPENDIVE_CAPTURE_HEIGHT` | `1920`, `1080` | Capture fallback size; live portal uses native logical size |
 | `OPENDIVE_JPEG_QUALITY` | `75` | JPEG quality |
+| `OPENDIVE_MODEL_IMAGE_MAX_EDGE` | `640` | Downscaled longest edge for model screenshots (`0` keeps full resolution) |
+| `OPENDIVE_MODEL_IMAGE_QUALITY` | `60` | JPEG quality for model screenshots |
+| `OPENDIVE_MODEL_IMAGE_DETAIL` | `low` | Image detail hint sent to the model |
+| `OPENDIVE_SETTLE_MS` | `80` | Legacy action settle delay (ms) |
+| `OPENDIVE_ADAPTIVE_SETTLE` | `1` | Wait for a fresh, quiet frame after actions (`0` uses the fixed delay) |
 | `DEEPSEEK_API_KEY` | none | Optional legacy actor, delegate planner, or DeepSeek ASR |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek actor and ASR base URL |
 | `OPENDIVE_PROVIDER` | `auto` | Legacy actor slot: `auto`, `deepseek`, `nim`, `openrouter`, `ollama`, `compatible` |

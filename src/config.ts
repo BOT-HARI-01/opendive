@@ -96,8 +96,14 @@ export interface AppConfig {
   captureWidth: number;
   captureHeight: number;
   jpegQuality: number;
+  /** Longest edge sent to the model (0 keeps full resolution) and its JPEG quality. */
+  modelImageMaxEdge: number;
+  modelImageQuality: number;
+  modelImageDetail: "low" | "high" | "auto";
   maxSteps: number;
   settleMs: number;
+  /** Wait for the screen to settle after an action instead of a fixed delay. */
+  adaptiveSettle: boolean;
   confirm: boolean;
   virtual: boolean;
   saveFrames: boolean;
@@ -125,6 +131,12 @@ function boolEnv(name: string, fallback: boolean): boolean {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
   return !["0", "false", "no", "off"].includes(raw.trim().toLowerCase());
+}
+
+function imageDetailEnv(name: string, fallback: "low" | "high" | "auto"): "low" | "high" | "auto" {
+  const raw = (process.env[name] || "").trim().toLowerCase();
+  if (raw === "low" || raw === "high" || raw === "auto") return raw;
+  return fallback;
 }
 
 export function loadConfig(): AppConfig {
@@ -272,13 +284,17 @@ export function loadConfig(): AppConfig {
     voiceMaxMs: numberEnv("OPENDIVE_VOICE_MAX_MS", 15000, 1000, 60000),
     voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 400, 200, 5000),
     voiceStartTimeoutMs: numberEnv("OPENDIVE_VOICE_START_TIMEOUT_MS", 8000, 1000, 30000),
-    captureFps: numberEnv("OPENDIVE_CAPTURE_FPS", 4, 1, 15),
+    captureFps: numberEnv("OPENDIVE_CAPTURE_FPS", 10, 1, 15),
     // Default to native 1080p frames so model coordinates map 1:1 with the screen.
     captureWidth: numberEnv("OPENDIVE_CAPTURE_WIDTH", 1920, 640, 2560),
     captureHeight: numberEnv("OPENDIVE_CAPTURE_HEIGHT", 1080, 480, 1600),
     jpegQuality: numberEnv("OPENDIVE_JPEG_QUALITY", 75, 30, 95),
+    modelImageMaxEdge: numberEnv("OPENDIVE_MODEL_IMAGE_MAX_EDGE", 640, 0, 4096),
+    modelImageQuality: numberEnv("OPENDIVE_MODEL_IMAGE_QUALITY", 60, 30, 95),
+    modelImageDetail: imageDetailEnv("OPENDIVE_MODEL_IMAGE_DETAIL", "low"),
     maxSteps: numberEnv("OPENDIVE_MAX_STEPS", 25, 1, 100),
-    settleMs: numberEnv("OPENDIVE_SETTLE_MS", 250, 0, 5000),
+    settleMs: numberEnv("OPENDIVE_SETTLE_MS", 80, 0, 5000),
+    adaptiveSettle: boolEnv("OPENDIVE_ADAPTIVE_SETTLE", true),
     confirm: boolEnv("OPENDIVE_CONFIRM", true),
     virtual: boolEnv("OPENDIVE_VIRTUAL", false),
     saveFrames: boolEnv("OPENDIVE_SAVE_FRAMES", false),

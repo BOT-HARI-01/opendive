@@ -12,9 +12,11 @@ import {
   MockActor,
   SYSTEM_PROMPT,
   buildUserPrompt,
+  deepSeekDisableThinking,
   normalizeModelPayload,
   validateAction,
 } from "../src/model";
+import { streamPlannerLines } from "../src/model/streamPlanner";
 import type { ActionRecord, ActorRequest, Frame } from "../src/types";
 
 function frame(): Frame {
@@ -104,6 +106,7 @@ test("schema: tool definition shape", () => {
   assert.ok(params.properties.action.enum.includes("click"));
   assert.ok(params.properties.action.enum.includes("done"));
   assert.equal(params.properties.x.maximum, 1000);
+  assert.equal(params.properties.finish_on_success.type, "boolean");
 });
 
 test("schema: validateAction clamps, defaults and strips", () => {
@@ -139,6 +142,16 @@ test("schema: validateAction clamps, defaults and strips", () => {
   });
   assert.deepEqual(validateAction({ action: "done", summary: "All done" }), { type: "done", summary: "All done" });
   assert.deepEqual(validateAction({ action: "done" }), { type: "done" });
+  assert.deepEqual(
+    validateAction({ action: "click", x: 10, y: 20, summary: "Final click", finish_on_success: true }),
+    { type: "click", x: 10, y: 20, button: "left", summary: "Final click", finish_on_success: true },
+  );
+  assert.deepEqual(validateAction({ action: "click", x: 10, y: 20, finish_on_success: false }), {
+    type: "click",
+    x: 10,
+    y: 20,
+    button: "left",
+  });
 });
 
 test("schema: validateAction rejects bad input", () => {
@@ -158,6 +171,7 @@ test("schema: validateAction rejects bad input", () => {
   assert.throws(() => validateAction({ action: "scroll", x: 10 }), ActionValidationError);
   assert.throws(() => validateAction({ action: "scroll", x: 10, y: 20, dy: NaN }), ActionValidationError);
   assert.throws(() => validateAction({ action: "annotate", x: "left" }), ActionValidationError);
+  assert.throws(() => validateAction({ action: "click", x: 1, y: 2, finish_on_success: "yes" }), ActionValidationError);
 });
 
 test("model payload normalization: 0..1 fractions and missing action", () => {
@@ -190,15 +204,16 @@ test("prompts: system rules and user prompt content", () => {
   assert.match(COORDINATE_FORMAT_HINT, /Never output fractions/);
   const history: ActionRecord[] = [
     { action: { type: "click", x: 100, y: 200 }, ok: true },
-    { action: { type: "type", text: "hello" }, ok: false, error: "field not focused" },
+    { action: { type: "type", text: "hello", finish_on_success: true }, ok: false, error: "field not focused" },
   ];
   const text = buildUserPrompt(request({ task: "find the settings page", step: 3, history }));
   assert.match(text, /find the settings page/);
   assert.match(text, /1280x800/);
   assert.match(text, /Step 3/);
   assert.match(text, /click \{.*"x":100.*"y":200.*\} \| ok/);
-  assert.match(text, /type \{.*"text":"hello".*\} \| failed \| field not focused/);
-  assert.match(text, /Call computer_action now with exactly one action/);
+  assert.match(text, /type \{.*"text":"hello".*"finish_on_success":true.*\} \| failed \| field not focused/);
+  assert.match(text, /Call computer_action now with one or more safe actions \(at most 4\)/);
+  assert.match(text, /finish_on_success true on the final action/);
   const first = buildUserPrompt(request());
   assert.match(first, /Recent actions: none yet/);
 });
@@ -251,6 +266,166 @@ test("DeepSeekActor: streams tool call, checks request shape, reports timings", 
     assert.match(user[0].text, /click the button/);
     assert.equal(user[1].type, "image_url");
     assert.match(user[1].image_url.url, /^data:image\/jpeg;base64,/);
+    assert.equal(req.body.thinking.type, "disabled");
+    assert.equal(user[1].image_url.detail, "low");
+    assert.equal(req.body.tools[0].function.parameters.properties.finish_on_success.type, "boolean");
+    assert.equal(deepSeekDisableThinking("https://api.deepseek.com", "deepseek-flash"), true);
+    assert.equal(deepSeekDisableThinking("https://api.deepseek.com", "deepseek-reasoner"), false);
+    assert.equal(deepSeekDisableThinking("https://api.deepseek.com", "my-r1-model"), false);
+    assert.equal(deepSeekDisableThinking("http://127.0.0.1:1234/v1", "qwen2.5vl:7b"), false);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("DeepSeekActor: prepareFrame downscales the uploaded screenshot", async () => {
+  const srv = await withServer((_count, _req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(sseChunk({ role: "assistant", content: '{"action":"done","summary":"ok"}' }));
+    res.write(sseChunk({}, "stop"));
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+  try {
+    const small = Buffer.from([0xff, 0xd8, 0x01, 0x02, 0x03, 0xff, 0xd9]);
+    const original = frame();
+    const actor = new DeepSeekActor({
+      apiKey: "test-key",
+      baseURL: srv.baseURL,
+      model: "deepseek-flash",
+      retryBaseMs: 1,
+      prepareFrame: async (input) => ({ ...input, jpeg: small, width: 640, height: 400 }),
+    });
+    await actor.decide(request({ frame: original }));
+    const user = srv.requests[0].body.messages[1].content;
+    assert.match(user[0].text, /640x400/);
+    assert.equal(user[1].image_url.url, `data:image/jpeg;base64,${small.toString("base64")}`);
+    assert.equal(original.width, 1280);
+    assert.notDeepEqual(original.jpeg, small);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("DeepSeekActor: parses ordered multiple tool calls and keeps a validated prefix", async () => {
+  const streamCalls = (calls: Array<{ index: number; args: string }>, res: http.ServerResponse) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      sseChunk({
+        role: "assistant",
+        tool_calls: calls.map((call) => ({
+          index: call.index,
+          id: `call_${call.index}`,
+          type: "function",
+          function: { name: ACTION_TOOL_NAME, arguments: call.args },
+        })),
+      }),
+    );
+    res.write(sseChunk({}, "tool_calls"));
+    res.write("data: [DONE]\n\n");
+    res.end();
+  };
+  const srv = await withServer((_count, _req, res) => {
+    streamCalls(
+      [
+        { index: 0, args: '{"action":"click","x":100,"y":200}' },
+        { index: 1, args: '{"action":"type","text":"hi"}' },
+        { index: 2, args: '{"action":"key","keys":["enter"],"finish_on_success":true,"summary":"Sent"}' },
+      ],
+      res,
+    );
+  });
+  try {
+    const actor = new DeepSeekActor({ apiKey: "test-key", baseURL: srv.baseURL, maxRetries: 0 });
+    const decision = await actor.decide(request());
+    assert.equal(decision.actions?.length, 3);
+    assert.deepEqual(decision.action, { type: "click", x: 100, y: 200, button: "left" });
+    assert.deepEqual(decision.actions?.[1], { type: "type", text: "hi" });
+    assert.deepEqual(decision.actions?.[2], {
+      type: "key",
+      keys: ["enter"],
+      finish_on_success: true,
+      summary: "Sent",
+    });
+  } finally {
+    await srv.close();
+  }
+
+  const srv2 = await withServer((_count, _req, res) => {
+    streamCalls(
+      [
+        { index: 0, args: '{"action":"click","x":10,"y":20}' },
+        { index: 1, args: '{"action":"click","x":30}' },
+        { index: 2, args: '{"action":"type","text":"never reached"}' },
+      ],
+      res,
+    );
+  });
+  try {
+    const actor = new DeepSeekActor({ apiKey: "test-key", baseURL: srv2.baseURL, maxRetries: 0 });
+    const decision = await actor.decide(request());
+    assert.equal(decision.actions?.length, 1);
+    assert.deepEqual(decision.action, { type: "click", x: 10, y: 20, button: "left" });
+  } finally {
+    await srv2.close();
+  }
+
+  const srv3 = await withServer((_count, _req, res) => {
+    streamCalls(
+      [0, 1, 2, 3, 4].map((index) => ({ index, args: JSON.stringify({ action: "wait", ms: 50 + index }) })),
+      res,
+    );
+  });
+  try {
+    const actor = new DeepSeekActor({ apiKey: "test-key", baseURL: srv3.baseURL, maxRetries: 0 });
+    const decision = await actor.decide(request());
+    assert.equal(decision.actions?.length, 4);
+    assert.deepEqual(
+      decision.actions?.map((a) => a.ms),
+      [50, 51, 52, 53],
+    );
+  } finally {
+    await srv3.close();
+  }
+});
+
+test("stream planner: downscales frames and disables DeepSeek thinking unless overridden", async () => {
+  const sseContent = (text: string): string =>
+    `data: ${JSON.stringify({
+      id: "chatcmpl-planner",
+      object: "chat.completion.chunk",
+      created: 1797320000,
+      model: "deepseek-flash",
+      choices: [{ index: 0, delta: { content: text }, finish_reason: null }],
+    })}\n\n`;
+  const srv = await withServer((_count, _req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(sseContent("click 100 200\n"));
+    res.write(sseContent("done Finished.\n"));
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+  try {
+    const small = Buffer.from([0xff, 0xd8, 0x09, 0x08, 0xff, 0xd9]);
+    const lines: string[] = [];
+    for await (const delta of streamPlannerLines(
+      {
+        apiKey: "test-key",
+        baseURL: srv.baseURL,
+        model: "deepseek-flash",
+        prepareFrame: (input) => Promise.resolve({ ...input, jpeg: small, width: 640, height: 400 }),
+      },
+      { task: "click the button", frame: frame(), history: [] },
+    )) {
+      lines.push(delta);
+    }
+    assert.equal(lines.join(""), "click 100 200\ndone Finished.\n");
+    const body = srv.requests[0].body;
+    assert.deepEqual(body.thinking, { type: "disabled" });
+    const content = body.messages[1].content;
+    assert.match(content[0].text, /640x400/);
+    assert.equal(content[1].image_url.detail, "low");
+    assert.equal(content[1].image_url.url, `data:image/jpeg;base64,${small.toString("base64")}`);
   } finally {
     await srv.close();
   }
@@ -273,6 +448,8 @@ test("DeepSeekActor: NIM-style fractional coordinates and missing action are nor
     const body = srv.requests[0].body;
     assert.equal(body.chat_template_kwargs.enable_thinking, false);
     assert.equal(body.model, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning");
+    assert.equal(body.thinking, undefined);
+    assert.equal(body.messages[1].content[1].image_url.detail, "low");
   } finally {
     await srv.close();
   }

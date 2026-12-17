@@ -158,14 +158,18 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENDIVE_CAPTURE_FPS` | `4` | GStreamer capture frame rate (1 to 15). Live upload pacing is capped by the provider, about 1 fps. |
+| `OPENDIVE_CAPTURE_FPS` | `10` | GStreamer capture frame rate (1 to 15). Live upload pacing is capped by the provider, about 1 fps. |
 | `OPENDIVE_CAPTURE_WIDTH` | `1920` | Capture width fallback (640 to 2560). The live portal uses the native logical desktop size. |
 | `OPENDIVE_CAPTURE_HEIGHT` | `1080` | Capture height fallback (480 to 1600). |
 | `OPENDIVE_JPEG_QUALITY` | `75` | JPEG quality (30 to 95). |
+| `OPENDIVE_MODEL_IMAGE_MAX_EDGE` | `640` | Longest edge of the downscaled screenshot sent to the model (0 keeps full resolution). Capture and click coordinates stay at full resolution. |
+| `OPENDIVE_MODEL_IMAGE_QUALITY` | `60` | JPEG quality of the downscaled model screenshot (30 to 95). |
+| `OPENDIVE_MODEL_IMAGE_DETAIL` | `low` | OpenAI-style image detail hint for the model screenshot: `low`, `high`, or `auto`. |
 | `OPENDIVE_SAVE_FRAMES` | `0` | Save captured frames for debugging. |
 | `OPENDIVE_GLASS_LEVEL` | `35` | UI glass intensity (0 to 100). |
 | `OPENDIVE_MAX_STEPS` | `25` | Maximum legacy planner steps (1 to 100). |
-| `OPENDIVE_SETTLE_MS` | `250` | Legacy action settle delay (0 to 5000 ms). |
+| `OPENDIVE_SETTLE_MS` | `80` | Legacy action settle delay (0 to 5000 ms). |
+| `OPENDIVE_ADAPTIVE_SETTLE` | `1` | Wait for a fresh, quiet frame after an action instead of sleeping the full settle delay. Set to `0` for the fixed delay. |
 | `OPENDIVE_CONFIRM` | `1` | Set to `0` to disable the confirmation gate. Tests only. |
 | `OPENDIVE_VIRTUAL` | `0` | Force virtual executor for dry runs. |
 | `OPENDIVE_DEBUG` | `0` | Echo UI events to stderr. |

@@ -347,6 +347,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
       timeoutMs: 60_000,
       maxRetries: 2,
       extraBody: provider === "nim" ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+      imageDetail: cfg.modelImageDetail,
     });
     console.log(`[actor] ${actorLabel} via ${baseURL}`);
   } else {
@@ -416,6 +417,7 @@ async function cmdRun(flags: Record<string, string | boolean>): Promise<number> 
       logger,
       maxSteps,
       settleMs: cfg.settleMs,
+      adaptiveSettle: cfg.adaptiveSettle,
       confirm,
       localCommands,
       ui: {

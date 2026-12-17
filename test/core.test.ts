@@ -13,6 +13,7 @@ import { createInstallContext, installHintFor, parseOsRelease } from "../src/cor
 import { diffGray, roiDiff } from "../src/core/frameDiff";
 import { parseLiveLine, parseLiveLines } from "../src/core/liveCommands";
 import { AgentSession, type FrameProvider } from "../src/core/session";
+import { createCoordinateReviewCache } from "../src/core/atspiReviewCache";
 import { loadConfig } from "../src/config";
 import type { Action, ActionRecord, Actor, ActorDecision, ActorRequest, Frame, Executor, UiHooks } from "../src/types";
 
@@ -23,10 +24,12 @@ function makeFrame(id = 1): Frame {
 class CountingFrames implements FrameProvider {
   private id = 0;
   private current: Frame | null = makeFrame(0);
+  waitCalls = 0;
   latest(): Frame | null {
     return this.current;
   }
   async waitForNext(_afterId: number | null): Promise<Frame | null> {
+    this.waitCalls += 1;
     this.id += 1;
     this.current = makeFrame(this.id);
     return this.current;
@@ -46,6 +49,19 @@ class ScriptedActor implements Actor {
     const action = this.script[Math.min(this.index, this.script.length - 1)] ?? { type: "done" as const };
     this.index += 1;
     return { action, ttftMs: 12, totalMs: 34, model: "scripted" };
+  }
+}
+
+class BatchActor implements Actor {
+  readonly name = "batch-scripted";
+  calls: ActorRequest[] = [];
+  private index = 0;
+  constructor(private readonly turns: Action[][]) {}
+  async decide(req: ActorRequest): Promise<ActorDecision> {
+    this.calls.push(req);
+    const actions = this.turns[Math.min(this.index, this.turns.length - 1)] ?? [{ type: "done" as const }];
+    this.index += 1;
+    return { action: actions[0], actions, ttftMs: 5, totalMs: 7, model: "batch-scripted" };
   }
 }
 
@@ -349,7 +365,32 @@ test("policy: built-in local voice commands for tabs, zoom, scroll, press and ty
   assert.deepEqual(parseLocalCommand("scroll up")?.action, { type: "scroll", dy: -3 });
   assert.deepEqual(parseLocalCommand("scroll down 8")?.action, { type: "scroll", dy: 8 });
   assert.deepEqual(parseLocalCommand("press enter")?.action, { type: "key", keys: ["enter"] });
+  assert.deepEqual(parseLocalCommand("wait 500")?.action, { type: "wait", ms: 500 });
+  assert.deepEqual(parseLocalCommand("wait 2 seconds")?.action, { type: "wait", ms: 2000 });
+  assert.deepEqual(parseLocalCommand("wait for 1.5s")?.action, { type: "wait", ms: 1500 });
+  assert.equal(parseLocalCommand("wait 99999")?.action.ms, 10_000);
+  for (const [phrase, keys] of [
+    ["copy", ["ctrl", "c"]],
+    ["cut", ["ctrl", "x"]],
+    ["paste", ["ctrl", "v"]],
+    ["undo", ["ctrl", "z"]],
+    ["redo", ["ctrl", "shift", "z"]],
+    ["select all", ["ctrl", "a"]],
+    ["save", ["ctrl", "s"]],
+    ["find in page", ["ctrl", "f"]],
+    ["reload the page", ["ctrl", "r"]],
+    ["address bar", ["ctrl", "l"]],
+    ["new tab", ["ctrl", "t"]],
+    ["close current tab", ["ctrl", "w"]],
+    ["reopen closed tab", ["ctrl", "shift", "t"]],
+    ["full screen", ["f11"]],
+    ["go back", ["alt", "left"]],
+    ["go forward", ["alt", "right"]],
+  ] as const) {
+    assert.deepEqual(parseLocalCommand(phrase)?.action, { type: "key", keys }, phrase);
+  }
   assert.equal(parseLocalCommand("next tab and open mail"), null);
+  assert.equal(parseLocalCommand("find the settings page"), null);
 });
 
 test("session: execute scripted actions, annotate, wait, done", async () => {
@@ -568,6 +609,307 @@ test("session: no frame -> error", async () => {
   const result = await session.run("do something");
   assert.equal(result.decision, "error");
   assert.match(result.reason, /no frame/);
+});
+
+test("session: batches multiple safe actions from one assistant message", async () => {
+  const frames = new CountingFrames();
+  const actor = new BatchActor([
+    [
+      { type: "click", x: 10, y: 20 },
+      { type: "type", text: "hello" },
+      { type: "key", keys: ["enter"] },
+    ],
+    [{ type: "done", summary: "Batched" }],
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi();
+  const decisions: Record<string, unknown>[] = [];
+  const session = new AgentSession({
+    actor,
+    executor,
+    frames,
+    ui,
+    confirm: false,
+    localCommands: false,
+    settleMs: 0,
+    onEvent: (type, data) => {
+      if (type === "model.decision") decisions.push(data);
+    },
+  });
+  const result = await session.run("do three things");
+  assert.equal(result.ok, true);
+  assert.equal(actor.calls.length, 2);
+  assert.equal(decisions[0].actionsCount, 3);
+  assert.deepEqual(
+    executor.actions.map((a) => a.type),
+    ["click", "type", "key"],
+  );
+});
+
+test("session: per-action gate stops a batch after a confirmation-gated action", async () => {
+  const frames = new CountingFrames();
+  const actor = new BatchActor([
+    [
+      { type: "click", x: 900, y: 900 },
+      { type: "type", text: "not in the same batch" },
+    ],
+    [{ type: "done", summary: "Stopped after gated item." }],
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi(true);
+  const session = new AgentSession({
+    actor,
+    executor,
+    frames,
+    ui,
+    confirm: true,
+    localCommands: false,
+    settleMs: 0,
+    coordinateReview: async () => [{ box: [0, 0, 40, 40] }],
+  });
+  const result = await session.run("open the page");
+  assert.equal(result.ok, true);
+  assert.equal(ui.confirms.length, 1);
+  assert.equal(actor.calls.length, 2);
+  assert.deepEqual(
+    executor.actions.map((a) => a.type),
+    ["click"],
+  );
+});
+
+test("session: finish_on_success completes early after verification and skips settle", async () => {
+  const frames = new CountingFrames();
+  const actor = new BatchActor([
+    [{ type: "click", x: 50, y: 60, finish_on_success: true, summary: "Clicked the button." }],
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi();
+  let verifyCalls = 0;
+  let earlyLogged = false;
+  const session = new AgentSession({
+    actor,
+    executor,
+    frames,
+    ui,
+    confirm: false,
+    localCommands: false,
+    settleMs: 500,
+    verifyDone: (action) => {
+      verifyCalls += 1;
+      assert.equal(action.type, "done");
+      assert.equal(action.summary, "Clicked the button.");
+      return { allowed: true };
+    },
+    onEvent: (type, data) => {
+      if (type === "action.done") earlyLogged = data.early === true;
+    },
+  });
+  const result = await session.run("click the button");
+  assert.equal(result.ok, true);
+  assert.equal(result.decision, "done");
+  assert.equal(actor.calls.length, 1);
+  assert.equal(verifyCalls, 1);
+  assert.equal(frames.waitCalls, 0);
+  assert.equal(earlyLogged, true);
+  assert.equal(ui.dones.at(-1), "Clicked the button.");
+  assert.equal(result.history.at(-1)?.action.type, "done");
+  assert.deepEqual(executor.actions, [{ type: "click", x: 50, y: 60 }]);
+});
+
+test("session: refused synthetic done feeds back a failure and keeps going", async () => {
+  const frames = new CountingFrames();
+  const actor = new BatchActor([
+    [{ type: "key", keys: ["enter"], finish_on_success: true, summary: "Submitted." }],
+    [{ type: "key", keys: ["tab"] }],
+    [{ type: "done", summary: "Verified." }],
+  ]);
+  const executor = new VirtualExecutor();
+  const ui = baseUi();
+  let verifies = 0;
+  const refused: string[] = [];
+  const session = new AgentSession({
+    actor,
+    executor,
+    frames,
+    ui,
+    confirm: false,
+    localCommands: false,
+    settleMs: 0,
+    verifyDone: (action) => {
+      verifies += 1;
+      assert.equal(action.type, "done");
+      if (verifies === 1) return { allowed: false, result: "Not verified yet." };
+      return { allowed: true };
+    },
+    onEvent: (type, data) => {
+      if (type === "action.done_refused") refused.push(String(data.reason));
+    },
+  });
+  const result = await session.run("submit the form");
+  assert.equal(result.ok, true);
+  assert.equal(actor.calls.length, 3);
+  assert.equal(verifies, 2);
+  assert.deepEqual(refused, ["Not verified yet."]);
+  assert.ok(result.history.some((r) => !r.ok && r.error === "Not verified yet."));
+  assert.ok(result.history.some((r) => r.action.type === "key" && r.action.keys?.[0] === "tab"));
+});
+
+test("session: adaptive settle stops once the screen is quiet instead of the full timeout", async () => {
+  const frames = new CountingFrames();
+  const actor = new BatchActor([[{ type: "click", x: 10, y: 20 }], [{ type: "done" }]]);
+  const session = new AgentSession({
+    actor,
+    executor: new VirtualExecutor(),
+    frames,
+    confirm: false,
+    localCommands: false,
+    settleMs: 15,
+    adaptiveSettle: true,
+    frameChanged: () => false,
+  });
+  const started = Date.now();
+  const result = await session.run("click");
+  const elapsed = Date.now() - started;
+  assert.equal(result.decision, "done");
+  assert.ok(elapsed < 500, `adaptive settle took ${elapsed}ms`);
+});
+
+test("session: prefetch hook runs before each model decide", async () => {
+  const actor = new ScriptedActor([{ type: "done", summary: "ok" }]);
+  let prefetches = 0;
+  const session = new AgentSession({
+    actor,
+    executor: new VirtualExecutor(),
+    frames: new CountingFrames(),
+    confirm: false,
+    localCommands: false,
+    settleMs: 0,
+    prefetchBeforeDecide: () => {
+      prefetches += 1;
+      throw new Error("prefetch failure must be non-fatal");
+    },
+  });
+  const result = await session.run("do nothing");
+  assert.equal(result.decision, "done");
+  assert.equal(prefetches, 1);
+});
+
+test("atspi review cache: prefetch dedups, serves fresh hits, invalidates and fails closed", async () => {
+  let now = 0;
+  let loads = 0;
+  let resolveLoad: ((boxes: Array<{ box: number[]; name?: string }>) => void) | null = null;
+  const loader = (signal: AbortSignal) =>
+    new Promise<Array<{ box: number[]; name?: string }>>((resolve, reject) => {
+      loads += 1;
+      resolveLoad = resolve;
+      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    });
+  const cache = createCoordinateReviewCache(loader, { ttlMs: 100, staleMs: 500, now: () => now });
+  const first = cache.get({ type: "click", x: 1, y: 2 });
+  const second = cache.get({ type: "click", x: 3, y: 4 });
+  const prefetch = cache.prefetch();
+  assert.equal(loads, 1);
+  resolveLoad!([
+    { box: [1, 2, 3, 4], name: "OK" },
+    { box: [1, 2], name: "bad" },
+  ]);
+  const [a, b] = await Promise.all([first, second]);
+  await prefetch;
+  assert.deepEqual(a, [{ box: [1, 2, 3, 4], name: "OK" }]);
+  assert.deepEqual(b, a);
+  assert.deepEqual(cache.peek(), a);
+  assert.deepEqual(await cache.get({ type: "click" }), a);
+  assert.equal(loads, 1);
+
+  now = 101;
+  const refreshed = cache.get({ type: "click" });
+  assert.equal(loads, 2);
+  cache.invalidate();
+  resolveLoad!([{ box: [5, 6, 7, 8] }]);
+  assert.deepEqual(await refreshed, []);
+  assert.equal(cache.peek(), null);
+});
+
+test("atspi review cache: loader failures and aborts return an empty list", async () => {
+  let loads = 0;
+  const errors: unknown[] = [];
+  const cache = createCoordinateReviewCache(
+    async () => {
+      loads += 1;
+      throw new Error("helper missing");
+    },
+    { onError: (error) => errors.push(error) },
+  );
+  assert.deepEqual(await cache.get({ type: "click" }), []);
+  assert.deepEqual(await cache.get({ type: "click" }), []);
+  assert.equal(loads, 2);
+  assert.equal(errors.length, 2);
+  assert.equal(cache.peek(), null);
+
+  const slow = createCoordinateReviewCache(
+    (signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  );
+  const abort = new AbortController();
+  const pending = slow.get({ type: "click" }, abort.signal);
+  abort.abort();
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(await slow.get({ type: "click" }, abort.signal), []);
+});
+
+test("config: non-live speed defaults and env overrides", () => {
+  const managedKeys = [
+    "OPENDIVE_CAPTURE_FPS",
+    "OPENDIVE_SETTLE_MS",
+    "OPENDIVE_ADAPTIVE_SETTLE",
+    "OPENDIVE_MODEL_IMAGE_MAX_EDGE",
+    "OPENDIVE_MODEL_IMAGE_QUALITY",
+    "OPENDIVE_MODEL_IMAGE_DETAIL",
+    "XDG_CONFIG_HOME",
+  ];
+  const saved = new Map<string, string | undefined>();
+  for (const key of managedKeys) {
+    saved.set(key, process.env[key]);
+    process.env[key] = "";
+  }
+  const restore = () => {
+    for (const key of managedKeys) {
+      const value = saved.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  try {
+    let cfg = loadConfig();
+    assert.equal(cfg.captureFps, 10);
+    assert.equal(cfg.settleMs, 80);
+    assert.equal(cfg.adaptiveSettle, true);
+    assert.equal(cfg.modelImageMaxEdge, 640);
+    assert.equal(cfg.modelImageQuality, 60);
+    assert.equal(cfg.modelImageDetail, "low");
+
+    process.env.OPENDIVE_CAPTURE_FPS = "14";
+    process.env.OPENDIVE_SETTLE_MS = "150";
+    process.env.OPENDIVE_ADAPTIVE_SETTLE = "0";
+    process.env.OPENDIVE_MODEL_IMAGE_MAX_EDGE = "1280";
+    process.env.OPENDIVE_MODEL_IMAGE_QUALITY = "75";
+    process.env.OPENDIVE_MODEL_IMAGE_DETAIL = "HIGH";
+    cfg = loadConfig();
+    assert.equal(cfg.captureFps, 14);
+    assert.equal(cfg.settleMs, 150);
+    assert.equal(cfg.adaptiveSettle, false);
+    assert.equal(cfg.modelImageMaxEdge, 1280);
+    assert.equal(cfg.modelImageQuality, 75);
+    assert.equal(cfg.modelImageDetail, "high");
+
+    process.env.OPENDIVE_MODEL_IMAGE_DETAIL = "bogus";
+    cfg = loadConfig();
+    assert.equal(cfg.modelImageDetail, "low");
+  } finally {
+    restore();
+  }
 });
 
 test("frameDiff: ignores cursor-sized noise and detects real screen changes", () => {

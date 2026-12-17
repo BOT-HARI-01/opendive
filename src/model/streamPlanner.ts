@@ -5,6 +5,7 @@
  */
 import OpenAI from "openai";
 import type { Frame, GatewayConfig } from "../types";
+import { deepSeekDisableThinking } from "./deepseek";
 
 export interface StreamPlannerRequest {
   task: string;
@@ -68,16 +69,30 @@ export async function* streamPlannerLines(
     timeout: config.timeoutMs ?? 60_000,
     maxRetries: 0,
   });
-  const content: Array<Record<string, unknown>> = [{ type: "text", text: buildPlannerUserPrompt(req) }];
-  if (req.frame?.jpeg?.length) {
+  let frame = req.frame;
+  if (frame && config.prepareFrame) {
+    try {
+      frame = await config.prepareFrame(frame);
+    } catch {
+      frame = req.frame;
+    }
+  }
+  const promptReq = frame && req.frame ? { ...req, frame } : req;
+  const content: Array<Record<string, unknown>> = [{ type: "text", text: buildPlannerUserPrompt(promptReq) }];
+  if (frame?.jpeg?.length) {
     content.push({
       type: "image_url",
-      image_url: { url: `data:image/jpeg;base64,${req.frame.jpeg.toString("base64")}` },
+      image_url: {
+        url: `data:image/jpeg;base64,${frame.jpeg.toString("base64")}`,
+        detail: config.imageDetail ?? "low",
+      },
     });
   }
-  const body = {
+  const model = config.model || "deepseek-flash";
+  const disableThinking = config.disableThinking ?? deepSeekDisableThinking(config.baseURL, model);
+  const body: Record<string, unknown> = {
     ...(config.extraBody ?? {}),
-    model: config.model || "deepseek-flash",
+    model,
     messages: [
       { role: "system", content: STREAM_PLANNER_SYSTEM_PROMPT },
       { role: "user", content },
@@ -85,10 +100,16 @@ export async function* streamPlannerLines(
     stream: true,
     temperature: config.temperature ?? 0.1,
     max_tokens: config.maxTokens ?? 512,
-  } as unknown as OpenAI.ChatCompletionCreateParamsStreaming;
+  };
+  if (disableThinking && body.thinking === undefined) {
+    body.thinking = { type: "disabled" };
+  }
   let stream: AsyncIterable<OpenAI.ChatCompletionChunk>;
   try {
-    stream = (await client.chat.completions.create(body, { signal: req.signal })) as AsyncIterable<OpenAI.ChatCompletionChunk>;
+    stream = (await client.chat.completions.create(
+      body as unknown as OpenAI.ChatCompletionCreateParamsStreaming,
+      { signal: req.signal },
+    )) as AsyncIterable<OpenAI.ChatCompletionChunk>;
   } catch (err) {
     throw new Error(`stream planner request failed: ${shortError(err)}`);
   }

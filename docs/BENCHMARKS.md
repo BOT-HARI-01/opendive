@@ -109,20 +109,53 @@ That empty table is the honest result: this workspace run did not exercise a pro
 | speech->call (synthetic) | 10 | 980 | 1520 | 720 | 1520 |
 | call->result (synthetic) | 10 | 230 | 340 | 160 | 340 |
 
+## Non-live planner harness (`scripts/bench-nonlive.mjs`)
+
+The legacy non-live planner harness measures the controllable local overhead of the observe/decide/act loop with an in-process OpenAI-compatible SSE endpoint on localhost and simulated capture timestamps. It needs no provider key and makes no network call outside localhost. The mock endpoint returns one fixed tool call; set `prepareFrame` to the small test image; session scenarios use a scripted actor with a 250 ms think delay, simulated frame change delays of 60 ms (25 ms for `type`), a mock AT-SPI loader that takes 120 ms, and the configured capture FPS and settle delay. Wall times are local measurements with a synthetic model delay, not provider latency.
+
+```bash
+npm run build
+node scripts/bench-nonlive.mjs
+node scripts/bench-nonlive.mjs --out /tmp/opendive-bench
+```
+
+Run on 2026-12-17 (12:48 UTC) with Node v24.18.1, linux-x64, using the default configuration for each build. Raw JSONL was written under `/tmp/opendive-bench-baseline/` and `/tmp/opendive-bench-after/`.
+
+### Before and after
+
+Before the non-live speed changes (captureFps 4, settleMs 250, full-resolution JPEG, no image detail hint, no DeepSeek thinking field, no `finish_on_success` schema, one action per model call, uncached AT-SPI review):
+
+| Actor request metric | Before | After |
+| --- | ---: | ---: |
+| Original 1920x1080 JPEG bytes | 97895 | 97895 |
+| Image bytes sent in model request | 97895 | 13490 |
+| Request payload bytes | 135416 | 23785 |
+| Image detail hint | none | low |
+| DeepSeek thinking field | none | `{"type":"disabled"}` |
+| Schema exposes `finish_on_success` | false | true |
+| Actions parsed from one tool call batch | 1 | 1 |
+
+| Session scenario | Wall ms before | Model calls before | Review blocking ms before | Wall ms after | Model calls after | Review blocking ms after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sequential | 1884.0 | 4 | 121.2 | 923.4 | 3 | 0.1 |
+| batched | 1874.5 | 4 | 120.3 | 292.9 | 1 | 0.0 |
+
+Both scenarios executed 3 actions and triggered 1 AT-SPI review loader call. The after run used `captureFps=10`, `settleMs=80`, adaptive settle, prefetched coordinate review, early completion via `finish_on_success`, and batched multi-action turns. The batched scenario sends all three safe actions in one turn, so its single scripted model call replaces the four calls of the sequential run.
+
 ## Unit test suite
 
-`npm test` builds TypeScript, copies renderer assets, and runs eight Node test runner suites:
+`npm test` builds TypeScript, copies renderer assets, and runs nine Node test runner suites:
 
 ```bash
 npm test
 ```
 
-Suites cover core parsing and policy, session loop, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, onboarding renderer checks, and release checksum generation and verification.
+Suites cover core parsing and policy, session loop with action batching, early completion and adaptive settle, AT-SPI coordinate review cache, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts including image downscaling and thinking controls, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, onboarding renderer checks, and release checksum generation and verification.
 
-Measured in this workspace on 2026-12-16 (18:15 UTC) with `npm test`:
+Measured in this workspace on 2026-12-17 with `npm test`:
 
-- `tests 113`, `pass 113`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 3242.618587
+- `tests 138`, `pass 138`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 4690.365663
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.
