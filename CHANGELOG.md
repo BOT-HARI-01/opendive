@@ -35,6 +35,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Stale-target ROI rejection uses the shared pure guard helper against the frame the model actually saw.
 
+## [0.3.3] - 2026-12-16
+
+### Added
+
+- **Password and secure-field frame protection:** the persistent AT-SPI helper reports the focused control and password/secure fields in the active window. Frames sent to a model get black boxes over sensitive field regions and are withheld when a focused password field cannot be located safely.
+- **Focused-field Return safety:** pressing Return/Enter while a password or secret field is focused goes through confirmation.
+- **Numbered local selection:** local commands such as `click number N` / `press N` reuse the latest numbered AT-SPI controls and inform the live model.
+- **Local workflows:** a small named-workflow store (`~/.config/opendive/workflows.json`) supports `workflow save`, `run workflow`, `list workflows`, and `delete workflow X`; cursor-only policy is enforced by rejecting blocked launches.
+- **Provider discovery:** loopback Ollama detection and local provider key hints for Settings and onboarding.
+- **Latency budgets and microbench:** pure latency constants and tests to pin settle and per-line waits.
+
+### Fixed
+
+- **IPC sender validation:** key reveal/clear, clipboard writes, dependency installs, and onboarding checks validate the sending window's webContents. Key reveal/clear are restricted to the Settings window.
+- **Child process environment:** spawned helpers (AT-SPI bridge, tesseract, dependency install, Chrome relaunch, ffmpeg/Whisper) receive a minimal sanitized environment without API keys.
+- **safeStorage:** Linux `basic_text` is treated as weak and does not mark keys as encrypted.
+- **Decider fail-closed:** decider errors and low confidence on ambiguous typed-context clicks now require confirmation.
+- **frameGuard scaling:** field boxes use outward ceil scaling so redaction never leaves a partial edge.
+- **Release tests:** fixed TypeScript errors in `test/phase4.test.ts` that failed CI on the first v0.3.3 tag attempt. 124 tests pass on Node 22 and 24.
+
+### Docs
+
+- Aligned README and `docs/SIGNING.md` to v0.3.3 and recorded the real release status.
+
+## [0.3.2] - 2026-12-16
+
+### Fixed
+
+- **Release attestations:** removed electron-builder debug metadata (`builder-debug.yml` and related files) before signing and attested explicit artifact globs instead of the `SHA256SUMS` manifest, fixing the Windows provenance failure that blocked v0.3.0 and v0.3.1 releases.
+- **README:** corrected version, Linux asset names, and the v0.3.0 plan link.
+
+## [0.3.1] - 2026-12-16
+
+### Added
+
+- **Unified Settings:** one Provider card matching onboarding, with permissions and environment checks embedded in the single Settings window as a flat checks list.
+- **Key management UI:** saved API keys are masked with a dots placeholder and expose eye, copy, and remove actions.
+- **Dependency install hints:** icon-only copy and install buttons with OS-specific install commands, plus an in-app dependency install option from onboarding.
+
+### Fixed
+
+- **Node 22 cancellation:** removed `.unref()` from awaited timers in the decider and AT-SPI bridge so cancelled requests settle correctly.
+
 ## [0.3.0] - 2026-12-16
 
 Opendive v0.3.0 tightens Linux GNOME Wayland first. It adds first-run onboarding, an offline local-command demo, one-click provider presets, safeStorage key encryption, log scrubbing, and a fully verifiable free-signing release pipeline. Older `v0.2.x` releases remain published for history and are superseded by v0.3.0.

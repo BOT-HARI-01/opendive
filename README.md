@@ -35,7 +35,7 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.3.3 release workflow.** Linux x64 AppImage and tar.gz are attached to the [v0.3.3 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.3) once the release workflow completes; macOS and Windows builds are produced by the release workflow on their native runners (experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.3.
+**Status: v0.3.3 published.** Linux x64 AppImage and tar.gz, macOS arm64/x64 builds, and the Windows x64 installer are attached to the [v0.3.3 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.3) (macOS and Windows builds are experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.3.
 
 ```bash
 # Linux x64: download the v0.3.3 assets, then verify and run
