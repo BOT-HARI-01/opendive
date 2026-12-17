@@ -440,3 +440,16 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md). Keep changes dependency-light, TypeScript-first, and covered by tests.
 
 MIT. See [LICENSE](./LICENSE).
+
+### Optional local Russian and English transcription
+
+For source builds, run `npm install --no-save --package-lock=false sherpa-onnx-node@2.0.4` after npm ci.
+Extract the [GigaAM v4 RU/EN transducer](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2) and set these environment variables before launching:
+
+```sh
+export OPENDIVE_VOICE_ASR_PROVIDER=gigaam
+export OPENDIVE_GIGAAM_DIR=/absolute/path/to/extracted-model-directory
+node dist/src/cli.js transcribe --file sample.wav
+```
+
+The first utterance verifies all four model files and loads the CPU recognizer. Use canonical mono PCM16 WAV (8–48 kHz, up to 120 seconds). Each recording is decoded as a batch. This selection disables live audio providers and fails locally if setup is incomplete. Text and screen data still follow the configured planner settings. Unset the two variables to restore automatic selection.

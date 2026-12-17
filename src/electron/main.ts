@@ -398,6 +398,7 @@ function writeJsonFile(file: string, value: unknown): void {
 }
 
 function resolveLiveProvider(preference: string): "gemini" | "openai" | "openrouter" | "none" {
+  if (process.env.OPENDIVE_VOICE_ASR_PROVIDER?.trim().toLowerCase() === "gigaam") return "none";
   const pref = preference.toLowerCase();
   const has = {
     gemini: cfg.geminiApiKey.trim().length > 0,
@@ -541,7 +542,9 @@ function applyStoredSettings(): void {
 function refreshVoiceAsrProvider(): void {
   const requested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
   const whisperAvailable = Boolean(cfg.whisperServerBin && cfg.whisperModel);
-  if (requested === "whisper" || requested === "local") {
+  if (requested === "gigaam") {
+    cfg.voiceAsrProvider = "gigaam";
+  } else if (requested === "whisper" || requested === "local") {
     cfg.voiceAsrProvider = whisperAvailable ? "whisper" : "none";
   } else if (requested === "deepseek") {
     cfg.voiceAsrProvider = cfg.deepseekApiKey ? "deepseek" : "none";
@@ -1559,10 +1562,10 @@ function makeEarlyWhisperTranscriber(): {
   transcriber: ReturnType<typeof createTranscriber>;
   early: EarlyTranscriber;
 } | null {
-  if (!(cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel)) return null;
+  if (cfg.voiceAsrProvider !== "gigaam" && !(cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel)) return null;
   try {
     const transcriber = createTranscriber({
-      provider: "whisper",
+      provider: cfg.voiceAsrProvider,
       whisperServerBin: cfg.whisperServerBin,
       whisperModel: cfg.whisperModel,
       whisperPort: cfg.whisperPort,

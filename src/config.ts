@@ -69,7 +69,7 @@ export interface AppConfig {
   voiceConfigured: boolean;
   voiceAutoSubmit: boolean;
   /** Effective ASR provider: local whisper server, deepseek, or nim. */
-  voiceAsrProvider: "whisper" | "deepseek" | "nim" | "none";
+  voiceAsrProvider: "gigaam" | "whisper" | "deepseek" | "nim" | "none";
   voiceAsrModel: string;
   /** Local whisper.cpp server binary/model when installed. */
   whisperServerBin: string;
@@ -230,8 +230,12 @@ export function loadConfig(): AppConfig {
   // DeepSeek ASR, then NVIDIA NIM Omni. OPENDIVE_VOICE_ASR_PROVIDER forces one.
   const asrRequested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
   const deciderRequested = (process.env.OPENDIVE_DECIDER || "local").trim().toLowerCase();
-  let voiceAsrProvider: "whisper" | "deepseek" | "nim" | "none" = "none";
-  if (asrRequested === "whisper" || asrRequested === "local") voiceAsrProvider = whisperAvailable ? "whisper" : "none";
+  let voiceAsrProvider: "gigaam" | "whisper" | "deepseek" | "nim" | "none" = "none";
+  if (asrRequested === "gigaam") {
+    voiceAsrProvider = "gigaam";
+    liveProvider = "none"; // Never route a local-only microphone to a realtime service.
+  }
+  else if (asrRequested === "whisper" || asrRequested === "local") voiceAsrProvider = whisperAvailable ? "whisper" : "none";
   else if (asrRequested === "deepseek") voiceAsrProvider = deepseekKey ? "deepseek" : "none";
   else if (asrRequested === "nim" || asrRequested === "nvidia") voiceAsrProvider = nvidiaKey ? "nim" : "none";
   else voiceAsrProvider = whisperAvailable ? "whisper" : deepseekKey ? "deepseek" : nvidiaKey ? "nim" : "none";

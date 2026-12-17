@@ -110,7 +110,7 @@ async function cmdDoctor(): Promise<number> {
   line(cfg.deepseekConfigured ? "OK" : "WARN", "deepseek", cfg.deepseekConfigured ? "key present" : "DEEPSEEK_API_KEY missing (optional; auto falls back to NIM when NVIDIA_API_KEY exists)");
   const ffmpeg = which("ffmpeg");
   const asrLabel =
-    cfg.voiceAsrProvider === "whisper"
+    cfg.voiceAsrProvider === "gigaam" ? "GigaAM v4 local" : cfg.voiceAsrProvider === "whisper"
       ? `Whisper local (${path.basename(cfg.whisperModel)})`
       : cfg.voiceAsrProvider === "deepseek"
         ? "DeepSeek ASR"
