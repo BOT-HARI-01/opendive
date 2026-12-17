@@ -116,16 +116,10 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            set -e
-            APK=mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
-            test -f "$APK"
-            adb install -r "$APK"
+            adb install -r mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
             adb shell am start -W -n inc.fun.opendive.debug/inc.fun.opendive.MainActivity
             sleep 3
             adb shell pidof inc.fun.opendive.debug
             adb shell dumpsys activity activities | grep -m1 "topResumedActivity" | grep -q "inc.fun.opendive.debug"
             adb shell dumpsys package inc.fun.opendive.debug | grep -q "versionName"
-            if adb logcat -d -t 400 | grep -q "FATAL EXCEPTION"; then
-              adb logcat -d -t 400
-              exit 1
-            fi
+            if adb logcat -d -t 400 | grep -q "FATAL EXCEPTION"; then adb logcat -d -t 400; exit 1; fi
