@@ -1,6 +1,7 @@
 # Opendive
 
 [![CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml)
+[![Mobile CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/mobile.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/mobile.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8ff4d?style=flat-square)](./LICENSE)
 [![Release](https://img.shields.io/badge/release-v0.3.3-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
 
@@ -54,6 +55,18 @@ Each tag release publishes `SHA256SUMS`, per-artifact keyless Sigstore bundles (
 | Windows x64 | `Opendive-Setup-<version>-x64.exe` (NSIS) | `npm run dist:win` on Windows | Experimental; signed via SignPath Foundation only when configured, otherwise unsigned |
 
 Packaging writes to `release/`. Linux build instructions are in [docs/linux.md](./docs/linux.md). AppImages may need `chmod +x` and, when FUSE is unavailable, `--appimage-extract-and-run`.
+
+## Mobile (Android)
+
+The `mobile/` directory contains a Kotlin Multiplatform Android app that talks directly to the same live providers as desktop: Gemini Live (`gemini-4-live`, `gemini-3.8-live`) and OpenAI Realtime (`gpt-realtime-2.1`, `gpt-realtime-2.1-mini`). It uses your own API keys, encrypted on-device with Android Keystore; no keys are bundled or needed for builds and tests. The app requires Android 14 (API 34) or later and builds with JDK 21 against Android SDK Platform 37.0 (`compileSdk 37`, `arm64-v8a`).
+
+```sh
+cd mobile
+JAVA_HOME=/path/to/jdk-21 ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+The `Mobile CI` workflow (`.github/workflows/mobile.yml`) runs shared host tests, debug APK assembly, and release lint, uploads the debug APK, and smoke-tests install and launch on Android 14, 15, 16, and 17 emulators. See [mobile/README.md](./mobile/README.md) for setup, usage, live session behavior, security, and signed release steps, and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for measured capture and latency notes.
 
 ## Quick start (GNOME Wayland)
 
@@ -358,6 +371,7 @@ This table reflects this repository and public project documentation reviewed on
 - [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks, fixed task list, and how to reproduce them. Local smoke numbers are measured; live provider latency and task success remain unfilled until recorded from a live session log.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
 - [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, key storage, scrubbing, and reporting.
+- [mobile/README.md](./mobile/README.md) and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md): Android app setup, live session behavior, security, CI, release signing, and measured capture and latency notes.
 - [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.0.md](./docs/PLAN-v0.3.0.md): architecture notes and v0.3.3 plan.
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [SUPPORT.md](./SUPPORT.md), [CHANGELOG.md](./CHANGELOG.md).
 
@@ -387,6 +401,7 @@ Project layout:
 
 ```text
 opendive/
+  mobile/                   # Kotlin Multiplatform Android app (see mobile/README.md)
   src/
     types.ts, config.ts, cli.ts
     live.ts                 # Gemini Live, OpenAI Realtime, OpenRouter backends
@@ -400,7 +415,7 @@ opendive/
   scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, release-checksums.mjs
   site/                     # landing page, Skydive alternative page, download resolver
   docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.0.md
-  .github/                  # workflows (ci.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
+  .github/                  # workflows (ci.yml, mobile.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
 ```
 
 Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) for the latest measured test count and timing recorded on this machine.
@@ -409,6 +424,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 
 - Strict TypeScript build and 113 unit tests across eight suites cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, renderer syntax, AT-SPI targeting and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, and release checksum generation and verification.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.3 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
+- The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 17 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
 - macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
 - Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
 - The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential screens before approving.

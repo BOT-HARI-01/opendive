@@ -1,0 +1,119 @@
+name: Mobile CI
+
+on:
+  push:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Shared tests, Android build and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test shared code, build debug APK, and lint release
+        run: ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opendive-mobile-debug
+          path: mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    name: Android ${{ matrix.android }} (API ${{ matrix.api-level }}) install and launch
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - android: "14"
+            api-level: "34"
+          - android: "15"
+            api-level: "35"
+          - android: "16"
+            api-level: "36"
+          - android: "17"
+            api-level: "37.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-${{ matrix.api-level }}"
+
+      - name: Download debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: opendive-mobile-debug
+          path: mobile/androidApp/build/outputs/apk/debug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm || true
+
+      - name: Install and launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          system-image-api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -e
+            APK=mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+            test -f "$APK"
+            adb install -r "$APK"
+            adb shell am start -W -n inc.fun.opendive.debug/inc.fun.opendive.MainActivity
+            sleep 3
+            adb shell pidof inc.fun.opendive.debug
+            adb shell dumpsys activity activities | grep -m1 "topResumedActivity" | grep -q "inc.fun.opendive.debug"
+            adb shell dumpsys package inc.fun.opendive.debug | grep -q "versionName"
+            if adb logcat -d -t 400 | grep -q "FATAL EXCEPTION"; then
+              adb logcat -d -t 400
+              exit 1
+            fi

@@ -13,3 +13,17 @@ marketing/
 __pycache__/
 *.pyc
 results/
+
+.gradle/
+.kotlin/
+
+# Mobile Gradle and Android local output
+mobile/**/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+.idea/
+*.iml

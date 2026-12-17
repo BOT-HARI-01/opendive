@@ -39,6 +39,17 @@ npm run cli -- portal-capture --seconds 6
 
 `portal-capture` and live tasks open the GNOME screen sharing and remote control dialog. Only run them when you are ready to approve that dialog.
 
+### Mobile (Android)
+
+The `mobile/` directory is a separate Kotlin Multiplatform Android app. It needs JDK 21 and Android SDK Platform 37.0 with Build Tools 36.0.0. No API key is needed to build, lint, or run shared tests.
+
+```bash
+cd mobile
+JAVA_HOME=/path/to/jdk-21 ./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease
+```
+
+See [mobile/README.md](./mobile/README.md) for device install, live session behavior, security, and release signing.
+
 ## Common commands
 
 | Command | What it does |
@@ -49,11 +60,18 @@ npm run cli -- portal-capture --seconds 6
 | `npm run cli -- portal-capture --seconds 6` | Open a real portal session and report frame rate and latency |
 | `npm start` | Build and launch the Electron bar and overlay |
 | `npm run clean` | Remove `dist/` |
+| `cd mobile && ./gradlew :androidApp:assembleDebug` | Build the Android debug APK |
+| `cd mobile && ./gradlew :shared:testAndroidHostTest :androidApp:lintRelease` | Run mobile shared tests and release lint |
 
 ## Repository structure
 
 ```text
 opendive/
+  mobile/
+    shared/                  # Kotlin Multiplatform provider, policy, gate, and geometry code
+    androidApp/              # Android app, accessibility service, live capture and session
+    README.md                # Android setup, session behavior, security, CI, release
+    docs/benchmark.md        # measured capture, audio, settle, and session notes
   src/
     types.ts                 # shared Action, Frame, Actor, Executor, UiHooks contracts
     config.ts                # .env loading, runtime config, portal token storage
@@ -93,6 +111,7 @@ opendive/
     PLAN.md                  # scope, work split, verification gates
     security.md              # security implementation notes
   .github/workflows/ci.yml
+  .github/workflows/mobile.yml
   CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, SUPPORT.md, CHANGELOG.md, LICENSE
 ```
 
@@ -149,6 +168,7 @@ chore(ci): add Node 24 build and test workflow
    npm test
    npm run cli -- run --task "play 2048" --model mock --virtual
    ```
+   For `mobile/` changes, run `./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug :androidApp:lintRelease` from `mobile/` and state which Android version you tested on device.
 4. Run `npm run doctor` and any relevant live probe. If you touched the portal, capture, or injection code, state clearly whether you tested with real consent and a Wayland-native target.
 5. Update `README.md`, `CHANGELOG.md`, or docs when behavior, commands, environment variables, or safety rules change.
 6. Open the PR against `main` with what changed and why, how you tested it, and any follow-up work you left out.

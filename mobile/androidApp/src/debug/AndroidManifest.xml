@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".DebugInjectReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="inc.fun.opendive.DEBUG_SEND_TEXT"/>
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

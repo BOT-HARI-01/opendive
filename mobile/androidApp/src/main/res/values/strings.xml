@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Opendive</string>
+    <string name="controls_name">Opendive Controls</string>
+    <string name="widget_name">Opendive</string>
+    <string name="widget_description">Start an Opendive session</string>
+    <string name="access">Opendive uses accessibility to click and type for you when you ask.</string>
+    <string name="sharing_notice">During a session, Opendive shares your screen and microphone audio with the model you selected. Return to Opendive and tap Stop to end sharing.</string>
+    <string name="enable_controls">Enable app access for %1$s in Accessibility settings so Opendive can use the apps you ask it to.</string>
+    <string name="controls_hint">Turn on %1$s in Accessibility to let Opendive use apps.</string>
+    <string name="session_active">Opendive session active</string>
+    <string name="tap_to_stop">Tap to stop sharing and control</string>
+    <string name="connecting">Connecting…</string>
+    <string name="listening">Listening</string>
+    <string name="controls_timeout">App access is not enabled yet.</string>
+    <string name="controls_wait">Waiting for app access…</string>
+    <string name="voice_greeting">Hi, I am Opendive. What can I do for you?</string>
+    <string name="pill_timeout">Opendive stopped after 10 minutes.</string>
+    <string name="tile_added">Tile added</string>
+    <string name="tile_already_added">Tile already added</string>
+    <string name="manual_tile">Add Opendive from the Quick Settings edit screen.</string>
+    <string name="add_widget">Add widget</string>
+    <string name="manual_widget">Touch and hold the home screen, choose Widgets, and add Opendive.</string>
+    <string name="replay_setup">Replay setup</string>
+    <string name="add_tile">Add to Quick Settings</string>
+    <string name="allow_microphone">Allow microphone access to start a voice session.</string>
+    <string name="providers_help">Choose a live provider and paste the API key for the provider you want to use. Keys are encrypted and stored only on this device.</string>
+    <string name="provider_required">Add an API key for the selected provider.</string>
+    <string name="provider_preference_help">Auto uses Gemini when both keys are saved, then OpenAI.</string>
+    <string name="key_save_failed">Could not save the %1$s key.</string>
+    <string name="settings_save_failed">Could not save provider settings.</string>
+    <string name="keys_cleared">Keys cleared.</string>
+    <string name="clear_keys_title">Clear API keys?</string>
+    <string name="clear_keys_message">This removes the Gemini and OpenAI keys stored on this device.</string>
+    <string name="clear_keys_confirm">Clear keys</string>
+    <string name="start_failed">Could not start the live session.</string>
+    <string name="providers_menu">Providers</string>
+</resources>
