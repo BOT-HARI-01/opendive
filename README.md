@@ -101,7 +101,7 @@ First launch opens onboarding. Pick Gemini Live, OpenAI Realtime, OpenRouter, Ol
 
 The development `npm start` script runs Electron through XWayland with `--ozone-platform=x11 --no-sandbox`. No root, `/dev/uinput`, `ydotool`, or X11-only input path is needed.
 
-Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-base.en.bin` in `~/.local/share/opendive/whisper/`, or set `OPENDIVE_WHISPER_SERVER` / `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand. See [docs/linux.md](./docs/linux.md).
+Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-base.en.bin` in `~/.local/share/opendive/whisper/`, or set `OPENDIVE_WHISPER_SERVER` / `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand. See [docs/linux.md](./docs/linux.md). An optional local GigaAM v4 recognizer (Russian/English) is available with `OPENDIVE_VOICE_ASR_PROVIDER=gigaam`; see [Optional local Russian and English transcription](#optional-local-russian-and-english-transcription).
 
 ## Providers
 
@@ -111,6 +111,7 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 | OpenAI Realtime | Real-time voice + screen | `OPENAI_API_KEY` | `gpt-realtime-2.1` | 24 kHz resampled audio, OpenAI-style realtime event loop |
 | OpenRouter realtime | Real-time voice + screen | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | OpenAI-style event loop at OpenRouter's realtime endpoint |
 | Local Whisper | Speech-to-text | none | `whisper-server` on loopback | Preferred when installed; offline |
+| GigaAM v4 (optional local) | Speech-to-text (Russian/English) | none | `gigaam-v4` | `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` + `OPENDIVE_GIGAAM_DIR`; explicit-only, offline, disables live audio providers; see [Optional local Russian and English transcription](#optional-local-russian-and-english-transcription) |
 | DeepSeek | Legacy actor, background planner, fallback ASR | `DEEPSEEK_API_KEY` | `deepseek-flash` actor, `deepseek-asr` ASR | Optional; also used for `task` delegate |
 | NVIDIA NIM | Legacy actor and fallback ASR | `NVIDIA_API_KEY` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Optional; no longer used by the live path |
 | OpenRouter chat (legacy actor) | Legacy actor, background planner | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` | `deepseek/deepseek-chat` | `OPENDIVE_PROVIDER=openrouter`, chat-completions planner only |
@@ -128,7 +129,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 
 - **Live provider:** while a live session is active, the provider you selected receives microphone audio around speech and changed screen JPEG frames at native resolution, capped at about 1 frame per second. The local speech gate drops silence and steady background audio; on Linux, echo cancellation subtracts speaker output from the microphone before streaming.
 - **Legacy planner and background delegate:** the configured DeepSeek, NVIDIA NIM, or custom OpenAI-compatible endpoint receives task text, recent action history, and a screenshot per step. Live `task` delegation uses the same shared live frames and executor.
-- **Speech-to-text:** local Whisper stays on the machine. If it is unavailable, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
+- **Speech-to-text:** local Whisper and optional local GigaAM v4 stay on the machine. If neither is selected, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
 - **Local files:** keys, settings, session history, and the portal token live in `~/.config/opendive/` with owner-only permissions. Keys saved from onboarding or Settings are encrypted with Electron safeStorage when available; legacy plaintext `keys.json` files are migrated on read, and when safeStorage is unavailable keys fall back to a mode `0600` plaintext file with a warning in logs and Settings. Keys are never returned to renderers or logged.
 - **Log and child-process scrubbing:** logs, CLI errors, UI debug output, and JSONL event logs pass through a scrubbing layer that masks provider key formats, authorization values, query credentials, and literal configured or environment secret values. Child processes for AT-SPI, GStreamer, ffmpeg, Whisper, tesseract, launchers, and probes receive a sanitized environment without secret-named variables.
 - **Updates:** packaged builds can check GitHub Releases through `electron-updater`. There is no telemetry and no hosted Opendive backend; nothing else is uploaded by the app.
@@ -265,7 +266,8 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_OPENROUTER_LIVE_MODEL` | `google/gemini-3.8-live` | OpenRouter realtime model |
 | `OPENDIVE_ALWAYS_LISTEN` | `1` | Start live session or voice listening on launch |
 | `OPENDIVE_LIVE_AEC` | enabled | Set to `0` to disable Linux echo cancellation |
-| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper`, `deepseek`, `nim` |
+| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper`, `gigaam`, `deepseek`, `nim` |
+| `OPENDIVE_GIGAAM_DIR` | none | Extracted GigaAM v4 directory; required when `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` |
 | `OPENDIVE_WHISPER_SERVER` | auto-detected | Path to `whisper-server` |
 | `OPENDIVE_WHISPER_MODEL` | auto-detected | Path to a ggml whisper model |
 | `OPENDIVE_WHISPER_PORT` | `8178` | Loopback port for local whisper server |
@@ -408,7 +410,7 @@ opendive/
     core/                   # liveCommands.ts, frameDiff.ts, session.ts, policy.ts, frames.ts, logger.ts, keyVault.ts, scrub.ts, onboarding.ts
     model/                  # legacy DeepSeek/NIM actor gateway, schema, prompts, mock
     platform/               # portal.ts, capture.ts, keys.ts, injector.ts, native.ts
-    voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM), index.ts
+    voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM, GigaAM v4), gigaam.ts, index.ts
     electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings, onboarding)
   test/                     # core, model, voice, targeting, atspiBridge, liveLocal, phase2, phase3 suites
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
@@ -435,13 +437,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams.
 - Older `v0.2.x` releases remain published but are superseded by v0.3.3 and do not include the full checksum, Sigstore, and attestation asset set.
 
-## Contributing and license
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md). Keep changes dependency-light, TypeScript-first, and covered by tests.
-
-MIT. See [LICENSE](./LICENSE).
-
-### Optional local Russian and English transcription
+## Optional local Russian and English transcription
 
 For source builds, run `npm install --no-save --package-lock=false sherpa-onnx-node@2.0.4` after npm ci.
 Extract the [GigaAM v4 RU/EN transducer](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2) and set these environment variables before launching:
@@ -453,3 +449,9 @@ node dist/src/cli.js transcribe --file sample.wav
 ```
 
 The first utterance verifies all four model files and loads the CPU recognizer. Use canonical mono PCM16 WAV (8–48 kHz, up to 120 seconds). Each recording is decoded as a batch. This selection disables live audio providers and fails locally if setup is incomplete. Text and screen data still follow the configured planner settings. Unset the two variables to restore automatic selection.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md). Keep changes dependency-light, TypeScript-first, and covered by tests.
+
+MIT. See [LICENSE](./LICENSE).

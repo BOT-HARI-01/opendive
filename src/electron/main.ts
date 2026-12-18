@@ -5048,13 +5048,15 @@ function registerIpc(): void {
     voiceAutoSubmit: cfg.voiceAutoSubmit,
     voiceAsrProvider: cfg.voiceAsrProvider,
     voiceAsrLabel:
-      cfg.voiceAsrProvider === "whisper"
-        ? "Whisper local"
-        : cfg.voiceAsrProvider === "deepseek"
-          ? "DeepSeek ASR"
-          : cfg.voiceAsrProvider === "nim"
-            ? "NIM Omni"
-            : "off",
+      cfg.voiceAsrProvider === "gigaam"
+        ? "GigaAM v4 local"
+        : cfg.voiceAsrProvider === "whisper"
+          ? "Whisper local"
+          : cfg.voiceAsrProvider === "deepseek"
+            ? "DeepSeek ASR"
+            : cfg.voiceAsrProvider === "nim"
+              ? "NIM Omni"
+              : "off",
     voiceAsrModel: cfg.voiceAsrModel,
     glassLevel: cfg.glassLevel,
     liveConfigured: cfg.liveConfigured,

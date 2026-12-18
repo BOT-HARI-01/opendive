@@ -540,7 +540,10 @@ test("voice: LiveAudioGate forwards quiet speech and rejects sub-floor noise", (
   assert.equal(noisy.speaking, false);
 });
 
-import { GigaAM, monoPcm } from "../src/voice/gigaam";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { GIGAAM_FILES, GigaAM, gigaamSetupProblem, monoPcm } from "../src/voice/gigaam";
 import { createTranscriber as selectSpeech } from "../src/voice/asr";
 import { loadConfig as speechConfig } from "../src/config";
 
@@ -585,4 +588,32 @@ test("GigaAM drops a cancelled decode and reuses the loaded recognizer", async (
   await assert.rejects(stt.transcribe(wav, {signal: controller.signal}), {name:"AbortError"});
   assert.equal((await stt.transcribe(wav)).text,"Прокрути вниз.");
   assert.equal(loads,1);
+});
+
+test("GigaAM normalizes output through cleanTranscript", async () => {
+  let reply: { text: string } = { text: " Opendive, open chrome. " };
+  const stt = new GigaAM("fixture", async () => ({
+    createStream: () => ({ acceptWaveform() {} }),
+    decodeAsync: async () => reply,
+  }));
+  const wav = encodeWavFromRecorder(Buffer.alloc(3200));
+  assert.equal((await stt.transcribe(wav)).text, "open chrome.");
+  reply = { text: "EMPTY" };
+  assert.equal((await stt.transcribe(wav)).text, "");
+  reply = { text: "  ```\nopen files\n```  " };
+  assert.equal((await stt.transcribe(wav)).text, "open files");
+});
+
+test("GigaAM setup check reports missing directory and files", () => {
+  assert.match(gigaamSetupProblem(""), /OPENDIVE_GIGAAM_DIR/);
+  assert.match(gigaamSetupProblem(path.join(os.tmpdir(), "opendive-missing-gigaam-dir")), /not found/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opendive-gigaam-"));
+  try {
+    for (const name of Object.keys(GIGAAM_FILES)) fs.writeFileSync(path.join(dir, name), "fixture");
+    assert.equal(gigaamSetupProblem(dir), "");
+    fs.rmSync(path.join(dir, "tokens.txt"));
+    assert.match(gigaamSetupProblem(dir), /tokens\.txt/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

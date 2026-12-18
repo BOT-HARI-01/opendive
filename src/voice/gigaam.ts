@@ -1,15 +1,25 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { join } from "node:path";
 import { VoiceError, abortError } from "./recorder";
+import { cleanTranscript } from "./asr";
 
 // sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28
-const files = {
+export const GIGAAM_FILES = {
   "encoder.int8.onnx": "fb46dc31e87e4984dae9a2505dceb2cb9bf7b45dc12992dd09425dc0a773ce9d",
   "decoder.onnx": "af4b2b18119edd8886f7f1707e425fdf6d33b04fecee10694946c097b75073d2",
   "joiner.onnx": "5dd00da87105cefba92ee239a04d6e1fdb8b22c3e8240223aa435da732828aee",
   "tokens.txt": "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923",
 };
+
+/** Why the GigaAM v4 directory is unusable, or "" when all required files exist. */
+export function gigaamSetupProblem(dir: string): string {
+  const root = (dir || "").trim();
+  if (!root) return "OPENDIVE_GIGAAM_DIR is not set";
+  if (!existsSync(root)) return `OPENDIVE_GIGAAM_DIR not found: ${root}`;
+  const missing = Object.keys(GIGAAM_FILES).filter((file) => !existsSync(join(root, file)));
+  return missing.length ? `GigaAM v4 files missing in ${root}: ${missing.join(", ")}` : "";
+}
 
 interface Stream {
   acceptWaveform(input: { samples: Float32Array; sampleRate: number }): void;
@@ -21,7 +31,7 @@ interface Recognizer {
 
 async function load(dir: string): Promise<Recognizer> {
   if (!dir) throw new VoiceError("Set OPENDIVE_GIGAAM_DIR to the extracted GigaAM v4 directory", "config");
-  for (const [file, expected] of Object.entries(files)) {
+  for (const [file, expected] of Object.entries(GIGAAM_FILES)) {
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(join(dir, file))) hash.update(chunk);
     if (hash.digest("hex") !== expected) throw new VoiceError("Unexpected GigaAM v4 file: " + file, "config");
@@ -82,7 +92,7 @@ export class GigaAM {
       stream.acceptWaveform(audio);
       const result = await recognizer.decodeAsync(stream);
       check();
-      return {text: result.text.trim(), latencyMs: Date.now() - start, model: "gigaam-v4"};
+      return {text: cleanTranscript(result.text), latencyMs: Date.now() - start, model: "gigaam-v4"};
     });
     this.tail = run.then(() => {}, () => {});
     return run;

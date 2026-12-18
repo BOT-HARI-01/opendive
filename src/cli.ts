@@ -20,6 +20,7 @@ import { GstPipeWireCapture, FrameBus } from "./platform/capture";
 import { LocalLaunchExecutor, PortalExecutor, VirtualExecutor } from "./platform/injector";
 import { PortalError, PortalSession, portalCapabilities } from "./platform/portal";
 import { createTranscriber, VoiceError, VoiceRecorder } from "./voice";
+import { gigaamSetupProblem } from "./voice/gigaam";
 import { parseLocalCommand } from "./core/policy";
 import type { Action, Actor, Frame } from "./types";
 
@@ -117,12 +118,14 @@ async function cmdDoctor(): Promise<number> {
         : cfg.voiceAsrProvider === "nim"
           ? `NIM ASR ${cfg.voiceAsrModel}`
           : "no ASR key";
+  const gigaamProblem = cfg.voiceAsrProvider === "gigaam" ? gigaamSetupProblem(process.env.OPENDIVE_GIGAAM_DIR || "") : "";
+  const voiceReady = cfg.voiceConfigured && Boolean(ffmpeg) && !gigaamProblem;
   line(
-    cfg.voiceConfigured && ffmpeg ? "OK" : "WARN",
+    voiceReady ? "OK" : "WARN",
     "voice",
-    cfg.voiceConfigured && ffmpeg
+    voiceReady
       ? `${asrLabel}, auto-submit=${cfg.voiceAutoSubmit}, auto-listen=${cfg.alwaysListen}, mic=${cfg.voiceInput}, silence=${cfg.voiceSilenceMs}ms`
-      : `${!cfg.voiceConfigured ? "DEEPSEEK_API_KEY and NVIDIA_API_KEY missing" : "ffmpeg missing"} (voice input disabled)`,
+      : `${!cfg.voiceConfigured ? "DEEPSEEK_API_KEY and NVIDIA_API_KEY missing" : gigaamProblem || "ffmpeg missing"} (voice input disabled)`,
   );
 
   const gst = which("gst-launch-1.0");

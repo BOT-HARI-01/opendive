@@ -543,7 +543,9 @@
           const asrName =
             ev.model === "deepseek-asr"
               ? "DeepSeek ASR"
-              : String(ev.model || "ASR").includes("-live")
+              : ev.model === "gigaam-v4"
+                ? "GigaAM v4 local"
+                : String(ev.model || "ASR").includes("-live")
                 ? "Live audio"
                 : String(ev.model || "ASR").startsWith("whisper-")
                   ? "Whisper local"

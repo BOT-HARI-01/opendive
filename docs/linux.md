@@ -133,7 +133,7 @@ Place `whisper-server` and a model under `~/.local/share/opendive/whisper/`:
 ~/.local/share/opendive/whisper/ggml-base.en.bin
 ```
 
-Or point to them explicitly with `OPENDIVE_WHISPER_SERVER` and `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand and reuses it. `tiny.en` is preferred when both models exist. `OPENDIVE_VOICE_ASR_PROVIDER=auto` (default) prefers local Whisper, then DeepSeek ASR, then NVIDIA NIM.
+Or point to them explicitly with `OPENDIVE_WHISPER_SERVER` and `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand and reuses it. `tiny.en` is preferred when both models exist. `OPENDIVE_VOICE_ASR_PROVIDER=auto` (default) prefers local Whisper, then DeepSeek ASR, then NVIDIA NIM. Setting `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` selects the optional local GigaAM v4 transducer instead (install `sherpa-onnx-node@2.0.4` and set `OPENDIVE_GIGAAM_DIR`); see [docs/providers.md](./providers.md#speech-to-text).
 
 ### Audio and echo cancellation
 

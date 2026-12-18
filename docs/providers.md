@@ -4,7 +4,7 @@ Opendive has three provider paths:
 
 1. **Live voice + screen (primary):** Gemini Live (default), OpenAI Realtime, or OpenRouter realtime over one WebSocket. The model receives gated microphone PCM and changed screen frames at up to about 1 frame per second.
 2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and custom OpenAI-compatible endpoints are built in.
-3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni.
+3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni. An optional local GigaAM v4 recognizer is explicit-only (`OPENDIVE_VOICE_ASR_PROVIDER=gigaam`).
 
 Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved from onboarding or Settings are stored in `keys.json` and take precedence over `.env` for that provider. When Electron safeStorage is available, `keys.json` is an encrypted versioned envelope; legacy plaintext files are migrated on read. If safeStorage is unavailable, keys stay in a mode `0600` plaintext file and Settings shows that encryption is unavailable. Environment variables are loaded from `.env` only when not already set in the process environment.
 
@@ -59,7 +59,8 @@ Notes:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper` (or `local`), `deepseek`, or `nim` (or `nvidia`). `auto` prefers local Whisper when installed, then DeepSeek ASR, then NVIDIA NIM. With local Whisper, a speculative transcription can start during the trailing silence pause and is discarded if speech resumes. |
+| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper` (or `local`), `gigaam`, `deepseek`, or `nim` (or `nvidia`). `auto` prefers local Whisper when installed, then DeepSeek ASR, then NVIDIA NIM; `gigaam` is never selected automatically. With local Whisper, a speculative transcription can start during the trailing silence pause and is discarded if speech resumes. |
+| `OPENDIVE_GIGAAM_DIR` | none | Extracted GigaAM v4 directory (`encoder.int8.onnx`, `decoder.onnx`, `joiner.onnx`, `tokens.txt`); required when `OPENDIVE_VOICE_ASR_PROVIDER=gigaam`. |
 | `OPENDIVE_VOICE_AUTOSTART` | `1` | Auto-submit a finished transcript as a task. |
 | `OPENDIVE_WHISPER_SERVER` | auto-detected | Path to `whisper-server`. Discovery also checks `~/.local/share/opendive/whisper/whisper-server` and `<repo>/whisper/whisper-server`. |
 | `OPENDIVE_WHISPER_MODEL` | auto-detected | Path to a ggml model. Discovery checks `ggml-tiny.en.bin` then `ggml-base.en.bin` in the same directories. |
@@ -78,6 +79,7 @@ Provider details:
 - **Local Whisper:** Opendive starts `whisper-server` on `127.0.0.1:<port>` on demand and reuses it. Audio never leaves the machine on this path.
 - **DeepSeek ASR:** uses `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`). Uploads a WAV clip to `/v1/tools/asr` (or `/tools/asr` when the base URL already ends in `/v1`).
 - **NVIDIA NIM Omni:** uses `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` (default `https://integrate.api.nvidia.com/v1`), and `OPENDIVE_VOICE_ASR_MODEL`. Sends a WAV data URL to `/chat/completions`.
+- **GigaAM v4:** uses `OPENDIVE_GIGAAM_DIR` and the optional `sherpa-onnx-node@2.0.4` binding, loaded only when `gigaam` is selected. All four model files are SHA-256 checked before the CPU recognizer loads. Audio stays on the machine; selecting it forces `liveProvider` to `none`.
 
 ## Legacy actor and background planner
 
@@ -197,5 +199,6 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 - **Optional decider:** only when `OPENDIVE_DECIDER` is set to a non-local backend, short classification questions with facts such as control labels, screen-change verdicts, or accessible control names go to the configured structured, TypeSafe, or OpenRouter Jev endpoint. `local` makes no network request.
 - **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.
 - **Local Whisper:** no network request; audio stays on the machine.
+- **GigaAM v4:** no network request; audio stays on the machine. Selecting it disables live audio providers.
 - **Updater:** packaged builds may check GitHub Releases through `electron-updater`. No other telemetry or hosted backend is used.
 - **Release downloads:** verify checksums, keyless Sigstore bundles, and GitHub build provenance as described in [SIGNING.md](./SIGNING.md). Older `v0.2.x` releases remain published but are superseded by v0.3.0.
