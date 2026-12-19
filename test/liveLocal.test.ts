@@ -47,37 +47,101 @@ test("live local lane: stop phrases are local, other commands stay with the mode
   assert.ok(politeStop);
   assert.equal(politeStop.kind, "stop");
   assert.equal(parseLiveLocalCommand("stop the music"), null);
-
-  assert.equal(parseLiveLocalCommand("open chrome"), null);
-  assert.equal(parseLiveLocalCommand("open https://example.com"), null);
-  assert.equal(parseLiveLocalCommand("type hello world"), null);
-  assert.equal(parseLiveLocalCommand("label ship it"), null);
-  assert.equal(parseLiveLocalCommand("scroll left"), null);
-  assert.equal(parseLiveLocalCommand("scroll right"), null);
-  // Arbitrary key chords and generic press phrases are model-owned in live mode.
-  assert.equal(parseLiveLocalCommand("press ctrl+t"), null);
-  assert.equal(parseLiveLocalCommand("press ctrl+tab"), null);
-  // Commands added to the legacy planner local lane stay model-owned in live mode.
-  for (const phrase of [
-    "wait 500",
-    "copy",
-    "paste",
-    "undo",
-    "select all",
-    "save",
-    "find in page",
-    "reload the page",
-    "address bar",
-    "new tab",
-    "close tab",
-    "reopen closed tab",
-    "full screen",
-    "go back",
-    "go forward",
-  ]) {
-    assert.equal(parseLiveLocalCommand(phrase), null, phrase);
-  }
   assert.equal(parseLiveLocalCommand(""), null);
+});
+
+test("live local lane: expanded local shortcuts parse before the model", () => {
+  const openApp = parseLiveLocalCommand("open chrome");
+  assert.ok(openApp && openApp.kind === "action");
+  assert.deepEqual(openApp.action, { type: "launch", target: "chrome" });
+
+  const openUrl = parseLiveLocalCommand("open https://example.com");
+  assert.ok(openUrl && openUrl.kind === "action");
+  assert.deepEqual(openUrl.action, { type: "launch", target: "https://example.com" });
+
+  const typed = parseLiveLocalCommand("type hello world");
+  assert.ok(typed && typed.kind === "action");
+  assert.deepEqual(typed.action, { type: "type", text: "hello world" });
+
+  const label = parseLiveLocalCommand("label ship it");
+  assert.ok(label && label.kind === "action");
+  assert.deepEqual(label.action, { type: "annotate", text: "ship it", x: 500, y: 400, color: "#c8ff4d" });
+
+  const wait = parseLiveLocalCommand("wait 500");
+  assert.ok(wait && wait.kind === "action");
+  assert.deepEqual(wait.action, { type: "wait", ms: 500 });
+
+  const clicked = parseLiveLocalCommand("click 120 340");
+  assert.ok(clicked && clicked.kind === "action");
+  assert.deepEqual(clicked.action, { type: "click", x: 120, y: 340 });
+
+  const clickedName = parseLiveLocalCommand('click @"Save changes"');
+  assert.ok(clickedName && clickedName.kind === "action");
+  assert.deepEqual(clickedName.action, { type: "click", target: "Save changes" });
+
+  const double = parseLiveLocalCommand("double click 10 20");
+  assert.ok(double && double.kind === "action");
+  assert.deepEqual(double.action, { type: "double_click", x: 10, y: 20 });
+
+  const right = parseLiveLocalCommand("right click 30 40");
+  assert.ok(right && right.kind === "action");
+  assert.deepEqual(right.action, { type: "right_click", x: 30, y: 40 });
+
+  const left = parseLiveLocalCommand("scroll left");
+  assert.ok(left && left.kind === "scroll");
+  assert.deepEqual(left.action, { type: "scroll", dx: -3, dy: 0 });
+
+  const rightScroll = parseLiveLocalCommand("scroll right 2");
+  assert.ok(rightScroll && rightScroll.kind === "scroll");
+  assert.deepEqual(rightScroll.action, { type: "scroll", dx: 2, dy: 0 });
+
+  const press = parseLiveLocalCommand("press ctrl+t");
+  assert.ok(press && press.kind === "key");
+  assert.deepEqual(press.action, { type: "key", keys: ["ctrl", "t"] });
+
+  const copy = parseLiveLocalCommand("copy");
+  assert.ok(copy && copy.kind === "key");
+  assert.deepEqual(copy.action, { type: "key", keys: ["ctrl", "c"] });
+
+  // Compound phrasing still belongs to the model.
+  assert.equal(parseLiveLocalCommand("open chrome and play a video"), null);
+  assert.equal(parseLiveLocalCommand("type"), null);
+  // Large tick counts clamp to the legacy parser's 20-tick ceiling.
+  const bigScroll = parseLiveLocalCommand("scroll 5000");
+  assert.ok(bigScroll && bigScroll.kind === "scroll");
+  assert.deepEqual(bigScroll.action, { type: "scroll", dx: 0, dy: 20 });
+});
+
+test("live local lane: numbered picks and workflows use the local context", () => {
+  const numbered = parseLiveLocalCommand("click number 3", {
+    numbered: [{ n: 3, click_x: 120, click_y: 340, name: "Save" }],
+  });
+  assert.ok(numbered && numbered.kind === "click-number");
+  assert.deepEqual(numbered.action, { type: "click", x: 120, y: 340 });
+  assert.equal(numbered.n, 3);
+
+  const saved = parseLiveLocalCommand("workflow save scroll test: scroll down 2; press ctrl+plus");
+  assert.ok(saved && saved.kind === "workflow-save");
+  assert.equal(saved.workflow, "scroll test");
+  assert.deepEqual(saved.lines, ["scroll down 2", "press ctrl+plus"]);
+
+  const invalidSave = parseLiveLocalCommand("workflow save bad: open chrome");
+  assert.equal(invalidSave, null);
+
+  const workflow = { name: "scroll test", lines: ["scroll down 2", "press ctrl+plus"] };
+  const listed = parseLiveLocalCommand("list workflows", { workflows: [workflow] });
+  assert.ok(listed && listed.kind === "workflow-list");
+  assert.match(listed.summary, /scroll test/);
+
+  const run = parseLiveLocalCommand("run workflow scroll test", { workflows: [workflow] });
+  assert.ok(run && run.kind === "workflow-run");
+  assert.deepEqual(run.lines, ["scroll down 2", "press ctrl+plus"]);
+
+  assert.equal(parseLiveLocalCommand("run workflow missing", { workflows: [workflow] }), null);
+
+  const deleted = parseLiveLocalCommand("delete workflow scroll test");
+  assert.ok(deleted && deleted.kind === "workflow-delete");
+  assert.equal(deleted.workflow, "scroll test");
 });
 
 test("live local lane: signatures normalize keys and scroll ticks", () => {

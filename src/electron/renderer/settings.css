@@ -582,3 +582,53 @@ input::placeholder {
   color: var(--accent);
   border-color: var(--accent-line);
 }
+
+.mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.mode-card:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.mode-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mode-desc {
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+
+.mode-card[aria-checked="true"] {
+  border-color: var(--accent-line);
+  background: rgba(200, 255, 77, 0.08);
+}
+
+.mode-card[aria-checked="true"] .mode-name {
+  color: var(--accent);
+}
+
+.mode-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

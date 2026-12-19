@@ -438,6 +438,12 @@
       startTask();
     }
   });
+  // Forward observed keys so the double-Esc kill switch and the input arbiter
+  // also see input while the island (not the global shortcut) has focus.
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    window.opendive.key?.(e.key);
+  });
   stopBtn.addEventListener("click", () => {
     stopBtn.disabled = true;
     window.opendive.stop();
@@ -629,6 +635,14 @@
         break;
       case "appearance":
         if (typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
+        break;
+      case "control-mode":
+        if (ev.label) showToast(`Control mode: ${ev.label}`);
+        if (!running) {
+          const label = ev.label || ev.mode || "";
+          statusEl.textContent = label ? `Mode: ${label}` : statusEl.textContent;
+          statusEl.title = statusEl.textContent;
+        }
         break;
       case "stage":
         metaEl.textContent = String(ev.stage || "").replace("portal:", "");

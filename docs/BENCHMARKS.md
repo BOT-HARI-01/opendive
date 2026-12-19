@@ -1,6 +1,6 @@
 # Benchmarks and measurements
 
-This page records only reproducible local measurements and explains how to measure the rest yourself. It does not contain provider latency claims, task success rates, or token-cost estimates. Numbers from other machines or other runs will differ.
+This page records reproducible local measurements, published provider comparisons, and real-app test runs. Numbers from other machines or other runs will differ. Each section states its hardware, runtime, sample count, and caveats; read the caveats before quoting a number.
 
 ## Reproduce the local smoke benchmark
 
@@ -142,20 +142,107 @@ Before the non-live speed changes (captureFps 4, settleMs 250, full-resolution J
 
 Both scenarios executed 3 actions and triggered 1 AT-SPI review loader call. The after run used `captureFps=10`, `settleMs=80`, adaptive settle, prefetched coordinate review, early completion via `finish_on_success`, and batched multi-action turns. The batched scenario sends all three safe actions in one turn, so its single scripted model call replaces the four calls of the sequential run.
 
+## Local model runtime benchmarks (LFM3-Omni-2B via llama.cpp)
+
+These runs measure the local live model and runtime prepared for the opt-in `local` live provider. Hardware: Lenovo 82S9 (IdeaPad Gaming), Intel i5-12450H (8 cores / 12 threads), 15 GB RAM, NVIDIA RTX 3050 Laptop 4 GB (driver 595.112.07, compute capability 8.6). Power profile `performance`, battery (AC offline), fan speed not forced because the controls are root-only.
+
+Runtime and files:
+
+- llama.cpp b13418, CUDA libraries from `/usr/local/lib/ollama/cuda_v12`.
+- `LFM3-Omni-2B-requant-Q4_0.gguf` (1,049,623,488 bytes) plus `mmproj-requant-Q4_0.gguf` (270,584,832 bytes), locally requantized with `llama-quantize --allow-requantize`. The official Q4_0 download was incomplete (66/126 chunks), so the requant was used for the GPU and comparison runs.
+- Originals: `LFM3-Omni-2B-Q4_K_M.gguf` (1,099,630,080 bytes) plus `mmproj-LFM3-Omni-2B-Q4_K_M.gguf` (291,586,720 bytes).
+- Qwen3-VL 2B model files were not present under the checked model directories, so no Qwen3-VL 2B benchmark was run. It is not claimed as installed.
+
+Harness: one `llama-server` with `--reasoning off --temp 0 -c 4096`, one uncounted warmup per path, three measured runs per path, median reported, unique nonces to defeat prefix caches. Voice is a 5.12 s 24 kHz WAV over `/v1/realtime` measured from end of upload to first text, first audio, and `response.done`. TTS is a roughly 5 s sentence from `/v1/audio/speech`. `img1024` and `imgFull` are chat completions with a 1024x597 downscaled and the original 1852x1080 screenshot. All runs returned the expected answers: "The capital of France is Paris." and "The application shown is YouTube."
+
+| Config | Load ms | Voice ttft | Voice ttfa | Voice done | Voice RTF | TTS ms | TTS RTF | Img1024 ms | ImgFull ms | RSS load/peak MB | VRAM load/peak MB | CPU util |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |
+| CPU default (-t 4 effective) | 1294 | 239 | 513 | 3378 | 1.084 | 5557 | 1.120 | 9196 | 33554 | 2185 / 3146 | 12 / 12 | 349% |
+| Vulkan t8 Q4_K_M | 2565 | 186 | 289 | 1081 | 0.364 | 1227 | 0.267 | 530 | 1448 | 571 / 1286 | 2031 / 2092 | 46% |
+| CUDA t8 Q4_K_M | 1296 | 47 | 112 | 676 | 0.235 | 929 | 0.200 | 427 | 1328 | 721 / 1582 | 2134 / 2190 | 61% |
+| CUDA t12 Q4_0 requant | 2814 | 51 | 110 | 599 | 0.208 | 882 | 0.178 | 418 | 1304 | 720 / 1577 | 2034 / 2088 | 66% |
+| CUDA t12 Q4_0 repeat | 1035 | 50 | 108 | 547 | 0.214 | 862 | 0.177 | 416 | 1310 | 721 / 1579 | 2034 / 2088 | 65% |
+
+Speedups against the rebuilt CPU baseline (suite sum 51,685 ms; a 15x threshold is 3,446 ms):
+
+- Vulkan t8 Q4_K_M: suite sum 4,286 ms, 12.06x overall (voice 3.13x, TTS 4.53x, image1024 17.35x, imageFull 23.17x).
+- CUDA t8 Q4_K_M: suite sum 3,360 ms, 15.38x overall (voice 5.00x, TTS 5.98x, image1024 21.54x, imageFull 25.27x).
+- CUDA t12 Q4_0 requant: suite sum 3,203 ms, 16.14x overall (voice 5.64x, TTS 6.30x, image1024 22.00x, imageFull 25.73x).
+- CUDA t12 Q4_0 repeat: suite sum 3,135 ms, 16.49x overall (voice 6.18x, TTS 6.45x, image1024 22.11x, imageFull 25.61x).
+
+Additional measurements on the CUDA Q4_0 requant configuration:
+
+- `llama-bench`: pp512 3875.8 t/s, tg128 106.8 t/s.
+- `llama-tts`: 62 audio frames (4.96 s audio) in 0.89 s generation, about 70 frames/s or 5.36x realtime.
+- Roofline: 1.041 GB model, 128-bit GDDR6 at 12 Gbps (192 GB/s theoretical) gives about 184 model passes/s at best. A 15x per-path speedup on voice done and TTS is at or beyond that memory-bandwidth limit on this GPU (for example 32 voice frames read at least 173.5 ms plus prefill before any vocoder or attention time). The 4-workload aggregate crosses 15x because the image paths are 22x to 26x, not because voice or TTS reached 15x.
+- Thermals sampled every 2 s: CPU baseline max system sensor 76.0 C, max GPU 51 C; GPU sweep max system sensor 79.0 C, max GPU 57 C.
+
+Raw files: `/home/botbox/Code/models/bench/bench-*.json`, `server-*.log`, `temps-*.log`, and `README.md` in the bench directory.
+
+## Head-to-head vs Gemini Live on synthetic screens
+
+Date: 2026-12-18, same laptop, `performance` profile on battery. 19 deterministic tasks on 14 synthetic 1920x1080 desktop screenshots: 13 single-target click tasks (settings buttons, menu items, radio options, numbered plan cards, toolbar, confirm dialog, WhatsApp search, video play) and 6 multi-step plan tasks (search the web, open YouTube, draw a rectangle in Excalidraw, scroll down, switch to next tab, zoom in).
+
+Each configuration ran 3 trials per task: 57 measured runs (39 click runs, 18 plan runs) plus one uncounted warmup. Both models received the same shared `act({actions:[...]})` schema with 0 to 1000 full-screen coordinates. Gemini Live used `gemini-4-live`, temperature 0, a fresh WebSocket per task, and a 1500 ms frame ingest wait (800 ms produced stale-frame false failures). Gemini latency is text-send to `toolCall` and excludes the 1500 ms frame wait, so it is optimistic for Gemini. Local latency includes screenshot prefill and generation. Local configurations used the CUDA LFM3 requant server above at temperature 0.
+
+| Configuration | Input | Overall | Click tasks | Plan tasks | Median latency | p95 latency | Median click center error |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gemini Live `gemini-4-live` | 1920x1080 screenshot | 93.0% (53/57) | 100% (39/39) | 77.8% (14/18) | 1236 ms | 1570 ms | 2 px |
+| Local LFM3 full | 1920x1080 screenshot | 73.7% (42/57) | 92.3% (36/39) | 33.3% (6/18) | 1280 ms | 1737 ms | 160.8 px |
+| Local LFM3 1024 | 1024x576 downscaled | 78.9% (45/57) | 100% (39/39) | 33.3% (6/18) | 477 ms | 841 ms | 130.6 px |
+| Local fast lane | command text only | 18/18 parser cases | n/a | n/a | 1.534 us per parse | n/a | exact numeric action |
+
+Per-task failures:
+
+- Gemini Live: `search-solar` 0/3 (omits the focus click or emits a malformed first type action), `draw-rectangle` 2/3 (missing drag end y2). All other 17 tasks 3/3.
+- Local full: `delete` 0/3 (systematically lands about 19 px left of the Delete box), `search-solar` 0/3, `draw-rectangle` 0/3, `next-tab` 0/3, `zoom-in` 0/3. Passes all other click tasks, `open-youtube`, and `scroll-down`.
+- Local 1024: no click failures. Fails the same plan tasks: `search-solar`, `draw-rectangle`, `next-tab`, `zoom-in` (0/3 each). Passes `open-youtube` and `scroll-down`.
+
+Reading the table:
+
+- Local 1024 is about 2.6x faster at the median than Gemini Live and 1.9x faster at p95, and matched Gemini on large synthetic click targets. Its 130 px median center error is still too large for dense real UIs, and it is much worse on multi-step plans.
+- Local full is neither faster nor more accurate overall on this hardware.
+- Gemini Live is the stronger screen-understanding model and the better default for real work.
+
+Fast lane caveat: `lane-bench.json` is an older 18-case run with mean 1.534 us per parse (about 650,000 parses/s). It predates the expanded local lane. Commands listed there as negative controls for the old fast lane, including `open Chrome`, `type hello world`, `scroll left`, and `press ctrl+t`, now parse locally. Treat 18/18 as coverage of that historical case list, not as the current negative-control set; re-run the lane benchmark before citing current coverage counts.
+
+Caveats: synthetic clean UIs with large controls, text commands rather than voice or ASR, and a shared structured tool schema. The earlier flat/lines tool variants probed before the main run gave inconsistent accuracy; the shared schema isolates vision and planning rather than tool-grammar compliance. The local model was locally requantized Q4_0, not the incomplete official Q4_0 download. Thermals during this sweep: max system sensor 81.0 C, max GPU 68 C. Raw files: `compare-summary.txt`, `compare-summary.json`, `compare-gemini.json`, `compare-local-full.json`, `compare-local-1024.json`, `compare-live.mjs`, `lane-bench.mjs`, `lane-bench.json`, `screens.json`, `gen-screens.py` in the bench directory.
+
+## Real Opendive Electron app test
+
+Date: 2026-12-18, same laptop. The real Electron app was driven on GNOME Wayland with real XDG portal capture and input, a temporary config, and typed commands injected through `OPENDIVE_LIVE_TEST_TEXT` about 1200 ms after `[live] ready`. This exercises the live screen loop, tool calls, safety gates, and portal input, but not microphones or ASR. `OPENDIVE_CONFIRM=0` disabled the per-action approval island for unattended runs; the control-bar skip guard, duplicate suppression, parser, done-claim verification, and other gates stayed active. Brave, Firefox, and the Proton VPN window were closed and live history was cleared before each case.
+
+Starting state: OpenCode terminal visible, with the Opendive app icon added to the dock. Success was checked externally: Brave or Firefox process launch for "open brave"; a loaded video page plus an active PulseAudio sink input and Brave title containing "Audio playing" for YouTube. One clean run per case.
+
+| Task | Gemini Live | Local LFM3 (640 px default) | Local LFM3 (1024 px tuned) |
+| --- | --- | --- | --- |
+| open brave | PASS, Brave running, final reply 18.56 s, 6 tool calls (`apps` x1, `act` x5) | FAIL, 4.27 s; clicked its own bar area, two clicks skipped, one duplicate suppressed, then asked the user | FAIL (false success), 1.80 s; clicked 0 0, misread terminal text, claimed complete |
+| open youtube and play a video (clean) | PASS, video audio playing, 38.35 s, 12 tool calls (`apps` x1, `act` x10, `check` x1) | FAIL, 0.58 s; refused with no tool calls | FAIL, 0.71 s; refused with no tool calls |
+| open youtube and play a video (Brave already open) | PASS, video audio playing, 18.87 s, 4 tool calls (`act` x3, `check` x1) | not run | FAIL, 0.80 s; called the open Brave window "Firefox" and refused |
+
+Observed latency and behavior:
+
+- Local model time per step was about 0.39 to 1.10 s. Total model generation was about 3.05 s for the 640 px open-brave failure and 1.09 s for the 1024 px failure, so the local lane is fast per step but did not complete the work.
+- Gemini waits between tool calls were typically 2 to 4 s, while individual tool call to result took about 0.5 to 1.0 s. Brave launched at 12.95 s in the clean open-brave run and at 15.91 s in the clean YouTube run.
+- The local live backend exposes only `act`, without `apps`, `find`, `show_numbers`, or `check`, and without a direct app launch action. The local model neither planned an app launch for an unopened app nor verified its own clicks; at 1024 px it accepted a no-op click at 0 0 as success. Opendive's `press` action also rejects a modifier-only `Super_L` chord.
+- Gemini completed both tasks on the real desktop, including YouTube playback, though it is slower and uses more tool calls. An exploratory run clicked Firefox before recovering; the clean run did not. One exploratory Gemini run emitted malformed line syntax (`click x:18 y:406`), which Opendive rejected.
+
+Takeaway: keep Gemini Live as the default for unattended real desktop work. Local 1024 remains useful for fast simple clicks in the synthetic benchmark, but it failed every real-app task here. Full timelines, failure analysis, recommendations, screenshots, and logs are in `REAL-APP-GEMINI-VS-LOCAL.md` in the bench directory.
+
 ## Unit test suite
 
-`npm test` builds TypeScript, copies renderer assets, and runs nine Node test runner suites:
+`npm test` builds TypeScript, copies renderer assets, and runs seventeen Node test runner suites:
 
 ```bash
 npm test
 ```
 
-Suites cover core parsing and policy, session loop with action batching, early completion and adaptive settle, AT-SPI coordinate review cache, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts including image downscaling and thinking controls, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, and stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, onboarding renderer checks, and release checksum generation and verification.
+Suites cover core parsing and policy, session loop with action batching, early completion and adaptive settle, AT-SPI coordinate review cache, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts including image downscaling and thinking controls, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions expanded shortcut/workflow parsing, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, and release checksum generation and verification. Newer suites cover control-mode parsing and the mode matrix, element ref extraction and verification, grid/screen/stream/frame mapping and stale target patches, the double-Esc kill switch and input arbiter, local model inventory and VRAM fit estimates, planner/decider lane routing, system tool validation, risk, confirmation, mode gating and workflow orchestration, and the local live lane.
 
-Measured in this workspace on 2026-12-17 with `npm test`:
+Measured in this workspace on 2026-12-19 with `npm test`:
 
-- `tests 138`, `pass 138`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 4690.365663
+- `tests 172`, `pass 172`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 5457.693681
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.
@@ -206,7 +293,7 @@ Keep the task, display resolution, model ID, provider, and network path identica
 
 ## What is not measured here
 
-- No provider latency or cost figures are claimed in this document.
-- No end-to-end task success benchmark is included.
+- Provider numbers above cover only the configurations and dates listed. Local latency, synthetic accuracy, and the single-run real-app results are not guarantees for other hardware, models, or tasks.
 - No macOS or Windows benchmark is included; those native paths remain experimental.
+- No token-cost estimate is included.
 - Earlier notes in [CHANGELOG.md](../CHANGELOG.md) and [README.md](../README.md) describe local validation on the development laptop (for example Whisper warm transcription times and Gemini Live handshake checks). Those are historical notes from that machine, not results produced by `scripts/bench-smoke.mjs`.

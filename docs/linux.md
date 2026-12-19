@@ -17,11 +17,12 @@ Check GStreamer and the portals with:
 npm run cli -- doctor
 ```
 
-`doctor` checks Node, the session type, portals, GStreamer `pipewiresrc`, `gdbus`, optional keys, voice, and any saved portal restore token.
+`doctor` checks Node, the session type, portals, GStreamer `pipewiresrc`, `ffmpeg`, `gdbus`, optional keys, voice, the active control mode (and whether it comes from the environment), local model inventory (LFM3-Omni-2B GGUF plus mmproj sizes with a rough 4 GB VRAM fit estimate, and a warning when Qwen3-VL 2B files are absent), and any saved portal restore token.
 
 Optional components:
 
 - **Local speech-to-text:** whisper.cpp `whisper-server` and a `ggml-tiny.en.bin` or `ggml-base.en.bin` model (see below).
+- **Local live provider (experimental):** a loopback llama.cpp-compatible server (for example `llama-server` on `127.0.0.1:8094`) with LFM3-Omni-2B GGUF and mmproj files under a discovered model root, or `OPENDIVE_MODELS_DIR`. It is enabled only with `OPENDIVE_LIVE_PROVIDER=local` and `auto` never selects it. Published tests show it is fast per step but fails real desktop tasks; keep Gemini Live as the default. Qwen3-VL 2B files were not present on the validated machine and are not claimed as installed.
 - **Echo cancellation:** `pactl` from `pulseaudio-utils` (or PipeWire's PulseAudio compatibility layer). Opendive loads a transient `module-echo-cancel` source and unloads it when the live session stops. Set `OPENDIVE_LIVE_AEC=0` to disable.
 - **AT-SPI target lookup (`find`, `show_numbers`, and `click @"Control name"`):** Python 3 with PyGObject and the AT-SPI 2.0 typelib. On Ubuntu 24.04 this is usually `python3-gi` and `gir1.2-atspi-2.0`. For active-window detection through X11 root properties, install `python3-xlib` as well. Verify with:
 
@@ -43,9 +44,13 @@ On the first launch, Opendive opens a separate onboarding window before the main
 1. **Choose a provider:** one-click presets for Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, custom OpenAI-compatible gateway, ChatGPT via Codex CLI, and Skip for now. Existing saved keys can be kept by leaving the key field blank. Codex CLI is detected on `PATH` and its version is shown, but in-app routing through Codex is not implemented in this build; the preset says so and saves nothing.
 2. **Permissions and environment:** checks Python/AT-SPI, GStreamer `pipewiresrc`, `ffmpeg`, local Whisper, tesseract OCR, the GNOME ScreenCast and RemoteDesktop portals, and Chrome accessibility. Required items are marked `fail` when missing on Linux; optional items are warnings. Use **Refresh checks** after installing something, or click **Enable Chrome accessibility** when Chrome is running without accessible controls.
 
-Skipping onboarding enables offline demo mode with no API key. Supported local commands are `label`, `show numbers`, `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches stay disabled by the cursor-only policy. Reopen onboarding any time from Settings with **Open setup guide**; `OPENDIVE_SKIP_ONBOARDING=1` suppresses the automatic first-run window.
+Skipping onboarding enables offline demo mode with no API key. Supported local commands are `label`, `show numbers`, `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches stay rejected by the offline demo policy. Reopen onboarding any time from Settings with **Open setup guide**; `OPENDIVE_SKIP_ONBOARDING=1` suppresses the automatic first-run window.
 
 You can also enable offline demo mode from the environment with `OPENDIVE_OFFLINE_DEMO=1`. Keys saved in onboarding or Settings are encrypted with Electron safeStorage when available and fall back to a mode `0600` file with a warning when safeStorage is unavailable; legacy plaintext `keys.json` files are migrated on read.
+
+## Control modes
+
+Settings includes a Control mode card for the whole-computer gate: `dry-run` (preview only), `guide` (overlay labels only), `background` (background system tools and launches allowed, pointer and keyboard input blocked), and `drive` (full visible control plus tools, default). The mode is enforced locally before any action, launch, or system tool. Override saved Settings with `OPENDIVE_CONTROL_MODE=dry-run|guide|background|drive`; truthy `OPENDIVE_DRY_RUN` forces `dry-run` and takes precedence. While an environment lock is active, the card shows the locked mode and conflicting saves are rejected. `system` tool ops cover files, terminal commands, GNOME settings, windows, apps, clipboard, and workflows; see [providers.md](./providers.md) and [security.md](./security.md) for risk and confirmation details.
 
 ## Chrome accessibility (AT-SPI)
 
@@ -196,8 +201,10 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 | `click @"Control"` fails saying the control vanished or changed | The control was re-verified against a fresh active-window query at dispatch time and no longer exists in the same window. Re-inspect the fresh frame and use `show_numbers` or `find` again; the model never clicks stale cached coordinates. |
 | An unlabelled coordinate click asks for review | With confirmation enabled, raw coordinate clicks are previewed when the task context is risky or the point is not near any accessible control returned by the cached active-window list. Approve to proceed; use `find`/`show_numbers` or `click box` for labelled targets. |
 | Chrome warning in Settings or log | Chrome is running without accessible AT-SPI controls. Click **Enable Chrome accessibility** in Settings, which restarts Chrome and reopens tabs after a confirmation prompt. You can also restart Chrome yourself with `google-chrome --force-renderer-accessibility` or enable Accessibility mode at `chrome://accessibility`. If the message says the AT-SPI helper is unavailable, install `python3-gi` and `gir1.2-atspi-2.0`. Opendive never restarts Chrome without a click. |
-| Global shortcuts do nothing | Wayland compositors can reserve shortcuts. Use the bar controls, the tray menu, or `npm run cli -- stop`. |
-| `open` or background launch is rejected | This is intentional. Live and delegated runs use a cursor-only policy: open apps and URLs visibly with the cursor and keyboard. |
+| Global shortcuts do nothing | Wayland compositors can reserve shortcuts. Use the bar controls, the tray menu, or `npm run cli -- stop`. During an active action batch, Esc is also registered globally for the double-Esc kill switch; press Esc twice within 1 second to stop everything. |
+| `open` or launch is blocked | Live `open`/`act` launches and system `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide` with a preview or refusal. Check the active control mode and any `OPENDIVE_CONTROL_MODE`/`OPENDIVE_DRY_RUN` environment lock. The background delegate, saved workflows, and offline demo still reject launches by design. |
+| An action says dry run, guide, or background blocked it | The local control mode gate refused execution. Switch to `drive` in Settings for visible pointer/keyboard work, or to `background` for background system tools and launches. Unset conflicting `OPENDIVE_CONTROL_MODE` or `OPENDIVE_DRY_RUN` values to unlock the Settings control. |
+| Local live provider does not start or `doctor` warns | Set `OPENDIVE_LIVE_PROVIDER=local`, start a loopback llama.cpp-compatible server at `OPENDIVE_LOCAL_LIVE_URL` (default `http://127.0.0.1:8094/v1`; only HTTP loopback hosts with no credentials are accepted), and keep local Whisper available for transcripts. `doctor` reports missing LFM3-Omni-2B GGUF/mmproj files and VRAM fit, and warns that Qwen3-VL 2B files are absent. The provider is experimental; use Gemini Live for real work. |
 | Offline demo says it supports local commands only | Offline Skip for now mode accepts `label`, `show numbers`, `scroll`, `type`, `press`, `next tab`, `previous tab`, and zoom commands. Add a provider in Settings or reopen onboarding for full tasks. |
 | Settings says safeStorage is unavailable | Electron safeStorage needs an OS keyring or secret service. Without it, keys stay in `~/.config/opendive/keys.json` with mode `0600`; install and unlock a keyring such as GNOME Keyring for encryption at rest. |
 | Onboarding keeps opening on every launch | Complete a provider preset or click Skip for now so `firstRunCompleted` is saved in `settings.json`. For a temporary skip in tests set `OPENDIVE_SKIP_ONBOARDING=1`. Reopen onboarding from Settings with Open setup guide. |
@@ -206,7 +213,7 @@ macOS and Windows packages use `npm run dist:mac` (run on macOS) and `npm run di
 
 ## Privacy note
 
-A shared screen is sent to your configured provider as changed JPEG frames while a live session runs. Close password managers, banking, and private windows before starting, and read [SECURITY.md](../SECURITY.md) and [docs/security.md](./security.md).
+A shared screen is sent to your configured provider as changed JPEG frames while a live session runs, and results from the system tool (file contents, command output, settings values, window and app lists, clipboard text) are sent back to the model as tool output. The opt-in local live provider keeps transcripts and frames on loopback. With a cloud provider, close password managers, banking, and private windows before starting, and read [SECURITY.md](../SECURITY.md) and [docs/security.md](./security.md).
 
 
 ## Installing missing dependencies from the app

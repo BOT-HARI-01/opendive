@@ -2,9 +2,11 @@
 
 Opendive has three provider paths:
 
-1. **Live voice + screen (primary):** Gemini Live (default), OpenAI Realtime, or OpenRouter realtime over one WebSocket. The model receives gated microphone PCM and changed screen frames at up to about 1 frame per second.
+1. **Live voice + screen (primary):** Gemini Live (default), OpenAI Realtime, or OpenRouter realtime over one WebSocket, plus an opt-in local live provider backed by a loopback llama.cpp OpenAI-compatible server. The model receives gated microphone PCM (or local Whisper transcripts for the local provider) and changed screen frames at up to about 1 frame per second. Live sessions also expose a whole-computer `system` tool for files, terminal, settings, windows, apps, clipboard, and workflows.
 2. **Background planner and legacy actor:** a DeepSeek-compatible actor gateway that sends a screenshot and task text and returns one `computer_action` tool call per step. DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and custom OpenAI-compatible endpoints are built in.
 3. **Speech-to-text (when no live provider is active):** local whisper.cpp on loopback, then DeepSeek ASR, then NVIDIA NIM Omni.
+
+Everything local to the app (fast-lane command parsing, workflows, policy, control-mode gates, system tool backend, and the local live server) runs under your user account; no Opendive hosted backend or telemetry is involved.
 
 Values come from the process environment, the repo's gitignored `.env` file, and keys or settings saved in `~/.config/opendive/`. Keys saved from onboarding or Settings are stored in `keys.json` and take precedence over `.env` for that provider. When Electron safeStorage is available, `keys.json` is an encrypted versioned envelope; legacy plaintext files are migrated on read. If safeStorage is unavailable, keys stay in a mode `0600` plaintext file and Settings shows that encryption is unavailable. Environment variables are loaded from `.env` only when not already set in the process environment.
 
@@ -24,13 +26,58 @@ First-run onboarding opens on launch until it is completed (`firstRunCompleted` 
 
 Preset validation rejects empty or malformed API keys (length 4 to 500, no whitespace or control characters), non-`http`/`https` base URLs, base URLs containing credentials, whitespace or control characters in model names, URLs longer than 300 characters, non-loopback Ollama base URLs, and missing keys for non-loopback custom gateways. Saved keys can be kept without re-entering them, and validation errors never echo submitted keys.
 
-Offline demo mode accepts local commands only: `label`, `show numbers` (AT-SPI numbered badges), `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches remain rejected by the cursor-only policy. `OPENDIVE_OFFLINE_DEMO=1` enables offline demo mode from the environment.
+Offline demo mode accepts local commands only: `label`, `show numbers` (AT-SPI numbered badges), `scroll`, `type`, `press`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. App and URL launches remain rejected by the offline demo policy. `OPENDIVE_OFFLINE_DEMO=1` enables offline demo mode from the environment.
+
+## Control modes
+
+Whole-computer control is governed by a deterministic mode gate in `src/core/controlMode.ts` that runs locally before any action, launch, or system tool, independent of model output. The default is `drive`.
+
+| Mode | Pointer and keyboard input | Overlay labels | Launches | System tools (`system`) |
+| --- | --- | --- | --- | --- |
+| `dry-run` | Blocked; returns a preview of what would run | Allowed (labels/passive only) | Blocked with preview | Blocked with preview |
+| `guide` | Blocked | Allowed (point and explain only) | Blocked | Blocked |
+| `background` | Blocked | Allowed | Allowed | Allowed, subject to confirmation |
+| `drive` | Allowed, subject to confirmation and verification | Allowed | Allowed | Allowed, subject to confirmation; workflow `act` steps allowed after approval |
+
+- The Settings panel has a Control mode card with the four modes, descriptions, and an environment-lock note.
+- `settings.json` stores the chosen mode in `controlMode`.
+- `OPENDIVE_CONTROL_MODE=dry-run|guide|background|drive` selects a mode from the environment. `OPENDIVE_DRY_RUN` with a truthy value (`1`, `true`, `yes`, `on`) forces `dry-run` and takes precedence over `OPENDIVE_CONTROL_MODE`.
+- Environment values win over saved Settings. While either environment lock is present, the Settings UI displays the locked mode and the save handler rejects attempts to change it to a conflicting mode (saving the same mode is accepted).
+- Task-level changes to the mode are recorded in live history and broadcast to the bar and Settings panel.
+
+## System tool
+
+Live `system(op, ...)` brings files, terminal, desktop settings, windows, installed apps, clipboard, and mixed workflows into the same session:
+
+| Group | Ops |
+| --- | --- |
+| Files | `read_file`, `write_file`, `list_dir`, `search_files`, `mkdir`, `move_path`, `copy_path`, `delete_path` |
+| Terminal | `run_command` |
+| GNOME settings | `get_setting`, `set_setting` (`gsettings`) |
+| Windows | `list_windows`, `focus_window`, `close_window` (`wmctrl` or `xdotool`) |
+| Apps | `list_apps`, `launch_app` |
+| Clipboard | `clipboard_read`, `clipboard_write` (`wl-copy`/`wl-paste`, `xclip`, `xsel`, `pbcopy`, or PowerShell) |
+| Workflows | `workflow_run` with ordered steps that mix system ops and `{act: [lines]}` visible batches |
+
+Safety and behavior:
+
+- `src/core/systemTools.ts` validates and normalizes every call, classifies risk, enforces the control mode, requests confirmation, and runs workflow steps in order. `src/platform/systemTools.ts` is the real filesystem and process backend.
+- Read ops need no confirmation: `read_file`, `list_dir`, `search_files`, `get_setting`, `list_windows`, `list_apps`, `clipboard_read`.
+- Mutating ops that ask for confirmation: `write_file`, `move_path`, `copy_path`, `run_command`, `set_setting`, `close_window`, and `delete_path`. Commands matching destructive patterns (`rm -rf`, `sudo`, `chmod 777`, `killall`, and the policy destructive-command regex) are labeled dangerous. `mkdir`, `focus_window`, `launch_app`, and `clipboard_write` mutate without a confirmation prompt, but still pass the mode gate.
+- Protected paths such as `/`, `/home`, `/usr`, `/etc`, and the user's home directory cannot be deleted or moved.
+- `workflow_run` asks for confirmation when any step mutates or uses visible input; each `{act: [lines]}` step also requires `drive` mode and its own approval. Nested `workflow_run` is rejected.
+- `run_command` runs `/bin/sh -lc` on Linux and `cmd.exe /d /s /c` on Windows, with a sanitized child environment plus `OPENDIVE_SYSTEM_TOOL=1`, a timeout capped at 120 seconds (default 30 seconds), and a 512 KiB captured output cap. It has the full privileges of your user account.
+- Limits: reads stop at 256 KiB with a truncation note, directory listings return at most 400 entries, file search returns at most 100 results to depth 8 over at most 6000 entries (skipping `.git`, `node_modules`, and `.cache`), and searches match names only.
+- System tools require `background` or `drive`. In `dry-run` and `guide` they return a preview/refusal and execute nothing.
+- `OPENDIVE_CONFIRM=0` (or the equivalent test-only setting) also disables system-tool confirmation prompts; do not use it outside tests.
 
 ## Live provider selection
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENDIVE_LIVE_PROVIDER` | `auto` | `auto`, `gemini`, `openai`, `openrouter`, or `none`. `auto` prefers Gemini, then OpenRouter, then OpenAI, based on which key is present. An explicit provider without its key resolves to `none`. |
+| `OPENDIVE_LIVE_PROVIDER` | `auto` | `auto`, `gemini`, `openai`, `openrouter`, `local`, or `none`. `auto` prefers Gemini, then OpenRouter, then OpenAI, based on which key is present; `auto` never selects `local`. An explicit provider without its key (or a valid local URL for `local`) resolves to `none`. |
+| `OPENDIVE_LOCAL_LIVE_URL` | `http://127.0.0.1:8094/v1` | Loopback-only OpenAI-compatible base URL for the opt-in `local` live provider. Non-loopback, credential-bearing, and non-HTTP URLs are rejected. |
+| `OPENDIVE_LOCAL_LIVE_MODEL` | `lfm3-omni-2b` | Model name sent to the local live server. |
 | `OPENDIVE_ALWAYS_LISTEN` | `1` | Start the live session (or local voice listening) on launch and keep listening between tasks. |
 | `OPENDIVE_LIVE_AEC` | enabled | Set to `0` to disable the Linux PulseAudio/PipeWire echo-cancel source. |
 | `OPENDIVE_LIVE_DEBUG` | `0` | Set to `1` to log raw live WebSocket messages to stderr (debug only; may include screen or transcript content). |
@@ -45,15 +92,19 @@ The Settings panel can also switch the live provider and model. The Settings dro
 | Gemini Live (default) | `GEMINI_API_KEY` (alias `GOOGLE_API_KEY`) | `gemini-4-live` | `OPENDIVE_GEMINI_LIVE_MODEL` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 | OpenAI Realtime | `OPENAI_API_KEY` | `gpt-realtime-2.1` | `OPENDIVE_OPENAI_REALTIME_MODEL` | `wss://api.openai.com/v1/realtime?model=...` |
 | OpenRouter realtime | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | `OPENDIVE_OPENROUTER_LIVE_MODEL` | `wss://openrouter.ai/api/alpha/realtime?model=...` |
+| Local live (opt-in) | none | `lfm3-omni-2b` | `OPENDIVE_LOCAL_LIVE_MODEL` | `OPENDIVE_LOCAL_LIVE_URL` (loopback `http://127.0.0.1:8094/v1` by default) |
 
 Notes:
 
 - Gemini Live expects 16 kHz mono PCM16 audio. OpenAI and OpenRouter expect 24 kHz; Opendive resamples 16 kHz microphone capture before sending.
+- The opt-in local live provider is enabled only with `OPENDIVE_LIVE_PROVIDER=local` (not from `auto` or saved Settings). It expects a loopback llama.cpp-style server exposing `/v1/models` and `/v1/chat/completions`. It skips the WebSocket audio stream and uses local Whisper transcripts from the local lane as its text input. The model replies with a structured `actions` tool call that Opendive translates into normal `act(lines)` calls, so the control-mode gate, confirmation review, stale-frame checks, and done verification all still run. Local frames are downscaled with `OPENDIVE_MODEL_IMAGE_MAX_EDGE` and `OPENDIVE_MODEL_IMAGE_QUALITY` (set the edge to `0` for full resolution). The local backend currently exposes only `act` (no `apps`, `find`, `show_numbers`, `check`, or `system`).
+- Local provider status: the bench harness used llama.cpp b13418 with LFM3-Omni-2B Q4_0 requant plus mmproj. `npm run cli -- doctor` checks model directories (including `OPENDIVE_MODELS_DIR`, `../models`, and `~/Code/models`), reports LFM3 file sizes and a rough 4 GB VRAM fit estimate, and warns when Qwen3-VL 2B files are absent. On the 4 GB laptop GPU it is fast per step and good on simple synthetic clicks at 1024 px, but fails real desktop tasks; see [BENCHMARKS.md](./BENCHMARKS.md). Keep Gemini Live as the default for unattended work.
 - A live session streams only audio around speech (local speech gate) and only frames whose pixels changed meaningfully (downscaled grayscale change check). Idle sessions send a keepalive frame about once a minute.
-- Live tools: `act(lines)`, `apps(query)`, `show_numbers()`, `find(target)`, `check(question?)`, `task(op, text)`, and `say(text)`. `check` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts plus a verdict and accessible-control diff. OpenRouter's tool named `desktop` is treated as `act`.
+- Live tools: `act(lines)`, `system(op, ...)`, `apps(query)`, `show_numbers()`, `find(target)`, `check(question?)`, `task(op, text)`, and `say(text)`. `check` compares the newest frame with the frame before the last action and returns `{changed, sinceActionMs, controls}` facts plus a verdict and accessible-control diff. OpenRouter's tool named `desktop` is treated as `act`.
+- Live launch policy: `act` `open`/`launch`, local fast-lane `open` shortcuts, and `system` `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide`. The background delegate proxy still rejects launch, saved or runnable workflows reject launch lines (`validateWorkflowLines`), and offline demo rejects launches. `LocalLaunchExecutor.launch` uses the shared `spawnLaunch` resolver; Electron pre-gates launch in startTask and the session gate.
 - Approval cards include a compact crop preview of the target and its label. Semantic label checks and dangerous key chords require review, and the done verifier refuses unverified success claims from `say` and `done` until `check` or screen evidence confirms them.
 - Gemini Live supports session resumption handles for reconnects. Repeated tool calls after a reconnect are answered from cache instead of being executed twice.
-- Live sessions require a live key. Without one, the Electron app falls back to local voice + the legacy planner loop if a speech-to-text provider is configured.
+- Live sessions require a live key for cloud providers. The local live provider needs a reachable loopback server instead. Without a configured live provider, the Electron app falls back to local voice + the legacy planner loop if a speech-to-text provider is configured.
 
 ## Speech-to-text
 
@@ -152,7 +203,7 @@ OPENDIVE_API_KEY=your-key
 OPENDIVE_MODEL=your-vision-model
 ```
 
-Replace the model with an installed vision model that supports tool calls. Pair it with local Whisper for voice. Live `find` / `show_numbers` accessibility targeting and the continuous WebSocket live loop require a live provider key.
+Replace the model with an installed vision model that supports tool calls. Pair it with local Whisper for voice. Live `find` / `show_numbers` accessibility targeting and the continuous WebSocket live loop require a configured live provider (a cloud key or the opt-in local loopback provider).
 
 ## Capture, runtime, and testing
 
@@ -170,7 +221,10 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 | `OPENDIVE_MAX_STEPS` | `25` | Maximum legacy planner steps (1 to 100). |
 | `OPENDIVE_SETTLE_MS` | `80` | Legacy action settle delay (0 to 5000 ms). |
 | `OPENDIVE_ADAPTIVE_SETTLE` | `1` | Wait for a fresh, quiet frame after an action instead of sleeping the full settle delay. Set to `0` for the fixed delay. |
-| `OPENDIVE_CONFIRM` | `1` | Set to `0` to disable the confirmation gate. Tests only. |
+| `OPENDIVE_CONTROL_MODE` | saved setting or `drive` | `dry-run`, `guide`, `background`, or `drive`. Environment value overrides saved Settings and locks conflicting UI changes. |
+| `OPENDIVE_DRY_RUN` | `0` | Truthy values (`1`, `true`, `yes`, `on`) force `dry-run` and take precedence over `OPENDIVE_CONTROL_MODE`. |
+| `OPENDIVE_MODELS_DIR` | `../models` and `~/Code/models` checked by default | Extra model root checked by `doctor` for LFM3-Omni-2B files and Qwen3-VL 2B GGUFs. |
+| `OPENDIVE_CONFIRM` | `1` | Set to `0` to disable the confirmation gate for actions and system tools. Tests only. |
 | `OPENDIVE_VIRTUAL` | `0` | Force virtual executor for dry runs. |
 | `OPENDIVE_DEBUG` | `0` | Echo UI events to stderr. |
 | `OPENDIVE_RUNS_DIR` | `runs/` | Output directory for CLI JSONL event logs. |
@@ -189,14 +243,18 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 | File | Purpose |
 | --- | --- |
 | `keys.json` | Keys saved from onboarding or Settings (`geminiApiKey`, `openaiApiKey`, `openrouterApiKey`, `deepseekApiKey`, `compatibleApiKey`, `nvidiaApiKey`), never returned to the renderer. Encrypted with Electron safeStorage when available (envelope `format: "opendive-keys"`, `version: 1`, base64 `ciphertext`); legacy plaintext files are migrated on read; falls back to mode `0600` plaintext with a warning if safeStorage is unavailable. |
-| `settings.json` | Live provider preference, model IDs, always-listen, microphone input, glass level, actor preset values (`actorProvider`, `actorBaseURL`, `actorModel`), `firstRunCompleted`, and `offlineDemo`. |
+| `settings.json` | Live provider preference, model IDs, `controlMode`, always-listen, microphone input, glass level, actor preset values (`actorProvider`, `actorBaseURL`, `actorModel`), `firstRunCompleted`, and `offlineDemo`. |
 | `live-history.json` | Rolling 24-hour / 40-entry session history (user transcripts, agent replies, action summaries). |
+| `workflows.json` | Saved live workflows (`version: 1`, name plus validated live command lines, max 40 lines per workflow, mode `0600`). Launch lines and `done`/`say` lines are rejected when saving and loading. |
 | `portal-session.json` | Single-use GNOME portal restore token, saved only when pointer and keyboard are both granted. |
 | `opendive.pid` | Running Electron PID used by `npm run cli -- stop`. |
 
 ## What each provider receives
 
-- **Live provider:** gated microphone PCM around speech plus changed screen JPEG frames while the live session is active. The configured provider also sees tool calls and results. See [SECURITY.md](../SECURITY.md).
+- **Live provider:** gated microphone PCM around speech plus changed screen JPEG frames while the live session is active. The configured provider also sees tool calls and results, including `system` tool requests and results (which can contain file contents, command output, window titles, app lists, or clipboard text). See [SECURITY.md](../SECURITY.md).
+- **Local live provider (opt-in):** local Whisper transcripts and changed screen JPEG frames go only to the loopback llama.cpp server at `OPENDIVE_LOCAL_LIVE_URL`; tool calls and results stay in the local app. No cloud provider receives them on this path.
+- **Local live provider (opt-in):** local Whisper transcripts and changed screen JPEG frames go only to the loopback llama.cpp server at `OPENDIVE_LOCAL_LIVE_URL`; no cloud provider receives them on this path.
+- **System tool:** files, commands, settings, windows, clipboard, and workflows execute locally under your user account. Results are returned to the active model provider as tool output, so data read by `system` can leave the machine if a cloud live provider is configured.
 - **Legacy actor / background planner:** the task text, recent action history, and a screenshot per step to the DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, or compatible endpoint you configured. The live delegate uses the same shared live frames and executor.
 - **Optional decider:** only when `OPENDIVE_DECIDER` is set to a non-local backend, short classification questions with facts such as control labels, screen-change verdicts, or accessible control names go to the configured structured, TypeSafe, or OpenRouter Jev endpoint. `local` makes no network request.
 - **DeepSeek or NIM ASR:** only a WAV clip of one utterance per transcription request.

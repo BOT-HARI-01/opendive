@@ -12,6 +12,8 @@ import {
   savePortalState,
 } from "./config";
 import { EventLogger } from "./core/logger";
+import { controlModeInfo } from "./core/controlMode";
+import { evaluateLocalModelFit, inspectLocalModels } from "./core/localModel";
 import { minimalChildEnv, scrubSecrets, secretValuesFromEnv } from "./core/scrub";
 import { StaticFrameProvider, syntheticFrame } from "./core/frames";
 import { AgentSession, type FrameProvider } from "./core/session";
@@ -95,6 +97,55 @@ async function cmdDoctor(): Promise<number> {
 
   line(process.versions.node.startsWith("2") ? "OK" : "WARN", "node", `${process.versions.node} (${process.platform}/${process.arch})`);
   line("OK", "session", `type=${process.env.XDG_SESSION_TYPE || "?"} wayland=${process.env.WAYLAND_DISPLAY || "-"} x11=${process.env.DISPLAY || "-"} desktop=${process.env.XDG_CURRENT_DESKTOP || "?"}`);
+  const envForcesMode =
+    Boolean((process.env.OPENDIVE_CONTROL_MODE || "").trim()) ||
+    ["1", "true", "yes", "on"].includes(String(process.env.OPENDIVE_DRY_RUN ?? "").trim().toLowerCase());
+  const modeInfo = controlModeInfo(cfg.controlMode);
+  line(
+    "OK",
+    "control mode",
+    `${modeInfo.id}${envForcesMode ? " (from environment)" : ""} - ${modeInfo.description}`,
+  );
+
+  const localModels = inspectLocalModels();
+  const nvidiaSmi = which("nvidia-smi");
+  let totalVramMb = 0;
+  if (nvidiaSmi) {
+    const gpu = await runCmd(nvidiaSmi, ["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    const first = Number.parseFloat(String(gpu.out || "").split("\n")[0]);
+    if (gpu.ok && Number.isFinite(first) && first > 0) totalVramMb = Math.round(first);
+  }
+  if (localModels.available) {
+    const available = localModels.available;
+    const modelMb = Math.round(available.model.bytes / (1024 * 1024));
+    const mmprojMb = Math.round(available.mmproj.bytes / (1024 * 1024));
+    const fit = evaluateLocalModelFit({
+      modelBytes: available.model.bytes,
+      mmprojBytes: available.mmproj.bytes,
+      totalVramMb,
+    });
+    line(
+      "OK",
+      "local live models",
+      `${available.label}: model ${modelMb} MB (${available.model.bytes} bytes), mmproj ${mmprojMb} MB (${available.mmproj.bytes} bytes); ` +
+        `estimated ${Math.round(fit.estimatedTotalMb)} MB at 4k context (weights ${Math.round(fit.weightsMb)} + KV ${Math.round(fit.kvCacheMb)} + overhead ${Math.round(fit.overheadMb)})` +
+        (totalVramMb > 0
+          ? ` on ${totalVramMb} MB VRAM (${fit.fits ? `fits, ${Math.round(fit.headroomMb)} MB headroom` : `exceeds by ${Math.round(-fit.headroomMb)} MB`})`
+          : " (nvidia-smi VRAM unavailable)") +
+        " - opt-in via OPENDIVE_LIVE_PROVIDER=local",
+    );
+  } else {
+    line("WARN", "local live models", "no complete LFM3-Omni-2B GGUF + mmproj pair found; opt-in local live provider unavailable");
+  }
+  if (localModels.qwen3Vl2bFiles.length) {
+    line(
+      "OK",
+      "qwen3-vl-2b",
+      `${localModels.qwen3Vl2bFiles.length} GGUF file(s) found: ${localModels.qwen3Vl2bFiles.map((f) => `${path.basename(f.path)} (${f.bytes} bytes)`).join(", ")}`,
+    );
+  } else {
+    line("WARN", "qwen3-vl-2b", "not installed under checked model directories; local Qwen3-VL 2B verification unavailable");
+  }
   line(
     cfg.actorConfigured ? "OK" : "WARN",
     "actor",

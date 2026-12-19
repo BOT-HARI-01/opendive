@@ -186,6 +186,27 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
       if (!target) return null;
       return { kind: "action", action: { type: "launch", target }, raw };
     }
+    case "annotate":
+    case "label": {
+      const coords = /^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)\s+([\s\S]+)$/.exec(rest);
+      let x = 500;
+      let y = 400;
+      let text = unquote(rest);
+      if (coords) {
+        const nx = Math.round(Number(coords[1]));
+        const ny = Math.round(Number(coords[2]));
+        if (!inGrid(nx, ny)) return null;
+        x = nx;
+        y = ny;
+        text = unquote(coords[3]);
+      }
+      if (!text) return null;
+      return {
+        kind: "action",
+        action: { type: "annotate", text: text.slice(0, 200), x, y, color: "#c8ff4d" },
+        raw,
+      };
+    }
     case "wait":
     case "sleep": {
       const v = nums(rest.split(/[\s,]+/).filter(Boolean), 1);

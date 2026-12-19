@@ -7,7 +7,7 @@
 
 **Opendive is an open-source Skydive alternative: a real-time voice and screen computer-use agent for the desktop.** It is built with TypeScript, Node.js, and Electron. GNOME Wayland on Ubuntu 24.04 is the validated backend; macOS and Windows builds are experimental.
 
-Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor. First-run onboarding picks a provider, checks permissions and Chrome accessibility, and offers an offline local-command demo with no key. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, and session history.
+Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor plus direct system tools for files, terminals, settings, windows, apps, and clipboard. First-run onboarding picks a provider, checks permissions and Chrome accessibility, and offers an offline local-command demo with no key. Control modes let you choose dry-run previews, guide-only pointing, background tool work, or full drive control. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, control mode, and session history.
 
 - Publisher: `BOT-HARI-01` | Version: `0.3.3` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
@@ -111,14 +111,15 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 | OpenAI Realtime | Real-time voice + screen | `OPENAI_API_KEY` | `gpt-realtime-2.1` | 24 kHz resampled audio, OpenAI-style realtime event loop |
 | OpenRouter realtime | Real-time voice + screen | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | OpenAI-style event loop at OpenRouter's realtime endpoint |
 | Local Whisper | Speech-to-text | none | `whisper-server` on loopback | Preferred when installed; offline |
+| Local live (opt-in) | Local voice transcripts + screen | none | `lfm3-omni-2b` on loopback llama.cpp | Env-only opt-in (`OPENDIVE_LIVE_PROVIDER=local`); never selected by `auto`; experimental, fails real desktop tasks in published tests |
 | DeepSeek | Legacy actor, background planner, fallback ASR | `DEEPSEEK_API_KEY` | `deepseek-flash` actor, `deepseek-asr` ASR | Optional; also used for `task` delegate |
 | NVIDIA NIM | Legacy actor and fallback ASR | `NVIDIA_API_KEY` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Optional; no longer used by the live path |
 | OpenRouter chat (legacy actor) | Legacy actor, background planner | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` | `deepseek/deepseek-chat` | `OPENDIVE_PROVIDER=openrouter`, chat-completions planner only |
 | Custom OpenAI-compatible / Ollama | Legacy planner actor | `OPENDIVE_API_KEY` (optional for local Ollama) | `qwen2.5vl:7b` for Ollama or `gpt-4o-mini` for compatible | `OPENDIVE_PROVIDER=ollama` or `compatible` with `OPENDIVE_BASE_URL` and `OPENDIVE_MODEL`; needs image input and tool calls |
 
-`OPENDIVE_LIVE_PROVIDER=auto|gemini|openai|openrouter|none` controls live selection. `auto` prefers Gemini, then OpenRouter, then OpenAI when a key exists. With no live key, Opendive falls back to local Whisper speech-to-text (or DeepSeek/NIM ASR) plus the legacy step planner.
+`OPENDIVE_LIVE_PROVIDER=auto|gemini|openai|openrouter|local|none` controls live selection. `auto` prefers Gemini, then OpenRouter, then OpenAI when a key exists, and never selects `local`. The `local` live provider is opt-in only through the environment, requires a loopback llama.cpp-compatible server at `OPENDIVE_LOCAL_LIVE_URL` (default `http://127.0.0.1:8094/v1`), and is not restored from saved Settings. With no live provider, Opendive falls back to local Whisper speech-to-text (or DeepSeek/NIM ASR) plus the legacy step planner.
 
-Onboarding and Settings provide one-click presets for Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, and a custom OpenAI-compatible gateway. Preset validation checks keys, base URLs, and model names before saving; OpenRouter configures the live provider and planner together, Ollama is restricted to loopback URLs, and non-loopback custom gateways require a key. **ChatGPT via Codex CLI** is detected honestly: Opendive checks for `codex` on `PATH` and shows its version, but in-app routing through Codex is not implemented in this build and the preset saves nothing. Skipping onboarding enables offline demo mode with local commands only (`label`, `show numbers`, `scroll`, `type`, `press`, next or previous tab, and zoom); app and URL launches stay disabled by the cursor-only policy.
+Onboarding and Settings provide one-click presets for Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, and a custom OpenAI-compatible gateway. Preset validation checks keys, base URLs, and model names before saving; OpenRouter configures the live provider and planner together, Ollama is restricted to loopback URLs, and non-loopback custom gateways require a key. **ChatGPT via Codex CLI** is detected honestly: Opendive checks for `codex` on `PATH` and shows its version, but in-app routing through Codex is not implemented in this build and the preset saves nothing. Skipping onboarding enables offline demo mode with local commands only (`label`, `show numbers`, `scroll`, `type`, `press`, next or previous tab, and zoom); offline demo rejects app and URL launches. Live and system-tool launches are governed separately by the control mode gate described below.
 
 Full environment reference: [docs/providers.md](./docs/providers.md).
 
@@ -126,7 +127,8 @@ Full environment reference: [docs/providers.md](./docs/providers.md).
 
 Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) before pointing Opendive at a sensitive desktop.
 
-- **Live provider:** while a live session is active, the provider you selected receives microphone audio around speech and changed screen JPEG frames at native resolution, capped at about 1 frame per second. The local speech gate drops silence and steady background audio; on Linux, echo cancellation subtracts speaker output from the microphone before streaming.
+- **Live provider:** while a live session is active, the provider you selected receives microphone audio around speech and changed screen JPEG frames at native resolution, capped at about 1 frame per second. The local speech gate drops silence and steady background audio; on Linux, echo cancellation subtracts speaker output from the microphone before streaming. OpenRouter is also supported alongside Gemini and OpenAI.
+- **Local live provider (opt-in):** with `OPENDIVE_LIVE_PROVIDER=local`, local Whisper transcripts and changed screen frames go only to the loopback llama.cpp server you start on this machine. Nothing leaves the computer through a live provider; local tool calls still follow the same mode, confirmation, and verification gates.
 - **Legacy planner and background delegate:** the configured DeepSeek, NVIDIA NIM, or custom OpenAI-compatible endpoint receives task text, recent action history, and a screenshot per step. Live `task` delegation uses the same shared live frames and executor.
 - **Speech-to-text:** local Whisper stays on the machine. If it is unavailable, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
 - **Local files:** keys, settings, session history, and the portal token live in `~/.config/opendive/` with owner-only permissions. Keys saved from onboarding or Settings are encrypted with Electron safeStorage when available; legacy plaintext `keys.json` files are migrated on read, and when safeStorage is unavailable keys fall back to a mode `0600` plaintext file with a warning in logs and Settings. Keys are never returned to renderers or logged.
@@ -136,32 +138,36 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 
 ## Safety and controls
 
-- **Confirmation gate:** a deterministic local policy runs outside the model. Consequential actions (send, submit, delete, pay, publish, message, share, upload, approve, and similar, plus destructive typed shell commands and closing shortcuts in risky or close tasks) pause in the island with Approve and Deny controls and an action summary. The gate applies to live `act` batches, the background delegate, and the legacy planner. Three denials stop a legacy task. The rules are regex heuristics, not a semantic classifier.
-- **Stop controls:** use the island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop` (`opendive stop` via `SIGUSR1`), or the tray menu's Stop session. Pending confirmation requests resolve as denied on stop, and held pointer buttons or modifiers are released in `finally` blocks. Pressing Esc twice to hide the bar is not implemented.
+- **Confirmation gate:** a deterministic local policy runs outside the model. Consequential actions (send, submit, delete, pay, publish, message, share, upload, approve, and similar, plus destructive typed shell commands and closing shortcuts in risky or close tasks) pause in the island with Approve and Deny controls and an action summary. The gate applies to live `act` batches, the background delegate, the legacy planner, and system tool operations. Three denials stop a legacy task. The rules are regex heuristics, not a semantic classifier.
+- **Control modes:** choose `dry-run` (preview and explain only, nothing executes), `guide` (overlay labels only), `background` (files, terminal, settings, windows, apps, clipboard, and launches allowed; pointer and keyboard input blocked), or `drive` (full visible control plus tools, with confirmations). The default is `drive`. The mode is enforced locally in `src/core/controlMode.ts` before any action, launch, or system tool runs. Settings has a control-mode card; `OPENDIVE_CONTROL_MODE` and truthy `OPENDIVE_DRY_RUN` override saved settings and lock conflicting UI changes.
+- **Whole-computer system tool:** live `system(op, ...)` covers files (`read_file`, `write_file`, `list_dir`, `search_files`, `mkdir`, `move_path`, `copy_path`, `delete_path`), terminal (`run_command`), settings (`get_setting`, `set_setting`), windows (`list_windows`, `focus_window`, `close_window`), apps (`list_apps`, `launch_app`), clipboard (`clipboard_read`, `clipboard_write`), and `workflow_run` sequences mixing those ops with visible `{act:[lines]}` steps. Reads need no confirmation; writes, moves, copies, commands, settings changes, and window closes ask for approval, and delete is treated as dangerous. Protected system and home paths cannot be deleted or moved. System tools run only in `background` and `drive`; workflow `act` steps also require `drive` and ask for approval. `run_command` uses `/bin/sh -lc` (or `cmd.exe` on Windows) with a sanitized environment, a timeout capped at 120 seconds, and a 512 KiB output buffer. See [docs/security.md](./docs/security.md).
+- **Stop controls:** use the island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop` (`opendive stop` via `SIGUSR1`), or the tray menu's Stop session. Press Esc twice within 1 second to stop everything: the first press arms and shows a bar notice, the second stops active work, and any non-Esc key clears the armed state. The global Esc shortcut is registered only while an action batch is running, duplicate presses within 80 ms are coalesced, and `InputArbiter` interrupts active batches on user keys, scroll, clicks, or pointer-burst movement. Pending confirmation requests resolve as denied on stop, and held pointer buttons or modifiers are released in `finally` blocks.
 - **Voice controls:** `Ctrl+Shift+M` pauses or resumes listening (pausing ends the live session and stops the mic stream). `Ctrl+Shift+Space` focuses the island.
-- **Cursor-only policy:** live and delegated runs never open apps or URLs in the background. `launch` actions are rejected and the model must click the dock, launcher, or browser address bar and act visibly through the cursor and keyboard. Clicks on the Opendive bar itself are rejected.
+- **Launch policy:** live `act` `open`/`launch` lines, live local `open` shortcuts, and system `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide`. The background delegate proxy still rejects launch, saved or runnable workflows reject launch lines (`validateWorkflowLines`), and offline demo rejects launches. Install choices resolve from installed `.desktop` entries and URLs through `gtk-launch` or `xdg-open` with argument arrays and no shell. Clicks on the Opendive bar itself are rejected.
 - **Action verification:** changed-pixel comparison rejects stale targets whose region changed since the frame the model saw, skips a third identical batch on an unchanged screen, waits for the screen to settle after actions, and returns a fresh frame with each tool result. The live `check(question?)` tool compares the newest frame with the frame before the last action and returns facts (changed pixels, elapsed time, accessible-control changes, and visible controls). A done verifier refuses unverified success claims until `check` or screen evidence confirms them.
 - **Approval preview and semantic risk:** confirmation cards show a compact crop of the latest frame around the target point or box with a highlight and control label. Deterministic policy now inspects accessible control labels, action targets, and OCR labels when the point is not on a known accessible control, plus always-dangerous key chords. An optional typed decider handles ambiguous labelled clicks after typing and non-simple `check` questions without touching the audio hot path.
 - **Portal consent:** screen capture and input require the GNOME portal grant. Restore tokens are saved only for pointer and keyboard grants with mode `0600`.
 - **Onboarding and offline demo:** first-run onboarding stores `firstRunCompleted`, validates provider presets, checks Python/AT-SPI, GStreamer, ffmpeg, Whisper, tesseract, portals, and Chrome accessibility, and can be reopened from Settings. Skip for now enables an offline demo that runs local commands (`label`, `show numbers`, `scroll`, `type`, `press`, tabs, zoom) with no key and keeps launches blocked.
-- **Same-user boundary:** Opendive runs with your user privileges; policy is enforced in-process, not by an OS sandbox.
+- **Same-user boundary:** Opendive runs with your user privileges; policy is enforced in-process, not by an OS sandbox. The system tool can read and write files and run commands with those same privileges, subject to the mode and confirmation gates.
 
 ## Features
 
 - **First-run onboarding and one-click providers:** a separate glass setup window for provider, permissions, Chrome accessibility, and offline Skip for now. Presets cover Gemini Live, OpenAI Realtime, OpenRouter, Ollama on localhost, and a custom OpenAI-compatible gateway; Codex CLI is detected but in-app routing is explicitly unavailable. Reopen from Settings any time.
-- **Continuous live voice and screen** with Gemini Live (default), OpenAI Realtime, or OpenRouter realtime, including barge-in, server VAD, transcripts, tool-call cancellation, and reconnect handling.
-- **AT-SPI accessibility targeting on Linux:** `find(target)` looks up a named control through the accessibility tree, `show_numbers()` draws numbered badges on clickable controls and returns their click boxes, and `click @"Control name"` resolves a target through a fresh lookup at dispatch time. A small optional Python helper (`native/linux/atspi_find.py`) filters secret-like control names; apps without accessibility fall back to visual frames.
+- **Continuous live voice and screen** with Gemini Live (default), OpenAI Realtime, or OpenRouter realtime, including barge-in, server VAD, transcripts, tool-call cancellation, and reconnect handling. An env-only local live provider can use local Whisper transcripts against a loopback llama.cpp server.
+- **Whole-computer control:** live `system(op, ...)` tools cover files, terminal commands, GNOME settings, windows, installed apps and launches, and clipboard, plus `workflow_run` sequences that can mix background ops with visible `act` batches. Four control modes (`dry-run`, `guide`, `background`, `drive`) are enforced locally by a deterministic mode gate, with a Settings card and environment lock.
+- **Local fast lane, numbered picks, and workflows:** safe local voice and typed commands (scroll, clicks, typing, labels, press, open/launch, waits, tab and zoom shortcuts, numbered controls) parse in microseconds before any model call, and named workflows can be saved, listed, run, and deleted locally. Saved workflows reject launch lines and every action still passes the mode, confirmation, stale-frame, and kill-switch gates.
+- **AT-SPI accessibility targeting on Linux:** `find(target)` looks up a named control through the accessibility tree, `show_numbers()` draws numbered badges on clickable controls and returns their click boxes with window/control tokens, and `click @"Control name"` resolves a target through a fresh lookup at dispatch time with optional pinned tokens. A small optional Python helper (`native/linux/atspi_find.py`) filters secret-like control names; apps without accessibility fall back to visual frames.
 - **Exact native-resolution capture** through combined XDG ScreenCast v5 and RemoteDesktop v2 portals with GStreamer `pipewiresrc`. Validated at 1920x1080 logical desktop size.
-- **Pixel-aware frame streaming:** grayscale thumbnails detect real screen changes and ignore cursor-sized noise. Uploads are paced at up to the provider limit (about 1 fps while active, slower when idle) with an idle keepalive.
+- **Pixel-aware frame streaming:** grayscale thumbnails detect real screen changes and ignore cursor-sized noise. Uploads are paced with a change-gated frame loop at up to the provider limit (about 1 fps while active, slower when idle) with an idle keepalive.
 - **Echo cancellation and audio gate:** on Linux, a transient PulseAudio/PipeWire `module-echo-cancel` source pairs the default microphone and speaker; a local `LiveAudioGate` forwards only audio around speech.
 - **Local Whisper speech-to-text** through a loopback `whisper-server` with speculative early transcription during the trailing silence pause (discarded if speech resumes), DeepSeek ASR and NVIDIA NIM Omni fallbacks, plus ffmpeg 16 kHz capture and adaptive VAD.
 - **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` hands a long multi-step job to the DeepSeek/NIM planner while the conversation stays live. With `OPENDIVE_STREAM_PLANNER` on (default for DeepSeek), it streams command lines and dispatches each line as it arrives, re-plans on external screen changes, verifies done claims, and falls back to the step loop if the stream fails before any action. The delegate owns the acting turn and receives a note when it finishes.
-- **Visible control:** a lime beacon cursor with glide, click ripples, labels, and numbered AT-SPI badges; clicks on the bar are blocked; the cursor-only policy prevents hidden background launches.
-- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, microphone source, glass level, today's session log, and a rolling 24-hour local history file.
-- **Security and release integrity:** safeStorage-encrypted keys with plaintext 0600 fallback, log and error scrubbing, sanitized child environments, cursor-only policy, and tag releases with `SHA256SUMS`, keyless Sigstore bundles, GitHub build provenance attestations, and optional free SignPath Foundation Windows signing.
+- **Visible control and emergency stop:** a lime beacon cursor with glide, click ripples, labels, and numbered AT-SPI badges; clicks on the bar are blocked; double-Esc within 1 s stops active work, and user input interrupts active batches. Launches and visible input follow the active control mode.
+- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, control-mode card with env-lock display, microphone source, glass level, today's session log, and a rolling 24-hour local history.
+- **Security and release integrity:** safeStorage-encrypted keys with plaintext 0600 fallback, log and error scrubbing, sanitized child environments, disabled-state command gating, control modes, confirmation-gated system tools, and tag releases with `SHA256SUMS`, keyless Sigstore bundles, GitHub build provenance attestations, and optional free SignPath Foundation Windows signing.
 - **In-app updates in packaged builds:** check GitHub Releases from Settings, download in place, and install on restart while keeping keys, preferences, and history. Source runs report updates as unsupported.
-- **Benchmark harness and measured results:** fixed 10-task list, raw JSONL microbenchmarks and log parsing via `scripts/bench-live.mjs`, plus [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) with local measured smoke runs and explicit targets.
-- **CLI and dry runs:** `doctor`, `run` with `--virtual` or `--model mock`, `portal-capture`, `transcribe`, `listen`, and `stop`; scrubbed JSONL event logs under `runs/`.
+- **Benchmark harness and measured results:** reproducible local smoke and lane scripts, published LFM3-Omni-2B llama.cpp runtime benchmarks across CPU/Vulkan/CUDA, synthetic head-to-head vs Gemini Live, and a real Electron app test in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
+- **CLI and dry runs:** `doctor` (including control mode and local model inventory with VRAM fit estimate), `run` with `--virtual` or `--model mock`, `portal-capture`, `transcribe`, `listen`, and `stop`; scrubbed JSONL event logs under `runs/`.
 - **Cross-platform packaging:** electron-builder targets Linux AppImage/tar.gz, macOS dmg/zip (x64 and arm64), and Windows NSIS x64. Linux GNOME Wayland is validated; macOS and Windows bridges are experimental, with macOS ad-hoc signed or unsigned and Windows optionally signed through SignPath Foundation.
 
 ## How it works
@@ -169,23 +175,24 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 ```text
 +------------------------------ Electron ------------------------------+
 | dynamic island (bar)            overlay (fullscreen, click-through)  |
-| orb, mic, play, stop            lime beacon cursor, badges, marks    |
-| hover: input, status, history   settings: glass panel                |
+| orb, mic, play, stop, mode      lime beacon cursor, badges, marks    |
+| hover: input, status, history   settings: glass panel, control mode  |
 +------------------+------------------------------+-------------------+
                    | IPC                          | IPC
 +------------------v------------------------------v-------------------+
 |                      Live session (src/live.ts)                     |
 |  gated mic PCM -> Gemini Live / OpenAI Realtime / OpenRouter         |
+|  local opt-in -> Whisper transcripts + frames -> llama.cpp loopback  |
 |  changed screen JPEG frames -> model sees screen at about 1 fps      |
-|  tools: act(lines), apps(query), show_numbers(), find(target),       |
-|         check(question?), task(op, text), say(text)                  |
-|  line parser: click, click box, type, press, scroll, drag, wait ...  |
+|  tools: act(lines), system(op), apps(query), show_numbers(),          |
+|         find(target), check(question?), task(op, text), say(text)    |
+|  local fast lane + workflows -> mode/confirmation/verification gates |
 +--------+----------------------------+-------------------------------+
          |                            |
 +--------v--------+          +--------v-------------------------------+
-| Portal capture  |          | PortalExecutor + cursor-only policy    |
-| ScreenCast v5   |          | RemoteDesktop Notify* input, visible   |
-| GStreamer 4 fps |          | cursor glide, confirmation gate        |
+| Portal capture  |          | PortalExecutor + policy + control mode |
+| ScreenCast v5   |          | RemoteDesktop input, visible cursor,   |
+| GStreamer 4 fps |          | confirmation gate, system tools layer  |
 +-----------------+          +----------------------------------------+
 ```
 
@@ -196,7 +203,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 ```text
 click X Y [left|right|middle] [xN]
 click box X1 Y1 X2 Y2
-click @"Control name"
+click @"Control name" [window=<token> control=<token>]
 double @"Control name"
 rightclick @"Control name"
 double X Y
@@ -204,24 +211,27 @@ rightclick X Y
 move X Y
 drag X1 Y1 X2 Y2
 scroll X Y DX DY
-scroll up|down
+scroll up|down|left|right [ticks]
 type "text"
 press KEY+KEY
 open "app name or https://url"
+label "text" | label X Y "text"
 wait MS
 say "text"
 done "summary"
 note "text"
 ```
 
-The parser tolerates bullets, numbering, quotes, casing, and JSON-encoded strings. Invalid lines are rejected with a reason instead of guessed. `click box` aims at the exact center of a target rectangle. `@target` syntax resolves a named control through AT-SPI at dispatch time with a fresh lookup; if no accessible control matches, the model falls back to `show_numbers` or `click box` on the visible frame. In live and delegated runs, `open` and background launch are rejected by the cursor-only policy; open apps and URLs visibly through the interface.
+The parser tolerates bullets, numbering, quotes, casing, and JSON-encoded strings. Invalid lines are rejected with a reason instead of guessed. `click box` aims at the exact center of a target rectangle. `@target` syntax resolves a named control through AT-SPI at dispatch time with a fresh lookup and optional pinned `window`/`control` tokens; if no accessible control matches, the model falls back to `show_numbers` or `click box` on the visible frame. Visible input is mode-gated (`drive` only); `open`/`launch` is allowed in `background` and `drive` and blocked in `dry-run` and `guide`. Saved and runnable workflows reject launch lines. The local fast lane also handles numbered picks (`click number 3`), `open`, typing, clicking, scrolling, press, labels, waits, and workflow save/list/run/delete, with each command still passing the same gates.
 
 ### PC control details
 
 - **Eyes:** combined XDG ScreenCast v5 and RemoteDesktop v2 session (`dbus-next`), GStreamer `pipewiresrc` capture, latest-frame ring buffer.
 - **Hands:** `PortalExecutor` sends absolute pointer motion, buttons, drags, wheel ticks, keysym typing, key chords, and portal launches. Pointer movement is interpolated so the cursor visibly glides before clicking.
 - **Visible cursor:** the full-screen transparent overlay draws a lime orbit-ring beacon with a center dot, crosshair ticks, trail dots, click ripples, and a label while moving. AT-SPI `show_numbers()` adds numbered badges.
-- **Launch resolution:** Linux resolves installed applications from `.desktop` entries and reports running status from `/proc`. Ambiguous names return candidates instead of guessing. The legacy launch helper uses `gtk-launch` for desktop entries and `xdg-open` for URLs; the live path keeps the cursor-only policy.
+- **Launch resolution:** Linux resolves installed applications from `.desktop` entries and reports running status from `/proc`. Ambiguous names return candidates instead of guessing. Launches use `gtk-launch` for desktop entries and `xdg-open` for URLs, passed as argument arrays with no shell. Live `act` `open`/`launch`, live local `open`, and system `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide`; the delegate proxy, saved workflows, and offline demo reject launches.
+- **System tool:** `src/core/systemTools.ts` validates and normalizes requests, classifies risk, checks the control mode, asks for confirmation, and runs ordered workflow steps; `src/platform/systemTools.ts` implements file reads/writes/list/search/copy/move/delete, `/bin/sh -lc` commands with sanitized environments and timeouts, `gsettings`, `wmctrl`/`xdotool`, clipboard helpers, installed-app listing, and `spawnLaunch`. Reads are capped at 256 KiB, directory listings at 400 entries, search at 100 results with depth 8, and command output at 512 KiB. Delete rejects protected paths such as `/`, `/home`, `/usr`, `/etc`, and the user's home directory.
+- **Local live provider (experimental):** `OPENDIVE_LIVE_PROVIDER=local` is env-only, requires a loopback HTTP server (validated as `http` on `127.0.0.1`, `localhost`, or `::1`, no credentials), and uses `/v1/chat/completions`. Local Whisper transcripts drive the loopback model and local voice commands still hit the fast lane first. `doctor` inspects LFM3-Omni-2B GGUF and mmproj files, reports sizes and a rough VRAM fit estimate for a 4 GB GPU, and warns that Qwen3-VL 2B files were not found. Published tests show LFM3 is fast per step but fails real desktop tasks; Gemini remains the default.
 - **macOS and Windows:** experimental Electron `desktopCapturer` plus the JXA and PowerShell helpers in `native/` and the renderer WebAudio microphone path. Live CLI portal runs remain Linux-only.
 
 ### Legacy step loop and CLI
@@ -240,7 +250,7 @@ npm run cli -- stop
 
 `run` flags: `--task "..."` (required), `--virtual` (dry run), `--model mock|auto|deepseek|nim|openrouter|ollama|compatible`, `--provider deepseek|nim|openrouter|ollama|compatible`, `--image path.jpg` (with `--virtual`), `--no-confirm` (tests only), `--no-local`, `--steps N`.
 
-Instant local commands skip the model in the legacy/CLI path: `type hello`, `scroll down 5`, `scroll up 3`, `press ctrl+l`, `label Ship it`, `next tab`, `previous tab`, `zoom in`, `zoom out`, and `reset zoom`. The `open` local command is rejected by the cursor-only policy in the current build. Simple app names resolve from installed desktop entries in the legacy launcher when available.
+Instant local commands skip the model in the legacy/CLI path: `type`, `label`, `click`/`double click`/`right click` at grid coordinates or `@control`, `scroll`, `press` and common chords, `wait`, `open` app or URL, tab/zoom shortcuts, and common editor hotkeys. Simple app names resolve from installed desktop entries through the shared launcher. Electron live launch paths remain subject to the control mode gate.
 
 ### Shortcuts
 
@@ -249,6 +259,7 @@ Instant local commands skip the model in the legacy/CLI path: `type hello`, `scr
 | `Ctrl+Shift+Space` | Focus the island |
 | `Ctrl+Shift+M` | Pause or start voice |
 | `Ctrl+Shift+Escape` | Emergency stop |
+| `Esc` twice within 1 s | Stop everything while an action or live task is active (first `Esc` arms and shows a bar notice) |
 
 ## Configuration
 
@@ -259,10 +270,14 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | none | Google AI Studio key for Gemini Live |
 | `OPENAI_API_KEY` | none | OpenAI key for Realtime |
 | `OPENROUTER_API_KEY` | none | OpenRouter key for realtime |
-| `OPENDIVE_LIVE_PROVIDER` | `auto` | `auto`, `gemini`, `openai`, `openrouter`, `none` |
+| `OPENDIVE_LIVE_PROVIDER` | `auto` | `auto`, `gemini`, `openai`, `openrouter`, `local`, `none`; `auto` never selects `local` |
 | `OPENDIVE_GEMINI_LIVE_MODEL` | `gemini-4-live` | Gemini Live model |
 | `OPENDIVE_OPENAI_REALTIME_MODEL` | `gpt-realtime-2.1` | OpenAI Realtime model |
 | `OPENDIVE_OPENROUTER_LIVE_MODEL` | `google/gemini-3.8-live` | OpenRouter realtime model |
+| `OPENDIVE_LOCAL_LIVE_URL` | `http://127.0.0.1:8094/v1` | Loopback-only HTTP base URL for the opt-in local live provider |
+| `OPENDIVE_LOCAL_LIVE_MODEL` | `lfm3-omni-2b` | Model name sent to the local live server |
+| `OPENDIVE_CONTROL_MODE` | `drive` (or saved setting) | Whole-computer mode: `dry-run`, `guide`, `background`, or `drive`; env value overrides saved Settings and locks conflicting UI changes |
+| `OPENDIVE_DRY_RUN` | `0` | Truthy values (`1`, `true`, `yes`, `on`) force `dry-run` and take precedence over `OPENDIVE_CONTROL_MODE` |
 | `OPENDIVE_ALWAYS_LISTEN` | `1` | Start live session or voice listening on launch |
 | `OPENDIVE_LIVE_AEC` | enabled | Set to `0` to disable Linux echo cancellation |
 | `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper`, `deepseek`, `nim` |
@@ -308,74 +323,73 @@ Files under `~/.config/opendive/`:
 | File | Purpose |
 | --- | --- |
 | `keys.json` | Keys added through onboarding or Settings (safeStorage-encrypted envelope when available, legacy plaintext migrated on read, mode `0600` fallback, write-only to renderer) |
-| `settings.json` | Provider, model IDs, voice, capture preferences, actor preset values, `firstRunCompleted`, and `offlineDemo` (mode `0600`) |
+| `settings.json` | Provider, model IDs, voice, capture preferences, control mode (`controlMode`), actor preset values, `firstRunCompleted`, and `offlineDemo` (mode `0600`) |
 | `live-history.json` | Rolling 24-hour session history (mode `0600`) |
+| `workflows.json` | Saved live workflows (named action lines, mode `0600`); launch lines are rejected when saving and loading |
 | `portal-session.json` | Portal restore token (mode `0600`) |
 | `opendive.pid` | Running Electron PID for `opendive stop` |
 
-## FAQ
+## Benchmarks
 
-**What is Opendive?**
-An open-source Skydive alternative and computer-use agent for the desktop. It hears a spoken or typed request, looks at your screen, and acts with native mouse and keyboard input through the GNOME desktop portal. See the [Skydive alternative comparison](https://bot-hari-01.github.io/opendive/skydive-alternative/).
+Full method, raw files, hardware, and caveats are published in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md). These are measured results on the development laptop (Lenovo 82S9, Intel i5-12450H, 15 GB RAM, NVIDIA RTX 3050 Laptop 4 GB), not guarantees for other machines.
 
-**Is it free?**
-Yes. MIT licensed with source on GitHub. You bring your own model provider key. Local Whisper speech-to-text is optional and free.
+### Local fast path
 
-**Which providers work?**
-Gemini Live is the default (`gemini-4-live`), with OpenAI Realtime (`gpt-realtime-2.1`) and OpenRouter realtime (`google/gemini-3.8-live`). Local whisper.cpp handles speech-to-text when no live key is configured, with DeepSeek ASR and NVIDIA NIM fallbacks. The legacy planner and background delegate also support DeepSeek, NVIDIA NIM, OpenRouter chat, Ollama, and any OpenAI-compatible endpoint through `OPENDIVE_PROVIDER`, `OPENDIVE_BASE_URL`, `OPENDIVE_MODEL`, and `OPENDIVE_API_KEY`. Onboarding and Settings have one-click presets for these. Codex CLI is detected on `PATH` and shown, but in-app routing through Codex is not implemented in this build.
+- Local command parsing and frame-diff checks are sub-millisecond in `scripts/bench-smoke.mjs`: `parseLocalCommand` about 0.00068 ms/call, `parseLiveLine` about 0.00076 ms/call, `parseLiveLines` 7-line batch about 0.0056 ms/call, `diffGray` on a 160x90 thumbnail about 0.023 to 0.027 ms/call, `roiDiff` about 0.00052 ms/call (2026-12-16 smoke run).
+- The local lane (`parseLiveLocalCommand`) handles safe voice and typed commands, numbered picks, and workflows before any model call. The historical 18-case `lane-bench.json` measured a mean 1.534 us per parse; its negative controls predate the expanded lane, so rerun the lane benchmark before citing current coverage counts.
 
-**Can I try Opendive without an API key?**
-Yes. Choose **Skip for now (offline demo)** in onboarding or reopen onboarding from Settings. Offline demo mode runs local commands only: `label`, `show numbers`, `scroll`, `type`, `press`, next or previous tab, and zoom. App and URL launches stay disabled by the cursor-only policy.
+### Local LFM3-Omni-2B runtime (llama.cpp b13418)
 
-**Which platforms are supported?**
-Linux GNOME Wayland on Ubuntu 24.04 is validated. Windows and macOS builds are experimental; the CLI live portal path is Linux-only. Mac and Windows use Electron `desktopCapturer` and native helper scripts. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. Verify any download with `SHA256SUMS`, keyless Sigstore, and build provenance as described in [docs/SIGNING.md](./docs/SIGNING.md).
+Medians of 3 measured runs per path after warmup, model plus mmproj, `--reasoning off --temp 0 -c 4096`. Voice is a 5.12 s realtime question; TTS is a roughly 5 s sentence; image paths are 1024x597 and full 1852x1080 screenshots.
 
-**Are keys encrypted?**
-Keys saved from onboarding or Settings are encrypted at rest with Electron safeStorage when the system provides it. Legacy plaintext `keys.json` files are migrated on read. If safeStorage is unavailable, keys stay in a mode `0600` plaintext file and the app warns in logs and Settings. Keys are never returned to renderers or logged.
+| Config | Voice ttft / ttfa / done ms | Voice RTF | TTS ms / RTF | Img1024 ms | ImgFull ms | Peak VRAM MB | Suite sum and speedup |
+| --- | --- | ---: | --- | ---: | ---: | ---: | --- |
+| CPU default | 239 / 513 / 3378 | 1.084 | 5557 / 1.120 | 9196 | 33554 | 12 | 51,685 ms baseline |
+| Vulkan t8 Q4_K_M | 186 / 289 / 1081 | 0.364 | 1227 / 0.267 | 530 | 1448 | 2092 | 4,286 ms, 12.06x |
+| CUDA t8 Q4_K_M | 47 / 112 / 676 | 0.235 | 929 / 0.200 | 427 | 1328 | 2190 | 3,360 ms, 15.38x |
+| CUDA t12 Q4_0 requant | 51 / 110 / 599 | 0.208 | 882 / 0.178 | 418 | 1304 | 2088 | 3,203 ms, 16.14x |
+| CUDA t12 Q4_0 repeat | 50 / 108 / 547 | 0.214 | 862 / 0.177 | 416 | 1310 | 2088 | 3,135 ms, 16.49x |
 
-**Does it need Python?**
-No for the core app. Optional Linux AT-SPI lookup (`find` and `show_numbers`) uses `python3` with PyGObject and the Atspi typelib when available and falls back to visual frames otherwise.
+The 4-workload aggregate crosses 15x on CUDA because image paths are 21x to 26x faster, while voice and TTS are 5x to 6x and sit at the 4 GB laptop GPU's memory-bandwidth limit. All runs returned the expected answers. Qwen3-VL 2B model files were not installed, so no Qwen result is claimed.
 
-**What data leaves my computer?**
-Only requests to the provider you configure: gated microphone audio and changed screen frames for the live provider, screenshots and task text for the legacy planner or background delegate, one WAV clip for DeepSeek/NIM ASR, and short decider questions with control labels or check facts when you enable `OPENDIVE_DECIDER` beyond `local`. See [SECURITY.md](./SECURITY.md).
+### Synthetic head-to-head vs Gemini Live
 
-**How do I stop it?**
-Use the island Stop button, `Ctrl+Shift+Escape`, `npm run cli -- stop`, or the tray's Stop session. Pressing Esc twice is not implemented. Pausing voice with `Ctrl+Shift+M` ends the live session and stops the mic stream.
+19 deterministic tasks (13 single-target click, 6 multi-step plan) on synthetic 1920x1080 screens, 3 trials each (57 runs per configuration), shared `act({actions:[...]})` schema, text commands.
 
-**Why did `open` fail in live mode?**
-Live and delegated runs follow a cursor-only policy. Background app and URL launches are deliberately rejected; open apps and URLs visibly by clicking the dock, launcher, or browser address bar.
+| Configuration | Overall | Click tasks | Plan tasks | Median latency | p95 latency | Median click center error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gemini Live `gemini-4-live` (1500 ms frame wait excluded from latency) | 93.0% (53/57) | 100% (39/39) | 77.8% (14/18) | 1236 ms | 1570 ms | 2 px |
+| Local LFM3 full 1920x1080, CUDA | 73.7% (42/57) | 92.3% (36/39) | 33.3% (6/18) | 1280 ms | 1737 ms | 160.8 px |
+| Local LFM3 1024x576, CUDA | 78.9% (45/57) | 100% (39/39) | 33.3% (6/18) | 477 ms | 841 ms | 130.6 px |
 
-**How do I reset portal consent?**
-Quit Opendive and delete `~/.config/opendive/portal-session.json`, then run again and turn **Allow Remote Interaction** ON in the GNOME dialog.
+Local at 1024 px is about 2.6x faster at the median and matches hit rate on large synthetic buttons, but its 130 px median center error is too large for dense real interfaces and it fails search, draw, next-tab, and zoom plans. Local at full resolution is neither faster nor more accurate overall. Gemini remains the stronger screen-understanding model.
 
-## Comparison with OpenAI Skydive, Freefall, and Opensky
+### Real Electron app test
 
-This table reflects this repository and public project documentation reviewed on 2026-12-16. The Freefall column was checked against its repository README, LICENSE, docs, and release notes at that date; features of other projects change, so check their upstream docs before relying on a row.
+Real GNOME Wayland desktop, real portal capture and input, typed commands injected through `OPENDIVE_LIVE_TEST_TEXT`, one clean run per case (not statistically robust); `OPENDIVE_CONFIRM=0` for unattended runs, other gates active.
 
-| | Opendive | OpenAI Skydive | Freefall (verified 2026-12-16) | Opensky |
-| --- | --- | --- | --- | --- |
-| License and source | MIT, source on GitHub | Closed, in the ChatGPT desktop app | MIT, source on GitHub (Freefall LICENSE) | MIT, source on GitHub |
-| Platforms | Linux GNOME Wayland validated; macOS and Windows experimental (macOS ad-hoc/unsigned, Windows optional SignPath Foundation signing) | macOS ChatGPT desktop app (public rollout documented December 2026) | macOS 14+; Windows MSI and Linux AppImage in preview, unsigned (Freefall README) | macOS, Windows, Linux downloads; GNOME Wayland from source |
-| Voice and screen live loop | Gemini Live, OpenAI Realtime, OpenRouter | Live screen video and microphone audio in ChatGPT | Streams screen frames and voice, starts acting while you speak, and has live mode preview with OpenAI Realtime, Gemini Live, and Gemini Computer Use (Freefall README) | Gemini Live, OpenRouter, OpenAI Realtime, plus local/offline options |
-| Bring your own model | Gemini, OpenAI, OpenRouter, DeepSeek, NVIDIA NIM, custom OpenAI-compatible base URL | OpenAI models in ChatGPT | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM, OpenAI-compatible servers, and ChatGPT via Codex CLI (Freefall README) | ChatGPT via Codex, Gemini, OpenAI Realtime, OpenRouter, OpenAI-compatible, DeepSeek, Ollama |
-| Local speech-to-text | Optional local whisper.cpp server; DeepSeek/NIM fallback | Not documented as local in reviewed materials | Optional local whisper.cpp server via `--stt whisper-local`, loopback only (Freefall README) | Optional local Whisper |
-| Linux native path | XDG ScreenCast + RemoteDesktop portals, PipeWire/GStreamer; no root or ydotool | Not available on Linux in reviewed materials | Linux AppImage preview for X11 and Wayland via desktop portals, with AT-SPI accessibility reading (Freefall v0.2.3 release notes) | Linux builds target X11 and Hyprland; GNOME Wayland uses portals from source |
-| Accessibility targeting | Linux AT-SPI `find` and `show_numbers` via optional Python helper, with visual fallback | Not documented in reviewed materials | Reads the target app's accessibility tree into numbered elements with a pre-action re-check; live `find` uses accessibility first and a grounding model fallback (Freefall README) | Local active-window control lookup documented with differing behavior |
-| Background delegate planner | Live `task` delegates long jobs to the DeepSeek/NIM planner | Not documented in reviewed materials | Streaming planner runs each command line as it completes; live `task` hands longer work to the regular planner; MCP and brain servers documented (Freefall README) | Not documented in the public README reviewed |
-| Consequential action approval | Deterministic local gate for live, delegate, and legacy paths with Approve/Deny card | Confirmation before messages and permanent deletes per public docs | Safety gate with rules, risk, confirmation, and a typed decision model; asks before sending, deleting, paying, or entering a password (Freefall README) | Review prompts with Allow once or Cancel |
-| Stop controls | Island Stop, `Ctrl+Shift+Escape`, `opendive stop`, tray Stop | Stop control in the app | Esc twice stops everything, touching the mouse or keyboard pauses, and Esc stops speech (Freefall README) | Stop button/tray, Esc to stop, Esc twice to hide bar |
-| Distribution | Tag releases for AppImage/tar.gz, dmg/zip, NSIS with `SHA256SUMS`, keyless Sigstore bundles, and GitHub build provenance; Linux binary unsigned and verified by checksums/signatures; older v0.2.x releases superseded | Included with eligible ChatGPT plans | macOS DMG, Windows MSI preview (unsigned), Linux AppImage preview, one-line installer with SHA-256 check, and source build via `make app` (Freefall README) | GitHub Releases installers and archives |
+| Task | Gemini Live | Local LFM3 640 px | Local LFM3 1024 px |
+| --- | --- | --- | --- |
+| open brave | PASS, 18.56 s, Brave running | FAIL, 4.27 s, clicked own bar and asked user | FAIL (false success), 1.80 s, clicked 0 0 and claimed done |
+| open youtube and play a video (clean) | PASS, 38.35 s, video audio playing | FAIL, 0.58 s, refused with zero tool calls | FAIL, 0.71 s, refused with zero tool calls |
+| open youtube and play a video (Brave already open) | PASS, 18.87 s, video audio playing | not run | FAIL, 0.80 s, misidentified Brave and refused |
+
+Local was much faster per model step (about 0.4 to 1.1 s) but completed none of the real tasks here. Its backend exposes only `act` (no `apps`, `find`, `show_numbers`, or `check`), cannot press a modifier-only `Super_L`, and the 2B model neither planned an app launch for an unopened app nor verified its own clicks. Keep Gemini Live as the default for unattended desktop work; local 1024 remains useful only for fast simple synthetic clicks.
+
+### Unit suite
+
+`npm test` builds TypeScript and runs 17 Node test runner suites: 172 tests passed, 0 failed, duration about 5.46 s (2026-12-19).
 
 ## Documentation
 
 - [docs/linux.md](./docs/linux.md): dependencies, first-run onboarding, GNOME portal setup, running from source, echo cancellation, AT-SPI helper, building the AppImage and tar.gz.
-- [docs/providers.md](./docs/providers.md): every provider, onboarding preset, environment variable, model default, custom endpoint, and local config file.
+- [docs/providers.md](./docs/providers.md): every provider, onboarding preset, control mode, local model notes, system tool summary, environment variable, model default, custom endpoint, and local config file.
 - [docs/SIGNING.md](./docs/SIGNING.md): how to verify `SHA256SUMS`, keyless Sigstore bundles, and GitHub build provenance, plus macOS and Windows signing caveats.
 - [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md): tag release procedure and verification steps.
 - [docs/PINNED_TESTERS.md](./docs/PINNED_TESTERS.md): pinned distro testing issue template for GNOME Wayland testers.
-- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke benchmarks, fixed task list, and how to reproduce them. Local smoke numbers are measured; live provider latency and task success remain unfilled until recorded from a live session log.
+- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke and lane timings, LFM3-Omni-2B llama.cpp runtime benchmarks, synthetic head-to-head vs Gemini Live, real Electron app tests, unit suite counts, and how to reproduce them.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
-- [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, controls, key storage, scrubbing, and reporting.
+- [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, control modes, system tool limits, kill switch, key storage, scrubbing, and reporting.
 - [mobile/README.md](./mobile/README.md) and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md): Android app setup, live session behavior, security, CI, release signing, and measured capture and latency notes.
 - [docs/PLAN.md](./docs/PLAN.md) and [docs/PLAN-v0.3.0.md](./docs/PLAN-v0.3.0.md): architecture notes and v0.3.3 plan.
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [SUPPORT.md](./SUPPORT.md), [CHANGELOG.md](./CHANGELOG.md).
@@ -410,14 +424,14 @@ opendive/
   src/
     types.ts, config.ts, cli.ts
     live.ts                 # Gemini Live, OpenAI Realtime, OpenRouter backends
-    core/                   # liveCommands.ts, frameDiff.ts, session.ts, policy.ts, frames.ts, logger.ts, keyVault.ts, scrub.ts, onboarding.ts
+    core/                   # liveCommands.ts, localLane.ts, workflows.ts, frameDiff.ts, frameMapping.ts, controlMode.ts, elementRef.ts, killSwitch.ts, localModel.ts, plannerSplit.ts, systemTools.ts, session.ts, policy.ts, frames.ts, logger.ts, keyVault.ts, scrub.ts, onboarding.ts
     model/                  # legacy DeepSeek/NIM actor gateway, schema, prompts, mock
-    platform/               # portal.ts, capture.ts, keys.ts, injector.ts, native.ts
+    platform/               # portal.ts, capture.ts, keys.ts, injector.ts, systemTools.ts, native.ts
     voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM), index.ts
     electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings, onboarding)
-  test/                     # core, model, voice, targeting, atspiBridge, liveLocal, phase2, phase3 suites
+  test/                     # core, model, voice, targeting, atspiBridge, liveLocal, localLive, phase2, phase3, phase4, controlMode, elementRef, frameMapping, killSwitch, localModel, plannerSplit, systemTools suites
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
-  scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, release-checksums.mjs
+  scripts/                  # postbuild.mjs, clean.mjs, bench-smoke.mjs, bench-live.mjs, bench-nonlive.mjs, release-checksums.mjs
   site/                     # landing page, Skydive alternative page, download resolver
   docs/                     # linux.md, providers.md, BENCHMARKS.md, demo-script.md, security.md, SIGNING.md, PLAN.md, PLAN-v0.3.0.md
   .github/                  # workflows (ci.yml, mobile.yml, release.yml, pages.yml), CODEOWNERS, issue and PR templates
@@ -427,17 +441,19 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 
 ### Status and known limits
 
-- Strict TypeScript build and 113 unit tests across eight suites cover parsing, frame diff, policy, session loop, model gateway, ASR, VAD, live audio gate, renderer syntax, AT-SPI targeting and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, and release checksum generation and verification.
+- Strict TypeScript build and 172 unit tests across seventeen suites cover parsing, frame diff, grid/frame mapping, control modes, policy, kill switch and input arbitration, session loop, model gateway, ASR, VAD, live audio gate, local live lane and workflows, local model inspection and VRAM fit, lane routing, renderer syntax, AT-SPI targeting, element refs, and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, system tool validation, risk, confirmation, mode gating and workflow orchestration, and release checksum generation and verification.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.3 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
+- Whole-computer control is in active development: the system tool, control modes, double-Esc kill switch, and Settings control-mode card pass build and unit tests. The system tool runs with your user privileges, and its `/bin/sh -lc` command path is not an OS sandbox; mode gates, protected path checks, and confirmation prompts are enforced in-process.
+- The opt-in local live provider (`OPENDIVE_LIVE_PROVIDER=local`) is experimental. On this 4 GB laptop GPU, LFM3-Omni-2B is fast per step and handles simple synthetic clicks at 1024 px, but it failed every real desktop task in the published test. Qwen3-VL 2B model files were not present under the checked directories and are not claimed as installed. Keep Gemini Live as the default for unattended work.
 - The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 16 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
 - macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
 - Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.
-- The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential screens before approving.
+- The confirmation gate and semantic checks can over-block or miss novel risky actions. Review consequential system actions and screens before approving.
 - If Electron safeStorage is unavailable, saved keys fall back to a mode `0600` plaintext file with a warning. Log scrubbing is best-effort pattern and literal replacement.
 - Codex CLI is detected only; in-app routing through Codex is not implemented in this build.
 - Spoken agent replies (TTS) are not implemented yet; `say` and `done` appear as bar text and history.
-- Esc twice to hide the bar is not implemented.
-- No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams.
+- No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams. The local live provider keeps transcripts and frames on loopback.
+- Saved workflows reject launch lines and are limited to 40 action lines; the background delegate still rejects launches.
 - Older `v0.2.x` releases remain published but are superseded by v0.3.3 and do not include the full checksum, Sigstore, and attestation asset set.
 
 ## Contributing and license

@@ -138,6 +138,11 @@
     setTimeout(() => el.remove(), 7000);
   }
 
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    window.opendiveOverlay.key?.(e.key);
+  });
+
   window.opendiveOverlay.onOverlay((ev) => {
     if (!ev || !ev.type) return;
     switch (ev.type) {

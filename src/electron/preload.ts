@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("opendive", {
   installUpdate: () => ipcRenderer.invoke("opendive:update-install"),
   closeSettings: () => ipcRenderer.send("opendive:settings-close"),
   confirmRespond: (id: number, approved: boolean) => ipcRenderer.send("opendive:confirm-response", id, approved),
+  key: (key: string) => ipcRenderer.send("opendive:key", key),
   onEvent: (cb: Listener) => {
     const listener = (_evt: unknown, event: any) => cb(event);
     ipcRenderer.on("opendive:event", listener);
@@ -40,6 +41,7 @@ contextBridge.exposeInMainWorld("opendive", {
 });
 
 contextBridge.exposeInMainWorld("opendiveOverlay", {
+  key: (key: string) => ipcRenderer.send("opendive:key", key),
   onOverlay: (cb: Listener) => {
     const listener = (_evt: unknown, event: any) => cb(event);
     ipcRenderer.on("opendive:overlay", listener);

@@ -1,9 +1,10 @@
 /**
  * Local command lane for live voice sessions.
  *
- * Only a small, safe set of commands runs locally while the realtime model is
- * connected: vertical scroll, tab switching, page zoom, and a clear stop.
- * Open, launch, type, click and arbitrary key chords stay with the model.
+ * Deterministic commands run before the model: scroll, tab switching, page
+ * zoom, open/launch, type, click, press, annotate, wait, numbered picks, and a
+ * clear stop. Every command still passes through the same mode, confirmation,
+ * accessibility-verification, and kill-switch gates as a model action.
  */
 import { parseLocalCommand } from "./policy";
 import { findWorkflow, parseWorkflowCommand, type Workflow } from "./workflows";
@@ -25,6 +26,7 @@ export type LiveLocalCommand =
   | { kind: "scroll"; action: Action; summary: string; phrase: string; signature: string }
   | { kind: "key"; action: Action; summary: string; phrase: string; signature: string }
   | { kind: "click-number"; action: Action; n: number; summary: string; phrase: string; signature: string }
+  | { kind: "action"; action: Action; summary: string; phrase: string; signature: string }
   | { kind: "workflow-run"; workflow: string; lines: string[]; summary: string; phrase: string; signature: string }
   | { kind: "workflow-save"; workflow: string; lines: string[]; summary: string; phrase: string; signature: string }
   | { kind: "workflow-delete"; workflow: string; summary: string; phrase: string; signature: string }
@@ -58,7 +60,6 @@ export function parseNumberedSelection(input: string, numbered: NumberedControl[
   return { n, control };
 }
 
-const ALLOWED_LOCAL_CHORDS = new Set(["ctrl+tab", "ctrl+shift+tab", "ctrl+plus", "ctrl+minus", "ctrl+0"]);
 const STOP_PHRASES = new Set([
   "stop",
   "stop it",
@@ -167,9 +168,10 @@ export function parseLiveLocalCommand(input: string, context: LiveLocalParseCont
   if (!parsed) return null;
   const action = parsed.action;
   if (action.type === "scroll") {
-    // Only vertical scroll at the current pointer; horizontal scroll stays remote.
-    if (!action.dy || action.dx) return null;
-    const normalized: Action = { type: "scroll", dx: 0, dy: Math.round(action.dy) };
+    const dx = Math.round(action.dx ?? 0);
+    const dy = Math.round(action.dy ?? 0);
+    if (!dx && !dy) return null;
+    const normalized: Action = { type: "scroll", dx, dy };
     return {
       kind: "scroll",
       action: normalized,
@@ -180,12 +182,7 @@ export function parseLiveLocalCommand(input: string, context: LiveLocalParseCont
   }
   if (action.type === "key") {
     const keys = (action.keys || []).map((k) => String(k).trim().toLowerCase()).filter(Boolean);
-    const chord = keys.join("+");
-    if (!ALLOWED_LOCAL_CHORDS.has(chord)) return null;
-    // Generic "press KEY" commands remain model-owned; only built-in tab/zoom
-    // phrases run locally.
-    const phrase = stripWrapper(raw).replace(/[.!?,;:]+$/g, "").trim();
-    if (/^press\b/i.test(phrase)) return null;
+    if (!keys.length) return null;
     const normalized: Action = { type: "key", keys };
     return {
       kind: "key",
@@ -195,7 +192,23 @@ export function parseLiveLocalCommand(input: string, context: LiveLocalParseCont
       signature: localActionSignature(normalized),
     };
   }
-  // launch/open, type, click, annotate and arbitrary actions are never local in live mode.
+  if (
+    action.type === "launch" ||
+    action.type === "type" ||
+    action.type === "annotate" ||
+    action.type === "wait" ||
+    action.type === "click" ||
+    action.type === "double_click" ||
+    action.type === "right_click"
+  ) {
+    return {
+      kind: "action",
+      action,
+      summary: parsed.summary,
+      phrase: raw,
+      signature: localActionSignature(action),
+    };
+  }
   return null;
 }
 

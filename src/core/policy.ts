@@ -389,6 +389,29 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
     };
   }
 
+  m = /^(double\s+click|right\s*click|rightclick|click|tap)\s+(?:at\s+)?(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/i.exec(command);
+  if (m) {
+    const x = Number(m[2]);
+    const y = Number(m[3]);
+    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1000 && y >= 0 && y <= 1000) {
+      const verb = m[1].toLowerCase().replace(/\s+/g, "");
+      const type: Action["type"] = verb.startsWith("double") ? "double_click" : verb.startsWith("right") ? "right_click" : "click";
+      const action: Action = { type, x: Math.round(x), y: Math.round(y) };
+      const label = type === "double_click" ? "Double clicked" : type === "right_click" ? "Right clicked" : "Clicked";
+      return { action, summary: `${label} at (${action.x}, ${action.y}).` };
+    }
+    return null;
+  }
+
+  m = /^(double\s+click|right\s*click|rightclick|click|tap)\s+@([\s\S]+)$/i.exec(wrapped);
+  if (m) {
+    const target = m[2].trim().replace(/^["'`]+|["'`]+$/g, "").replace(/[.!?,;:]+$/g, "").trim();
+    if (!target) return null;
+    const verb = m[1].toLowerCase().replace(/\s+/g, "");
+    const type: Action["type"] = verb.startsWith("double") ? "double_click" : verb.startsWith("right") ? "right_click" : "click";
+    return { action: { type, target }, summary: `Clicked control "${target}".` };
+  }
+
   m = /^wait(?:\s+for)?\s+(\d+(?:\.\d+)?)\s*(ms|msec|milliseconds?|s|secs?|seconds?)?$/i.exec(command);
   if (m) {
     const value = Number(m[1]);

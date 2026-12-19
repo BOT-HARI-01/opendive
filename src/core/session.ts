@@ -78,6 +78,8 @@ export interface AgentSessionOptions {
     history: ActionRecord[],
     signal: AbortSignal,
   ) => Promise<{ review: boolean; question?: string }>;
+  /** Whole-computer mode gate; runs outside the model before any action executes. */
+  gateAction?: (action: Action) => { allowed: boolean; reason?: string; note?: string };
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -274,6 +276,7 @@ export class AgentSession {
 
     const maxSteps = Math.max(1, this.opts.maxSteps ?? 25);
     const confirmEnabled = this.opts.confirm !== false;
+    void this.opts.gateAction;
     const settleMs = Math.max(0, this.opts.settleMs ?? 80);
     const adaptiveSettle = this.opts.adaptiveSettle !== false;
     const frameTimeoutMs = this.opts.frameTimeoutMs ?? 20_000;
@@ -296,6 +299,12 @@ export class AgentSession {
           if (result.status === "stopped") {
             this.setStatus("stopped");
             return { ok: false, reason: "stopped", steps: 1, history: this.history, decision: "stopped" };
+          }
+          if (result.status === "gated") {
+            this.setStatus("idle");
+            this.opts.ui?.done?.(result.error || "Blocked by control mode.");
+            this.log("session.finished", { ok: false, reason: "blocked", steps: 1 });
+            return { ok: false, reason: "blocked", steps: 1, history: this.history, decision: "stopped" };
           }
           if (result.status === "error") {
             this.setStatus("error");
@@ -386,6 +395,27 @@ export class AgentSession {
           const action = actions[batchIndex];
           const batchSize = actions.length;
           const batchMeta = batchSize > 1 ? { batchIndex, batchSize } : {};
+
+          // ---------- whole-computer mode gate ----------
+          if (this.opts.gateAction && action.type !== "done") {
+            const gate = this.opts.gateAction(action);
+            if (!gate.allowed) {
+              const reason = gate.reason || "control-mode";
+              const blockedAt = Date.now();
+              this.log("action.gated", { step, action, reason, note: gate.note || "" });
+              this.history.push({
+                action,
+                ok: false,
+                error: `blocked (${reason})`,
+                sentAt,
+                ttftMs: meta.ttftMs,
+                totalMs: meta.totalMs,
+                startedAt: blockedAt,
+                finishedAt: blockedAt,
+              });
+              break;
+            }
+          }
 
           // ---------- done ----------
           if (action.type === "done") {
@@ -622,7 +652,17 @@ export class AgentSession {
     confirmEnabled: boolean,
     signal: AbortSignal,
     step: number,
-  ): Promise<{ status: "ok" | "stopped" | "error"; error?: string }> {
+  ): Promise<{ status: "ok" | "stopped" | "error" | "gated"; error?: string }> {
+    if (this.opts.gateAction) {
+      const gate = this.opts.gateAction(action);
+      if (!gate.allowed) {
+        const reason = gate.reason || "control-mode";
+        const at = Date.now();
+        this.log("action.gated", { step, action, reason, note: gate.note || "", local: true });
+        this.history.push({ action, ok: false, error: `blocked (${reason})`, startedAt: at, finishedAt: at });
+        return { status: "gated", error: gate.note || `Blocked (${reason})` };
+      }
+    }
     let question = "";
     if (confirmEnabled) {
       const review = await this.reviewFor(action, task, signal);

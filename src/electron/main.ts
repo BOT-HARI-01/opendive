@@ -92,6 +92,40 @@ import {
 } from "../core/ocr";
 import { parseLiveLines, type LiveLine } from "../core/liveCommands";
 import {
+  checkControlMode,
+  controlModeInfo,
+  parseControlModeEnv,
+  normalizeControlMode,
+  DEFAULT_CONTROL_MODE,
+  CONTROL_MODE_INFO,
+  type ControlMode,
+} from "../core/controlMode";
+import {
+  decideFrameGate,
+  gridToScreen,
+  gridToStreamPixels,
+  mapActionToScreen,
+  verifyTargetPatches,
+  type GrayImage,
+} from "../core/frameMapping";
+import { extractElementRef, freshRefFromMatch, verifyElementRef } from "../core/elementRef";
+import {
+  InputArbiter,
+  pointerMovedByUser,
+  stepKillSwitch,
+  type KillSwitchState,
+} from "../core/killSwitch";
+import { chooseExecutionLane, isLocalDeciderBackend } from "../core/plannerSplit";
+import {
+  assessSystemRisk,
+  executeSystemCall,
+  parseSystemCall,
+  systemResultNotice,
+  SYSTEM_OPS,
+  type SystemBackend,
+} from "../core/systemTools";
+import { createPlatformSystemBackend } from "../platform/systemTools";
+import {
   buildApprovalPreview,
   previewTargetForAction,
   type ApprovalPreview,
@@ -292,6 +326,82 @@ let livePendingUser = "";
 type LiveHistoryEntry = { role: "user" | "agent" | "action"; text: string; ts: number };
 let liveHistory: LiveHistoryEntry[] = [];
 
+const envControlMode = parseControlModeEnv(process.env);
+const envForcesControlMode =
+  Boolean((process.env.OPENDIVE_CONTROL_MODE || "").trim()) ||
+  ["1", "true", "yes", "on"].includes(String(process.env.OPENDIVE_DRY_RUN ?? "").trim().toLowerCase());
+let configuredControlMode: ControlMode = DEFAULT_CONTROL_MODE;
+
+/** Effective whole-computer mode: OPENDIVE_DRY_RUN / OPENDIVE_CONTROL_MODE win over saved settings. */
+function effectiveControlMode(): ControlMode {
+  return envForcesControlMode ? envControlMode : configuredControlMode;
+}
+
+let killSwitchState: KillSwitchState = { armedAt: null };
+let killSwitchShortcutRegistered = false;
+let lastUserKey = "";
+let lastUserKeyAt = 0;
+const liveInputArbiter = new InputArbiter();
+let liveInputInterrupt: (() => void) | null = null;
+let killSwitchNoticeAt = 0;
+let systemBackend: SystemBackend | null = null;
+
+function getSystemBackend(): SystemBackend {
+  if (!systemBackend) systemBackend = createPlatformSystemBackend();
+  return systemBackend;
+}
+
+/** Register Escape globally only while an agent action batch is running. */
+function setKillSwitchShortcut(active: boolean): void {
+  if (active === killSwitchShortcutRegistered) return;
+  if (active) {
+    try {
+      if (globalShortcut.register("Escape", () => handleUserKey("Escape", "global"))) {
+        killSwitchShortcutRegistered = true;
+      }
+    } catch {
+      /* ignore */
+    }
+  } else {
+    try {
+      if (killSwitchShortcutRegistered) globalShortcut.unregister("Escape");
+    } catch {
+      /* ignore */
+    }
+    killSwitchShortcutRegistered = false;
+    killSwitchState = { armedAt: null };
+  }
+}
+
+/** Feed an observed user key into the double-Esc kill switch and input arbiter. */
+function handleUserKey(key: string, source = "ipc"): void {
+  const now = Date.now();
+  // The renderer IPC and dynamic global shortcut can both observe one Esc
+  // press; coalesce duplicates so a single press only arms the kill switch.
+  if (key === lastUserKey && now - lastUserKeyAt < 80) return;
+  lastUserKey = key;
+  lastUserKeyAt = now;
+  const step = stepKillSwitch(killSwitchState, key, now);
+  killSwitchState = step.state;
+  if (step.outcome === "armed") {
+    if (now - killSwitchNoticeAt > 400) {
+      killSwitchNoticeAt = now;
+      sendBar({ type: "notice", message: "Esc pressed once. Press Esc again within 1 s to stop everything." });
+    }
+  } else if (step.outcome === "killed") {
+    sendBar({ type: "notice", message: "Kill switch: stopping everything." });
+    void stopActive("Stopped by kill switch");
+    return;
+  }
+  if (step.outcome === "cleared" || step.outcome === "ignored") {
+    const decision = liveInputArbiter.noteUserInput("key", now);
+    if (decision.interrupt) {
+      console.error(`[live] user ${source} key interrupted the active action`);
+      liveInputInterrupt?.();
+    }
+  }
+}
+
 function liveHistoryPath(): string {
   return path.join(cfg.configDir, "live-history.json");
 }
@@ -398,8 +508,9 @@ function writeJsonFile(file: string, value: unknown): void {
   }
 }
 
-function resolveLiveProvider(preference: string): "gemini" | "openai" | "openrouter" | "none" {
+function resolveLiveProvider(preference: string): "gemini" | "openai" | "openrouter" | "local" | "none" {
   const pref = preference.toLowerCase();
+  if (pref === "local") return cfg.localLiveUrl && cfg.localLiveModel ? "local" : "none";
   const has = {
     gemini: cfg.geminiApiKey.trim().length > 0,
     openai: cfg.openaiApiKey.trim().length > 0,
@@ -522,6 +633,9 @@ function applyStoredSettings(): void {
     cfg.glassLevel = Math.max(0, Math.min(100, Math.round(settings.glassLevel)));
   }
   if (typeof settings.offlineDemo === "boolean") cfg.offlineDemo = settings.offlineDemo;
+  const savedMode = normalizeControlMode(settings.controlMode);
+  configuredControlMode = savedMode ?? DEFAULT_CONTROL_MODE;
+  cfg.controlMode = effectiveControlMode();
   if (typeof settings.actorProvider === "string" && ["deepseek", "nim", "openrouter", "ollama", "compatible", "none"].includes(settings.actorProvider)) {
     cfg.provider = settings.actorProvider as typeof cfg.provider;
   }
@@ -681,6 +795,7 @@ function sendPortalPointer(
   const b = screen.getPrimaryDisplay().bounds;
   const px = (stream.positionX || 0) + x - b.x;
   const py = (stream.positionY || 0) + y - b.y;
+  liveInputArbiter.noteAgentPointer(x, y);
   sendOverlay({
     type: "agent-pointer",
     x: (x / sw) * 1000,
@@ -1091,6 +1206,34 @@ function createWindows(): void {
 async function stopActive(reason: string): Promise<void> {
   activeAbort?.abort();
   activeSession?.stop();
+  // Live actions, delegates, confirmations and local commands share the stop.
+  liveActionAbort?.abort();
+  liveActionAbort = null;
+  liveDelegateAbort?.abort();
+  liveDelegateAbort = null;
+  try {
+    liveDelegateSession?.stop();
+  } catch {
+    /* ignore */
+  }
+  liveDelegateSession = null;
+  liveDelegateRunning = false;
+  liveDelegateTask = "";
+  liveDelegateCallId = null;
+  liveActiveCallId = null;
+  liveActLockOwner = null;
+  liveInputInterrupt = null;
+  liveInputArbiter.endAgentInput();
+  liveActingDepth = 0;
+  liveInputArbiterDepth = 0;
+  setKillSwitchShortcut(false);
+  lastUserKey = "";
+  lastUserKeyAt = 0;
+  liveLastActKey = "";
+  liveActRepeats = 0;
+  liveLastActThumb = null;
+  liveModelFrameThumb = null;
+  killSwitchState = { armedAt: null };
   for (const [id, fn] of pendingConfirms) {
     pendingConfirms.delete(id);
     sendBar({ type: "confirm-clear", id });
@@ -1099,6 +1242,8 @@ async function stopActive(reason: string): Promise<void> {
   if (running) {
     setState("stopped", reason);
     sendOverlay({ type: "clear" });
+  } else if (liveBackend && liveReady && !voicePaused) {
+    setState("listening");
   }
 }
 
@@ -1246,6 +1391,13 @@ async function runSession(opts: {
     decider: getDecider(),
     semanticContext: (action) => ({ label: action.target || undefined }),
     sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
+    gateAction: (action) => {
+      const decision = checkControlMode(effectiveControlMode(), action);
+      if (!decision.allowed) {
+        sendBar({ type: "notice", message: decision.note || `Blocked (${decision.reason || "control-mode"})` });
+      }
+      return decision;
+    },
     onEvent: (type, data) => {
       if (type === "model.decision") {
         sendBar({
@@ -1303,6 +1455,15 @@ async function startTask(taskRaw: string, virtual: boolean): Promise<{ ok: boole
   if (!virtual) {
     const typedLocal = await tryHandleTypedLocalCommand(task);
     if (typedLocal.handled) return typedLocal.ok ? { ok: true } : { ok: false, error: typedLocal.error };
+    const local = parseLocalCommand(task);
+    if (local && local.action.type === "launch") {
+      const decision = checkControlMode(effectiveControlMode(), local.action);
+      if (!decision.allowed) {
+        const reason = decision.reason || "control-mode";
+        sendBar({ type: "notice", message: decision.note || `Blocked (${reason})` });
+        return { ok: false, error: `blocked (${reason})` };
+      }
+    }
   }
   if (liveBackend || liveStarting) {
     liveResumeAfterTask = !voicePaused;
@@ -1808,7 +1969,7 @@ const LIVE_TOOLS: LiveTool[] = [
   {
     name: "act",
     description:
-      "Run desktop command lines in order. Lines: click x y or click box x1 y1 x2 y2 (clicks the exact center of the box), click @\"Control name\" (resolves and re-verifies through Linux accessibility at dispatch time; optional window=<token> control=<token> pins the exact control from find/show_numbers), double @\"name\", rightclick @\"name\", double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", press key+key, wait ms. Coordinates are 0-1000 over the full screen. Everything must be done visibly on screen with the cursor and keyboard; there is no background launch.",
+      "Run desktop command lines in order. Lines: click x y or click box x1 y1 x2 y2 (clicks the exact center of the box), click @\"Control name\" (resolves and re-verifies through Linux accessibility at dispatch time; optional window=<token> control=<token> pins the exact control from find/show_numbers), double @\"name\", rightclick @\"name\", double x y, rightclick x y, move x y, drag x1 y1 x2 y2, scroll x y dx dy or scroll down 5, type \"text\", press key+key, wait ms, label \"text\", open/launch \"target\". Coordinates are 0-1000 over the full screen. Visible input and background launches obey the active control mode.",
     parameters: {
       type: "object",
       properties: {
@@ -1864,6 +2025,37 @@ const LIVE_TOOLS: LiveTool[] = [
       required: ["op"],
     },
   },
+  {
+    name: "system",
+    description:
+      "Whole-computer system tool for background work beyond the visible screen: files (read_file, write_file, list_dir, search_files, mkdir, move_path, copy_path, delete_path), terminal (run_command), settings (get_setting, set_setting), windows (list_windows, focus_window, close_window), apps (list_apps, launch_app), clipboard (clipboard_read, clipboard_write), and workflow_run steps mixing those ops with visible {act:[lines]} steps. Destructive and mutating ops require confirmation unless disabled; the active control mode (dry-run, guide, background, drive) is enforced locally. Use act for fast on-screen pointer/keyboard work.",
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: [...SYSTEM_OPS] },
+        path: { type: "string" },
+        content: { type: "string" },
+        append: { type: "boolean" },
+        query: { type: "string" },
+        root: { type: "string" },
+        maxResults: { type: "number" },
+        from: { type: "string" },
+        to: { type: "string" },
+        command: { type: "string" },
+        cwd: { type: "string" },
+        timeoutMs: { type: "number" },
+        schema: { type: "string" },
+        key: { type: "string" },
+        value: { type: "string" },
+        window: { type: "string" },
+        target: { type: "string" },
+        text: { type: "string" },
+        description: { type: "string" },
+        steps: { type: "array", items: { type: "object" } },
+      },
+      required: ["op"],
+    },
+  },
 ];
 const LIVE_PROMPT = `You are Opendive, a fast voice-and-screen desktop agent on Linux. You hear the user live and see the screen as a video feed (~1 FPS; the newest frame is current).
 
@@ -1875,8 +2067,9 @@ Tools:
   click @"Control name" window=<token> control=<token>  (pins the exact control from find/show_numbers)
   double x y | rightclick x y | move x y
   drag x1 y1 x2 y2 | scroll x y dx dy (dx positive scrolls right, dy positive scrolls down; units are wheel ticks: 3 to 5 = a little, 10 to 20 = about a page) | scroll down 5
-  type "text" | press KEY+KEY | wait 500
+  type "text" | press KEY+KEY | wait 500 | label "text" | open "target"
   Target syntax (@) reads the frontmost window through Linux accessibility and re-verifies the exact control at dispatch time; if it vanished or changed, re-inspect the fresh frame and use show_numbers or find.
+- system(op, ...): Whole-computer background tool for files (read_file, write_file, list_dir, search_files, mkdir, move_path, copy_path, delete_path), terminal (run_command), settings (get_setting, set_setting), windows (list_windows, focus_window, close_window), apps (list_apps, launch_app), clipboard (clipboard_read, clipboard_write), and workflow_run mixing ops and {act:[lines]} steps. Use system for background file/terminal/settings work, and act for visible UI control.
 - apps(query): Lists installed apps with exact names, ids, and running status.
 - show_numbers(): Badges clickable accessible controls in the frontmost window and returns them with click boxes and window/control tokens. Use it when several controls are visible and you want to pick the right one without guessing pixels; click the returned box for that number or use its tokens with click @"Name" window=... control=...
 - find(target): Finds a named control in the active window through Linux accessibility (native windows, dialogs, buttons, fields). Returns its click box in the 0-1000 grid plus window/control tokens; click the box center. When no accessible control matches it may fall back to OCR text boxes on the live frame (not AX-verified). Apps that do not expose accessibility (some browsers) return no match, then use click box on the visible frame.
@@ -1885,9 +2078,10 @@ Tools:
 - say(text): Speaks a brief confirmation when finished.
 
 Targeting & Execution:
-- Cursor only: every action happens through the visible UI with the cursor and keyboard. Never open or launch apps or URLs in the background.
-- Opening a URL: click the browser address bar (or the + button for a new tab), select the existing text (ctrl+a), type the URL, and press Return.
-- Launching an app that is not running: click its icon in the dock, or open the OS app launcher (Activities or the app grid), type the app name, and press Return. If the app is already running, click its window or dock icon instead of launching another copy.
+- Whole-computer control: use act for visible pointer and keyboard work, and system for background files, terminal, settings, windows, apps and clipboard. Launching an app or URL directly is allowed in background and drive modes; click through the UI when the task needs visible interaction.
+- Control modes are enforced locally outside the model: dry-run previews and explains without executing, guide only labels, background allows tools and launches but blocks pointer and keyboard input, and drive allows every action subject to confirmations.
+- Opening a URL visibly: click the browser address bar (or the + button for a new tab), select the existing text (ctrl+a), type the URL, and press Return. Or use launch_app / open when the task only needs it open.
+- Launching an app visibly: click its icon in the dock, or open the OS app launcher (Activities or the app grid), type the app name, and press Return. If the app is already running, click its window or dock icon instead of launching another copy.
 - Scrolling: put the pointer over the scrollable content first (scroll x y ... moves there), then scroll with scroll x y 0 dy or the short form scroll down 5 / scroll up 5. Use small tick values, never hundreds. If the page did not move, move the pointer over the content area or check whether you are already at the top or bottom.
 - Aim at centers: Estimate a control's full bounding box (left, top, right, bottom) and use click box x1 y1 x2 y2 for buttons, icons, tabs, cards, rows, and avatars. Never click corners, borders, text labels, or card kebab menus by accident. When find(target) returns a match, use its exact box.
 - Ignore the Opendive control bar at the top center and the lime Opendive cursor overlay; the overlay shows where you act, it is not part of the app UI, so read controls by the app content beneath it.
@@ -1915,7 +2109,9 @@ function liveModelName(): string {
       ? cfg.openaiRealtimeModel
       : cfg.liveProvider === "openrouter"
         ? cfg.openrouterLiveModel
-        : "";
+        : cfg.liveProvider === "local"
+          ? cfg.localLiveModel
+          : "";
 }
 
 function liveApiKey(): string {
@@ -1930,19 +2126,11 @@ function liveApiKey(): string {
 
 function pointOnBar(nx: number, ny: number): boolean {
   if (!bar || bar.isDestroyed()) return false;
-  let x: number;
-  let y: number;
-  if (livePortal) {
-    const sw = livePortal.stream.width || cfg.captureWidth;
-    const sh = livePortal.stream.height || cfg.captureHeight;
-    x = (nx / 1000) * sw;
-    y = (ny / 1000) * sh;
-  } else {
-    const display = screen.getPrimaryDisplay();
-    const b = display.bounds;
-    x = b.x + (nx / 1000) * b.width;
-    y = b.y + (ny / 1000) * b.height;
-  }
+  // Map the normalized grid exactly like the portal executor (logical desktop
+  // size plus stream offsets) so multi-monitor offsets stay consistent.
+  const p = gridToScreen(nx, ny, currentScreenGeometry());
+  const x = p.x;
+  const y = p.y;
   const b = bar.getBounds();
   return x >= b.x - 8 && x <= b.x + b.width + 8 && y >= b.y - 8 && y <= b.y + b.height + 8;
 }
@@ -2024,235 +2212,350 @@ async function executeLiveLines(
   guardDone?: (summary: string) => DoneGuardResult,
   priorHistory?: ActionRecord[],
 ): Promise<string> {
+  const { commands, rejected } = parseLiveLines(lines);
+  return executeLiveCommands(commands, signal, {
+    taskContext,
+    guardDone,
+    priorHistory,
+    rejected,
+  });
+}
+
+let liveActingDepth = 0;
+let liveInputArbiterDepth = 0;
+
+/**
+ * Register the Escape kill switch and input arbiter for the duration of a
+ * real action batch. Nested batches (a system workflow's act step) share the
+ * outer registration and chain their abort callbacks.
+ */
+function beginLiveInputControl(interrupt: () => void): () => void {
+  liveActingDepth += 1;
+  if (liveInputArbiterDepth === 0) liveInputArbiter.beginAgentInput();
+  liveInputArbiterDepth += 1;
+  if (liveActingDepth === 1) setKillSwitchShortcut(true);
+  const prev = liveInputInterrupt;
+  liveInputInterrupt = () => {
+    interrupt();
+    prev?.();
+  };
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    liveActingDepth = Math.max(0, liveActingDepth - 1);
+    liveInputArbiterDepth = Math.max(0, liveInputArbiterDepth - 1);
+    if (liveInputArbiterDepth === 0) liveInputArbiter.endAgentInput();
+    if (liveActingDepth === 0) setKillSwitchShortcut(false);
+    liveInputInterrupt = prev ?? null;
+  };
+}
+
+export interface LiveExecutionOptions {
+  taskContext?: string;
+  guardDone?: (summary: string) => DoneGuardResult;
+  priorHistory?: ActionRecord[];
+  rejected?: string[];
+}
+
+/** Execute a prebuilt command list (local shortcuts, workflows, act tool). */
+async function executeLiveCommands(
+  commands: LiveLine[],
+  outerSignal: AbortSignal,
+  opts: LiveExecutionOptions = {},
+): Promise<string> {
   const executor = liveExecutor;
   if (!executor) return "No screen-control session is open.";
-  const { commands, rejected } = parseLiveLines(lines);
+  const { taskContext = "", guardDone, priorHistory } = opts;
+  const rejected = opts.rejected ?? [];
+  const internal = new AbortController();
+  const onOuterAbort = () => internal.abort();
+  if (outerSignal.aborted) internal.abort();
+  else outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  const signal = internal.signal;
   const notes: string[] = [];
   const liveRecords: ActionRecord[] = priorHistory ?? [];
-  let expectedPointer: { x: number; y: number } | null = null;
   if (rejected.length) notes.push(`Rejected lines: ${rejected.join(" | ")}`);
-  // Portal key input goes to the focused window. If the control bar has
-  // focus (the user clicked its prompt), hand focus back before acting so
-  // keys land on the app that is actually on screen.
-  if (bar && !bar.isDestroyed() && bar.isFocused()) {
-    setBarFocusable(false);
-    await abortableLiveWait(40, signal);
-  }
-  for (const cmd of commands) {
-    if (signal.aborted || liveBackend === null) {
-      notes.push("Stopped by user or session ended.");
-      break;
-    }
-    if (cmd.kind === "say") {
-      if (cmd.text) sendBar({ type: "done", summary: cmd.text });
-      notes.push(`say: ${cmd.text}`);
-      continue;
-    }
-    if (cmd.kind === "note") {
-      notes.push(cmd.text);
-      continue;
-    }
-    if (cmd.kind === "done") {
-      if (guardDone) {
-        const verdict = guardDone(cmd.summary);
-        if (!verdict.allowed) {
-          notes.push(verdict.note);
-          break;
-        }
+  const endInputControl = beginLiveInputControl(() => internal.abort());
+  let batchDone = false;
+  const pointerPoll = (async () => {
+    while (!batchDone && !signal.aborted) {
+      await abortableLiveWait(55, signal);
+      if (batchDone || signal.aborted) break;
+      if (!liveInputArbiter.isBusy) continue;
+      const decision = liveInputArbiter.noteUserInput("move", Date.now(), screen.getCursorScreenPoint());
+      if (decision.interrupt) {
+        console.error(`[live] user input interrupted act (${decision.reason})`);
+        internal.abort();
+        break;
       }
-      sendBar({ type: "done", summary: cmd.summary });
-      notes.push(`done: ${cmd.summary}`);
-      break;
     }
-    if (cmd.kind === "wait") {
-      await abortableLiveWait(cmd.ms, signal);
-      continue;
+  })();
+  try {
+    // Portal key input goes to the focused window. If the control bar has
+    // focus (the user clicked its prompt), hand focus back before acting so
+    // keys land on the app that is actually on screen.
+    if (bar && !bar.isDestroyed() && bar.isFocused()) {
+      setBarFocusable(false);
+      await abortableLiveWait(40, signal);
     }
-    let action = cmd.action;
-    let resolvedLabel = "";
-    // click @"target" / double @"target" / rightclick @"target": resolve and
-    // re-verify through a fresh --matches query at dispatch time so coordinates
-    // are never stale and a vanished/changed control is rejected.
-    if (
-      action.target &&
-      action.x == null &&
-      action.y == null &&
-      (action.type === "click" || action.type === "double_click" || action.type === "right_click")
-    ) {
-      const target = action.target.trim();
-      const resolved = await resolveAtspiTarget(action, target, signal);
-      if (!resolved.ok) {
-        const why = resolved.error || "no accessible control matched";
-        notes.push(
-          `${cmd.raw}: failed ${why}. Fresh frame attached; re-inspect and use show_numbers or find, or click box x1 y1 x2 y2 on the visible frame.`,
-        );
+    for (const cmd of commands) {
+      if (signal.aborted || liveBackend === null) {
+        notes.push("Stopped by user or session ended.");
+        break;
+      }
+      if (cmd.kind === "say") {
+        if (cmd.text) sendBar({ type: "done", summary: cmd.text });
+        notes.push(`say: ${cmd.text}`);
+        continue;
+      }
+      if (cmd.kind === "note") {
+        notes.push(cmd.text);
+        continue;
+      }
+      if (cmd.kind === "done") {
+        if (guardDone) {
+          const verdict = guardDone(cmd.summary);
+          if (!verdict.allowed) {
+            notes.push(verdict.note);
+            break;
+          }
+        }
+        sendBar({ type: "done", summary: cmd.summary });
+        notes.push(`done: ${cmd.summary}`);
+        break;
+      }
+      if (cmd.kind === "wait") {
+        await abortableLiveWait(cmd.ms, signal);
+        continue;
+      }
+      let action = cmd.action;
+      // Whole-computer mode gate: dry-run/guide/background block disallowed
+      // actions before any accessibility lookup, confirmation or input.
+      const modeGate = checkControlMode(effectiveControlMode(), action);
+      if (!modeGate.allowed) {
+        const reason = modeGate.reason || "control-mode";
+        notes.push(`${cmd.raw}: blocked (${reason})${modeGate.note ? ` ${modeGate.note}` : ""}`);
         liveRecords.push({
           action,
           ok: false,
-          error: why,
+          error: `blocked (${reason})`,
           startedAt: Date.now(),
           finishedAt: Date.now(),
         });
         continue;
       }
-      resolvedLabel = resolved.label || target;
-      action = {
-        ...action,
-        x: Math.max(0, Math.min(1000, resolved.click_x ?? 0)),
-        y: Math.max(0, Math.min(1000, resolved.click_y ?? 0)),
-        box: resolved.box ?? action.box,
-        window: resolved.window,
-        control: resolved.control,
-      };
-    }
-    // On Windows and macOS, restore focus to the previous app before input and
-    // pause if the user moves the pointer away while a batch is running.
-    if ((process.platform === "win32" || process.platform === "darwin") && bar && !bar.isDestroyed() && bar.isFocused()) {
-      bar.blur();
-      await abortableLiveWait(40, signal);
-    }
-    if ((process.platform === "win32" || process.platform === "darwin") && expectedPointer) {
-      const cur = screen.getCursorScreenPoint();
-      if (Math.hypot(cur.x - expectedPointer.x, cur.y - expectedPointer.y) > 36) {
-        notes.push("Paused: the user moved the pointer. Check the fresh screen before continuing.");
-        break;
-      }
-    }
-    let question = "";
-    let preview: ApprovalPreview | null = null;
-    if (cfg.confirm) {
-      let boxes: GridControl[] = [];
-      if (isRawCoordinateClick(action)) {
-        boxes = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
-      }
-      const semantic = await semanticContextForLive(action, boxes, signal);
-      if (!semantic.meta.label && resolvedLabel) semantic.meta.label = resolvedLabel;
-      const review = await reviewAction({
-        action,
-        task: taskContext,
-        history: liveRecords,
-        gridBoxes: semantic.boxes,
-        meta: semantic.meta,
-        decider: getDecider(),
-        signal,
-      });
-      if (review.review) {
-        question = review.question;
-        preview = await approvalPreviewForAction(action, review.label);
-      }
-    }
-    if (isReturnKeyAction(action)) {
-      const sensitive = await sensitiveReturnReview(action, liveRecords, signal);
-      if (sensitive.review) {
-        if (question) question = `${question} Password or secret context: confirm before submitting.`;
-        else {
-          question = sensitive.question || "Approve pressing Return?";
-          preview = await approvalPreviewForAction(action, "Return");
-        }
-      }
-    }
-    if (question) {
-      setState("waiting_for_user", "Approve this action in the island");
-      const approved = await requestConfirmation(question, signal, preview);
-      setState(liveReady ? "listening" : "working");
-      if (!approved) {
-        notes.push(`Denied by user: ${cmd.raw}`);
-        liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
+      if (action.type === "annotate") {
+        sendOverlay({ type: "annotate", action });
+        const now = Date.now();
+        liveRecords.push({ action, ok: true, startedAt: now, finishedAt: now });
+        notes.push(`${cmd.raw}: ok`);
+        await abortableLiveWait(80, signal);
         continue;
       }
-    }
-    const pointerX = action.x ?? action.from_x;
-    const pointerY = action.y ?? action.from_y;
-    if (
-      !executor.reportsPointer &&
-      pointerX != null &&
-      pointerY != null &&
-      (action.type === "move" ||
-        action.type === "click" ||
-        action.type === "double_click" ||
-        action.type === "right_click" ||
-        action.type === "drag" ||
-        action.type === "scroll")
-    ) {
-      sendOverlay({
-        type: "agent-pointer",
-        x: pointerX,
-        y: pointerY,
-        click: action.type !== "move" && action.type !== "drag",
-      });
-    }
-    if (
-      (action.type === "click" || action.type === "double_click" || action.type === "right_click") &&
-      action.x != null &&
-      action.y != null &&
-      pointOnBar(action.x, action.y)
-    ) {
-      notes.push(`Skipped ${cmd.raw}: that point is on the Opendive control bar. Choose another target.`);
-      continue;
-    }
-    const started = Date.now();
-    let res: ExecResult;
-    try {
-      switch (action.type) {
-        case "move":
-          res = await executor.move(action.x ?? 0, action.y ?? 0, signal);
-          break;
-        case "click":
-          res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
-          break;
-        case "double_click":
-          res = await executor.click(action.x ?? 0, action.y ?? 0, "left", 2, signal);
-          break;
-        case "right_click":
-          res = await executor.click(action.x ?? 0, action.y ?? 0, "right", 1, signal);
-          break;
-        case "drag":
-          res = await executor.drag(action.from_x ?? 0, action.from_y ?? 0, action.to_x ?? 0, action.to_y ?? 0, signal);
-          break;
-        case "scroll":
-          res = await executor.scroll(action.x, action.y, action.dx ?? 0, action.dy ?? 0, signal);
-          break;
-        case "type":
-          res = await executor.type(action.text ?? "", signal);
-          break;
-        case "key":
-          res = await executor.key(action.keys ?? [], signal);
-          break;
-        case "launch":
-          // Background spawning is disabled for live voice/screen control:
-          // the user wants every action visible through the cursor.
-          res = {
+      let resolvedLabel = "";
+      // click @"target" / double @"target" / rightclick @"target": resolve and
+      // re-verify through a fresh --matches query at dispatch time so coordinates
+      // are never stale and a vanished/changed control is rejected.
+      if (
+        action.target &&
+        action.x == null &&
+        action.y == null &&
+        (action.type === "click" || action.type === "double_click" || action.type === "right_click")
+      ) {
+        const target = action.target.trim();
+        const resolved = await resolveAtspiTarget(action, target, signal);
+        if (!resolved.ok) {
+          const why = resolved.error || "no accessible control matched";
+          notes.push(
+            `${cmd.raw}: failed ${why}. Fresh frame attached; re-inspect and use show_numbers or find, or click box x1 y1 x2 y2 on the visible frame.`,
+          );
+          liveRecords.push({
+            action,
             ok: false,
-            error:
-              "background launch is disabled. Open things visibly with the cursor instead: click the browser address bar or + button, or the dock/launcher icon, type, and press Return.",
-          };
-          break;
-        default:
-          res = { ok: false, error: `unsupported action ${(action as Action).type}` };
+            error: why,
+            startedAt: Date.now(),
+            finishedAt: Date.now(),
+          });
+          continue;
+        }
+        resolvedLabel = resolved.label || target;
+        action = {
+          ...action,
+          x: Math.max(0, Math.min(1000, resolved.click_x ?? 0)),
+          y: Math.max(0, Math.min(1000, resolved.click_y ?? 0)),
+          box: resolved.box ?? action.box,
+          window: resolved.window,
+          control: resolved.control,
+        };
       }
-    } catch (err) {
-      res = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      // On Windows and macOS, restore focus to the previous app before input.
+      if ((process.platform === "win32" || process.platform === "darwin") && bar && !bar.isDestroyed() && bar.isFocused()) {
+        bar.blur();
+        await abortableLiveWait(40, signal);
+      }
+      // Record the expected agent pointer in logical desktop space for the
+      // input arbiter and for overlays. Actions still reach the executor in
+      // the 0..1000 grid contract.
+      const mappedAction = mapActionToScreen(action, currentScreenGeometry());
+      const targetPointerX = mappedAction.x ?? mappedAction.from_x;
+      const targetPointerY = mappedAction.y ?? mappedAction.from_y;
+      if (
+        typeof targetPointerX === "number" &&
+        typeof targetPointerY === "number" &&
+        ["move", "click", "double_click", "right_click", "drag", "scroll"].includes(action.type)
+      ) {
+        liveInputArbiter.noteAgentPointer(targetPointerX, targetPointerY);
+      }
+      if (signal.aborted) {
+        notes.push("Stopped by user or session ended.");
+        break;
+      }
+      let question = "";
+      let preview: ApprovalPreview | null = null;
+      if (cfg.confirm) {
+        let boxes: GridControl[] = [];
+        if (isRawCoordinateClick(action)) {
+          boxes = atspiToGrid(await atspiList(48, true, signal)).slice(0, 48);
+        }
+        const semantic = await semanticContextForLive(action, boxes, signal);
+        if (!semantic.meta.label && resolvedLabel) semantic.meta.label = resolvedLabel;
+        const review = await reviewAction({
+          action,
+          task: taskContext,
+          history: liveRecords,
+          gridBoxes: semantic.boxes,
+          meta: semantic.meta,
+          decider: getDecider(),
+          signal,
+        });
+        if (review.review) {
+          question = review.question;
+          preview = await approvalPreviewForAction(action, review.label);
+        }
+      }
+      if (isReturnKeyAction(action)) {
+        const sensitive = await sensitiveReturnReview(action, liveRecords, signal);
+        if (sensitive.review) {
+          if (question) question = `${question} Password or secret context: confirm before submitting.`;
+          else {
+            question = sensitive.question || "Approve pressing Return?";
+            preview = await approvalPreviewForAction(action, "Return");
+          }
+        }
+      }
+      if (question) {
+        setState("waiting_for_user", "Approve this action in the island");
+        const approved = await requestConfirmation(question, signal, preview);
+        setState(liveReady ? "listening" : "working");
+        if (!approved) {
+          notes.push(`Denied by user: ${cmd.raw}`);
+          liveRecords.push({ action, ok: false, error: "denied by user", startedAt: Date.now(), finishedAt: Date.now() });
+          continue;
+        }
+      }
+      if (signal.aborted) {
+        notes.push("Stopped by user or session ended.");
+        break;
+      }
+      const pointerX = action.x ?? action.from_x;
+      const pointerY = action.y ?? action.from_y;
+      if (
+        !executor.reportsPointer &&
+        pointerX != null &&
+        pointerY != null &&
+        (action.type === "move" ||
+          action.type === "click" ||
+          action.type === "double_click" ||
+          action.type === "right_click" ||
+          action.type === "drag" ||
+          action.type === "scroll")
+      ) {
+        sendOverlay({
+          type: "agent-pointer",
+          x: pointerX,
+          y: pointerY,
+          click: action.type !== "move" && action.type !== "drag",
+        });
+      }
+      if (
+        (action.type === "click" || action.type === "double_click" || action.type === "right_click") &&
+        action.x != null &&
+        action.y != null &&
+        pointOnBar(action.x, action.y)
+      ) {
+        notes.push(`Skipped ${cmd.raw}: that point is on the Opendive control bar. Choose another target.`);
+        continue;
+      }
+      const started = Date.now();
+      let res: ExecResult;
+      try {
+        switch (action.type) {
+          case "move":
+            res = await executor.move(action.x ?? 0, action.y ?? 0, signal);
+            break;
+          case "click":
+            res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
+            break;
+          case "double_click":
+            res = await executor.click(action.x ?? 0, action.y ?? 0, "left", 2, signal);
+            break;
+          case "right_click":
+            res = await executor.click(action.x ?? 0, action.y ?? 0, "right", 1, signal);
+            break;
+          case "drag":
+            res = await executor.drag(action.from_x ?? 0, action.from_y ?? 0, action.to_x ?? 0, action.to_y ?? 0, signal);
+            break;
+          case "scroll":
+            res = await executor.scroll(action.x, action.y, action.dx ?? 0, action.dy ?? 0, signal);
+            break;
+          case "type":
+            res = await executor.type(action.text ?? "", signal);
+            break;
+          case "key":
+            res = await executor.key(action.keys ?? [], signal);
+            break;
+          case "wait":
+            await abortableLiveWait(Math.min(10_000, Math.max(0, action.ms ?? 500)), signal);
+            res = { ok: true, detail: "waited" };
+            break;
+          case "launch":
+            res = await executor.launch(action.target ?? "");
+            break;
+          default:
+            res = { ok: false, error: `unsupported action ${(action as Action).type}` };
+        }
+      } catch (err) {
+        res = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      if (signal.aborted && res.ok) {
+        // A user interrupt or stop during a long action overrides its success.
+        res = { ok: false, error: "interrupted by user" };
+      }
+      if (!executor.reportsPointer && action.type === "drag" && action.to_x != null && action.to_y != null) {
+        sendOverlay({ type: "agent-pointer", x: action.to_x, y: action.to_y, click: false });
+        const dragX = typeof mappedAction.to_x === "number" ? mappedAction.to_x : targetPointerX;
+        const dragY = typeof mappedAction.to_y === "number" ? mappedAction.to_y : targetPointerY;
+        liveInputArbiter.noteAgentPointer(dragX ?? 0, dragY ?? 0);
+      }
+      sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: Date.now() - started });
+      liveRecords.push({ action, ok: res.ok, error: res.error, startedAt: started, finishedAt: Date.now() });
+      let note = res.ok ? `${cmd.raw}: ok` : `${cmd.raw}: failed ${res.error || "error"}`;
+      if (res.ok && action.type === "launch") {
+        note += " (launching; the window may still be opening, look at the next frame before clicking)";
+      }
+      notes.push(note);
+      // Pointer actions need a short beat for the UI to settle; keyboard input
+      // can chain almost immediately (click, type, press Return).
+      await abortableLiveWait(liveLineWaitMs(action.type), signal);
     }
-    if (!executor.reportsPointer && action.type === "drag" && action.to_x != null && action.to_y != null) {
-      sendOverlay({ type: "agent-pointer", x: action.to_x, y: action.to_y, click: false });
-    }
-    sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: Date.now() - started });
-    liveRecords.push({ action, ok: res.ok, error: res.error, startedAt: started, finishedAt: Date.now() });
-    if (pointerX != null && pointerY != null) {
-      const display = screen.getPrimaryDisplay();
-      const b = display.bounds;
-      expectedPointer = { x: b.x + (pointerX / 1000) * b.width, y: b.y + (pointerY / 1000) * b.height };
-    }
-    let note = res.ok ? `${cmd.raw}: ok` : `${cmd.raw}: failed ${res.error || "error"}`;
-    if (res.ok && action.type === "launch") {
-      note += " (launching; the window may still be opening, look at the next frame before clicking)";
-    }
-    notes.push(note);
-    // Pointer actions need a short beat for the UI to settle; keyboard input
-    // can chain almost immediately (click, type, press Return).
-    await abortableLiveWait(liveLineWaitMs(action.type), signal);
+    return notes.join("; ") || "Executed";
+  } finally {
+    batchDone = true;
+    endInputControl();
+    outerSignal.removeEventListener("abort", onOuterAbort);
+    void pointerPoll.catch(() => {});
   }
-  return notes.join("; ") || "Executed";
 }
 
 function liveCallCacheKey(name: string, id: string): string {
@@ -2282,6 +2585,9 @@ function tryAcquireLiveAct(owner: string): (() => void) | null {
 
 function deliverLiveNote(text: string): void {
   const backend = liveBackend;
+  // Local turns are request/response from fresh frames; async notes are not
+  // user requests and would be misread as commands by the small model.
+  if (backend?.provider === "local") return;
   if (backend && liveReady) {
     try {
       backend.sendText(text);
@@ -2295,6 +2601,10 @@ function deliverLiveNote(text: string): void {
 }
 
 function flushLiveNotes(backend: LiveBackend): void {
+  if (backend.provider === "local") {
+    livePendingNotes.length = 0;
+    return;
+  }
   while (livePendingNotes.length) {
     const text = livePendingNotes.shift();
     if (!text) continue;
@@ -2386,7 +2696,35 @@ async function handleLiveLocalUtterance(
     numbered: currentNumberedControls(),
     workflows: loadWorkflows(workflowsFile()),
   });
-  if (!command) return;
+  if (!command) {
+    const lane = chooseExecutionLane({
+      hasLocalCommand: false,
+      needsVision: true,
+      ambiguous: false,
+      risky: false,
+      deciderAvailable: isLocalDeciderBackend(cfg.deciderBackend),
+    });
+    console.error(`[live] lane ${lane.lane} (${lane.reason})`);
+    // Local live provider uses Whisper transcripts as its text input.
+    const backend = liveBackend;
+    if (backend?.provider === "local") {
+      if (liveReady) {
+        console.error(`[live] local lane -> local model (transcript ${Date.now() - started}ms, ${transcript.source}):`, JSON.stringify(transcript.text));
+        backend.sendText(transcript.text);
+      } else {
+        console.error("[live] local transcript before session ready:", JSON.stringify(transcript.text));
+      }
+    }
+    return;
+  }
+  const lane = chooseExecutionLane({
+    hasLocalCommand: true,
+    needsVision: false,
+    ambiguous: false,
+    risky: false,
+    deciderAvailable: isLocalDeciderBackend(cfg.deciderBackend),
+  });
+  console.error(`[live] lane ${lane.lane} (${lane.reason})`);
   await executeLocalLiveCommand(token, command, transcript.source, Date.now() - started);
 }
 
@@ -2412,172 +2750,179 @@ function runWorkflowMetaCommand(command: LiveLocalCommand): { ok: boolean; summa
   return { ok: false, summary: "" };
 }
 
-async function executeLocalLiveCommand(
-  token: object,
+interface LocalCommandOutcome {
+  handled: boolean;
+  ok: boolean;
+  error?: string;
+  output?: string;
+  stopped?: boolean;
+}
+
+function localCommandAction(command: LiveLocalCommand): Action | null {
+  if (
+    command.kind === "scroll" ||
+    command.kind === "key" ||
+    command.kind === "click-number" ||
+    command.kind === "action"
+  ) {
+    return command.action;
+  }
+  return null;
+}
+
+function localCommandFailed(output: string): boolean {
+  return /: failed\b|Denied by user|Skipped |Rejected lines|No screen-control session|Stopped by user|blocked \(|interrupted by user/i.test(
+    output,
+  );
+}
+
+/**
+ * Shared local command runner. Voice shortcuts, typed prompts and workflows
+ * all build the same LiveLine list and pass through executeLiveCommands, so
+ * mode, confirmation, verification, kill switch and duplicate suppression are
+ * identical to model actions.
+ */
+async function runLocalLiveCommand(
   command: LiveLocalCommand,
-  transcriptSource: string,
-  transcriptMs: number,
-): Promise<void> {
-  if (liveLocalToken !== token) return;
+  opts: { token?: object; origin: "voice" | "typed"; transcriptSource?: string; transcriptMs?: number },
+): Promise<LocalCommandOutcome> {
+  if (opts.token && liveLocalToken !== opts.token) return { handled: true, ok: false, error: "Stopped." };
   const started = Date.now();
   if (command.kind === "stop") {
-    liveActionAbort?.abort();
-    liveDelegateAbort?.abort();
-    try {
-      liveDelegateSession?.stop();
-    } catch {
-      /* ignore */
-    }
+    await stopActive("Stopped by user");
     sendBar({ type: "done", summary: "Stopped." });
     rememberLive("action", `${command.phrase} -> stopped locally`);
     deliverLiveNote(localCommandNote(command));
-    console.error(`[live] local command stop in ${Date.now() - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`);
-    return;
+    console.error(`[live] local command stop in ${Date.now() - started}ms`);
+    return { handled: true, ok: true, stopped: true, output: "Stopped." };
   }
   if (command.kind === "workflow-list" || command.kind === "workflow-save" || command.kind === "workflow-delete") {
     const meta = runWorkflowMetaCommand(command);
     sendBar(meta.ok ? { type: "done", summary: meta.summary } : { type: "error", message: meta.summary });
     rememberLive("action", `${command.phrase} -> ${meta.summary}`.slice(0, 600));
     deliverLiveNote(meta.summary);
-    console.error(`[live] local workflow ${command.kind} ${meta.ok ? "ok" : "failed"} (transcript ${transcriptMs}ms, ${transcriptSource})`);
-    return;
+    console.error(`[live] local workflow ${command.kind} ${meta.ok ? "ok" : "failed"}`);
+    return { handled: true, ok: meta.ok, error: meta.ok ? undefined : meta.summary, output: meta.summary };
   }
   const executor = liveExecutor;
-  if (!executor) return;
-  let release = tryAcquireLiveAct(`local:${command.kind}`);
+  const signal = liveAbort?.signal;
+  if (!executor || !signal || signal.aborted || liveBackend === null) {
+    return { handled: true, ok: false, error: "No live session is open." };
+  }
+  let release = tryAcquireLiveAct(`${opts.origin}:${command.kind}`);
   if (!release) {
-    liveActionAbort?.abort();
+    if (opts.origin === "voice") liveActionAbort?.abort();
     const deadline = Date.now() + 300;
     while (!release && Date.now() < deadline) {
       await sleep(20);
-      if (liveLocalToken !== token) return;
-      release = tryAcquireLiveAct(`local:${command.kind}`);
+      if (opts.token && liveLocalToken !== opts.token) return { handled: true, ok: false, error: "Stopped." };
+      if (signal.aborted) return { handled: true, ok: false, error: "Stopped." };
+      release = tryAcquireLiveAct(`${opts.origin}:${command.kind}`);
     }
   }
+  if (!release) return { handled: true, ok: false, error: "Busy: another action is still running." };
   const recordAt = Date.now();
   // Record before awaiting the executor so a fast model duplicate is suppressed
   // while the local action is still in flight.
   liveLocalRecent = recordLocalExecution(liveLocalRecent, command.signature, command.summary, recordAt);
   let succeeded = false;
   try {
-    if (liveLocalToken !== token) return;
-    const action =
-      command.kind === "scroll" || command.kind === "key" || command.kind === "click-number" ? command.action : null;
-    const signal = liveAbort?.signal;
-    let res: ExecResult;
-    let extraNote = "";
+    if (opts.token && liveLocalToken !== opts.token) return { handled: true, ok: false, error: "Stopped." };
+    let commands: LiveLine[] = [];
+    let rejected: string[] = [];
+    let taskContext = "local command";
     if (command.kind === "workflow-run") {
-      if (!signal || liveBackend === null) {
-        res = { ok: false, error: "No live session is open." };
-      } else {
-        const workflowOutput = await executeLiveLines(command.lines, signal, `workflow ${command.workflow}`);
-        const failed = /: failed\b|Denied by user|Skipped |Rejected lines|No screen-control session|Stopped by user/.test(workflowOutput);
-        res = failed ? { ok: false, error: workflowOutput.slice(-200) } : { ok: true, detail: workflowOutput };
-        extraNote = ` Result: ${workflowOutput.slice(0, 300)}`;
-      }
-    } else if (!action) {
-      return;
-    } else if (action.type === "scroll") {
-      // undefined x/y keeps the pointer where the user left it.
-      res = await executor.scroll(undefined, undefined, action.dx ?? 0, action.dy ?? 0, signal);
-    } else if (action.type === "key") {
-      res = await executor.key(action.keys ?? [], signal);
-    } else if (action.type === "click") {
-      res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
-      if (!executor.reportsPointer && action.x != null && action.y != null) {
-        sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
-      }
+      const parsed = parseLiveLines(command.lines);
+      commands = parsed.commands;
+      rejected = parsed.rejected;
+      taskContext = `workflow ${command.workflow}`;
     } else {
-      return;
+      const action = localCommandAction(command);
+      if (!action) return { handled: true, ok: false, error: "Nothing to execute." };
+      commands = [{ kind: "action", action, raw: command.phrase }];
     }
+    if (!commands.length) {
+      return { handled: true, ok: false, error: rejected.length ? `Rejected lines: ${rejected.join(" | ")}` : "No executable lines." };
+    }
+    const output = await executeLiveCommands(commands, signal, { taskContext, rejected });
+    const failed = localCommandFailed(output);
     const finished = Date.now();
-    succeeded = res.ok;
-    if (action) {
-      sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error, execMs: finished - started });
-    } else {
-      sendBar(res.ok ? { type: "done", summary: command.summary } : { type: "error", message: res.error || command.summary });
-    }
-    if (res.ok) {
+    succeeded = !failed;
+    if (succeeded) {
       liveLocalRecent = recordLocalExecution(liveLocalRecent, command.signature, command.summary, finished);
       liveLastActionAt = finished;
     }
-    rememberLive("action", `${command.phrase} -> ${res.ok ? "ok locally" : `failed ${res.error || "error"}`}`.slice(0, 600));
-    console.error(
-      `[live] local command ${command.kind} ${res.ok ? "ok" : "failed"} in ${finished - started}ms (transcript ${transcriptMs}ms, ${transcriptSource})`,
+    const action = localCommandAction(command);
+    if (command.kind === "workflow-run" || (action && (action.type === "annotate" || action.type === "wait"))) {
+      sendBar(
+        succeeded
+          ? { type: "done", summary: command.summary }
+          : { type: "error", message: output.slice(-240) || command.summary },
+      );
+    }
+    rememberLive("action", `${command.phrase} -> ${succeeded ? "ok locally" : `failed ${output.slice(-160)}`}`.slice(0, 600));
+    const timing = opts.transcriptMs ? ` (transcript ${opts.transcriptMs}ms, ${opts.transcriptSource || "unknown"})` : "";
+    console.error(`[live] local command ${command.kind} ${succeeded ? "ok" : "failed"} in ${finished - started}ms${timing}`);
+    deliverLiveNote(
+      succeeded
+        ? `${localCommandNote(command)}${command.kind === "workflow-run" ? ` Result: ${output.slice(0, 300)}` : ""}`
+        : `Local command failed: ${command.summary} Do not assume it ran.`,
     );
-    deliverLiveNote(`${localCommandNote(command)}${extraNote}`);
+    return { handled: true, ok: succeeded, error: succeeded ? undefined : output.slice(-300), output };
   } catch (err) {
-    console.error("[live] local command failed:", err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[live] local command failed:", message);
     deliverLiveNote(`Local command failed: ${command.summary} Do not assume it ran.`);
+    return { handled: true, ok: false, error: message };
   } finally {
     if (!succeeded) {
       liveLocalRecent = liveLocalRecent.filter((r) => !(r.at === recordAt && r.signature === command.signature));
     }
-    release?.();
+    release();
   }
 }
 
-/** Typed prompt local commands: numbered picks and workflows, without the model. */
+async function executeLocalLiveCommand(
+  token: object,
+  command: LiveLocalCommand,
+  transcriptSource: string,
+  transcriptMs: number,
+): Promise<void> {
+  await runLocalLiveCommand(command, { token, origin: "voice", transcriptSource, transcriptMs });
+}
+
+/** Typed prompt local commands: shortcuts, workflows and numbered picks. */
 async function tryHandleTypedLocalCommand(
   task: string,
 ): Promise<{ handled: boolean; ok?: boolean; error?: string }> {
   const workflows = loadWorkflows(workflowsFile());
   const command = parseLiveLocalCommand(task, { numbered: currentNumberedControls(), workflows });
   if (!command) return { handled: false };
-  if (command.kind === "workflow-list" || command.kind === "workflow-save" || command.kind === "workflow-delete") {
-    const meta = runWorkflowMetaCommand(command);
-    sendBar(meta.ok ? { type: "done", summary: meta.summary } : { type: "error", message: meta.summary });
-    rememberLive("action", `${command.phrase} -> ${meta.summary}`.slice(0, 600));
-    if (liveBackend && liveReady) deliverLiveNote(meta.summary);
-    return meta.ok ? { handled: true, ok: true } : { handled: true, ok: false, error: meta.summary };
-  }
-  if (command.kind !== "click-number" && command.kind !== "workflow-run") return { handled: false };
-  const executor = liveExecutor;
-  const signal = liveAbort?.signal;
-  if (!executor || !signal || signal.aborted || liveBackend === null) {
-    return {
-      handled: true,
-      ok: false,
-      error: "Start the live session first, then run workflows or click numbered controls.",
-    };
-  }
-  let release = tryAcquireLiveAct(`typed:${command.kind}`);
-  const deadline = Date.now() + 300;
-  while (!release && Date.now() < deadline) {
-    await sleep(20);
-    release = tryAcquireLiveAct(`typed:${command.kind}`);
-  }
-  if (!release) return { handled: true, ok: false, error: "Busy: another action is still running." };
-  try {
-    let res: ExecResult;
-    let extraNote = "";
-    if (command.kind === "click-number") {
-      const action = command.action;
-      res = await executor.click(action.x ?? 0, action.y ?? 0, action.button ?? "left", 1, signal);
-      if (!executor.reportsPointer && action.x != null && action.y != null) {
-        sendOverlay({ type: "agent-pointer", x: action.x, y: action.y, click: true });
-      }
-      sendBar({ type: "exec", step: 0, action, ok: res.ok, error: res.error });
-    } else {
-      const output = await executeLiveLines(command.lines, signal, `workflow ${command.workflow}`);
-      const failed = /: failed\b|Denied by user|Skipped |Rejected lines|No screen-control session|Stopped by user/.test(output);
-      res = failed ? { ok: false, error: output.slice(-200) } : { ok: true, detail: output };
-      extraNote = ` Result: ${output.slice(0, 300)}`;
-      sendBar(res.ok ? { type: "done", summary: command.summary } : { type: "error", message: res.error || command.summary });
+  const lane = chooseExecutionLane({
+    hasLocalCommand: true,
+    needsVision: false,
+    ambiguous: false,
+    risky: false,
+    deciderAvailable: isLocalDeciderBackend(cfg.deciderBackend),
+  });
+  console.error(`[live] typed lane ${lane.lane} (${lane.reason})`);
+  const liveActive = Boolean(liveExecutor && liveAbort && !liveAbort.signal.aborted && liveBackend !== null);
+  const meta =
+    command.kind === "workflow-list" || command.kind === "workflow-save" || command.kind === "workflow-delete";
+  if (!liveActive && command.kind !== "stop" && !meta) {
+    if (command.kind === "workflow-run" || command.kind === "click-number") {
+      return {
+        handled: true,
+        ok: false,
+        error: "Start the live session first, then run workflows or click numbered controls.",
+      };
     }
-    rememberLive("action", `${command.phrase} -> ${res.ok ? "ok locally" : `failed ${res.error || "error"}`}`.slice(0, 600));
-    if (res.ok) {
-      liveLastActionAt = Date.now();
-      deliverLiveNote(`${localCommandNote(command)}${extraNote}`);
-      return { handled: true, ok: true };
-    }
-    deliverLiveNote(`Local command failed: ${command.summary} Do not assume it ran.`);
-    return { handled: true, ok: false, error: res.error || command.summary };
-  } catch (err) {
-    return { handled: true, ok: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    release();
+    // Launch and other local shortcuts still use the normal task path when the
+    // live session is not open (the launch branch is mode-gated there).
+    return { handled: false };
   }
+  const outcome = await runLocalLiveCommand(command, { origin: "typed" });
+  return { handled: true, ok: outcome.ok, error: outcome.error };
 }
 
 async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: string; args: Record<string, unknown> }[]): Promise<void> {
@@ -2594,7 +2939,12 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       if (liveBackend === backend) {
         const rawFrame = cached.frame ?? liveBus?.latest()?.jpeg;
         const safeFrame = rawFrame ? await protectFrameForModel(rawFrame, liveBus?.latest()) : null;
-        backend.sendToolResult(call.id, call.name, cached.output, safeFrame ?? undefined);
+        backend.sendToolResult(
+          call.id,
+          call.name,
+          cached.output,
+          safeFrame ? prepareLiveFrameForBackend(backend, safeFrame) : undefined,
+        );
       }
       continue;
     }
@@ -2676,7 +3026,10 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
                 x: c.action.x ?? c.action.from_x ?? 500,
                 y: c.action.y ?? c.action.from_y ?? 500,
               }));
-            const staleCheck = checkPointerTargetsStale(liveModelFrameThumb, latestThumb, pointers);
+            const pointerPixels = latestThumb
+              ? pointers.map((p) => gridToStreamPixels(p.x, p.y, latestThumb.width, latestThumb.height))
+              : [];
+            const staleCheck = verifyTargetPatches(liveModelFrameThumb, latestThumb, pointerPixels);
             const stale = staleCheck.stale;
             if (stale) {
               freshFrame = latestJpeg;
@@ -2919,6 +3272,60 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
           evaluation.facts.join(" ") +
           "\nVerify the claim from these facts and the fresh frame attached. Do not claim success unless changed is true or the visible controls and frame confirm it.";
         freshFrame = frame?.jpeg ?? liveBus?.latest()?.jpeg;
+      } else if (handlerName === "system") {
+        const ac = new AbortController();
+        const outer = liveAbort?.signal;
+        const onOuter = () => ac.abort();
+        if (outer?.aborted) ac.abort();
+        else outer?.addEventListener("abort", onOuter, { once: true });
+        const prevInterrupt = liveInputInterrupt;
+        liveInputInterrupt = () => {
+          ac.abort();
+          prevInterrupt?.();
+        };
+        releaseLock = tryAcquireLiveAct(`system:${cacheKey}`);
+        if (!releaseLock) {
+          output = "Busy: another action is still running. Wait for its result or the next frame before acting again.";
+          freshFrame = liveBus?.latest()?.jpeg;
+          outer?.removeEventListener("abort", onOuter);
+          liveInputInterrupt = prevInterrupt;
+        } else {
+          liveActionAbort = ac;
+          liveActiveCallId = call.id;
+          try {
+            console.error("[live] system call:", JSON.stringify(call.args));
+            const result = await executeSystemCall(call.args, {
+              mode: effectiveControlMode(),
+              backend: getSystemBackend(),
+              confirmActions: cfg.confirm,
+              requestConfirmation: async (question, signal) => {
+                setState("waiting_for_user", "Approve this system action in the island");
+                const approved = await requestConfirmation(question, signal ?? ac.signal, null);
+                setState(liveReady ? "listening" : "working");
+                return approved;
+              },
+              act: async (lines, signal) => {
+                const actSignal = signal ?? ac.signal;
+                return executeLiveLines(lines, actSignal, `system workflow: ${call.name}`);
+              },
+              signal: ac.signal,
+            });
+            output = result.output || systemResultNotice(result);
+            sendBar({ type: "notice", message: systemResultNotice(result) });
+            rememberLive(
+              "action",
+              `system ${String(call.args?.op || "")} -> ${result.ok ? "ok" : "failed"}: ${result.summary}`.slice(0, 600),
+            );
+            console.error(
+              `[live] system result ok=${result.ok} gated=${Boolean(result.gated)} denied=${Boolean(result.denied)} error=${result.error || ""}`,
+            );
+          } finally {
+            if (liveActionAbort === ac) liveActionAbort = null;
+            if (liveActiveCallId === call.id) liveActiveCallId = null;
+            liveInputInterrupt = prevInterrupt;
+            outer?.removeEventListener("abort", onOuter);
+          }
+        }
       } else if (handlerName === "task") {
         output = await handleLiveTaskCall(backend, call.id, String(call.args.op || "status"), String(call.args.text || ""));
       } else if (handlerName === "say") {
@@ -2967,7 +3374,12 @@ async function handleLiveCalls(backend: LiveBackend, calls: { id: string; name: 
       const frameAge = liveBus?.latest() ? Date.now() - liveBus.latest()!.capturedAt : -1;
       console.error(`[live] tool result ${call.name} + frame age ${frameAge}ms`);
       liveLastToolResultAt = Date.now();
-      backend.sendToolResult(call.id, call.name, output, safeFreshFrame);
+      backend.sendToolResult(
+        call.id,
+        call.name,
+        output,
+        safeFreshFrame ? prepareLiveFrameForBackend(backend, safeFreshFrame) : undefined,
+      );
       answered = true;
       storeAnsweredCall(cacheKey, { output, frame: safeFreshFrame });
       console.error(`[live] latency call->result ${Date.now() - callStarted}ms (${call.name})`);
@@ -3253,41 +3665,50 @@ interface AtspiResolution {
 }
 
 async function resolveAtspiTarget(action: Action, target: string, signal?: AbortSignal): Promise<AtspiResolution> {
-  const pinnedWindow = action.window?.trim() || "";
-  const pinnedControl = action.control?.trim() || "";
+  const pinnedBase = extractElementRef(action);
+  // Verification compares tokens and, when present, screen geometry. Action
+  // coordinates are 0..1000 grid cells, not desktop pixels, so they are left
+  // out of the pinned ref; the fresh match supplies the real rectangle.
+  const pinned = { window: pinnedBase.window, control: pinnedBase.control, name: pinnedBase.name };
+  const pinnedWindow = pinned.window || "";
+  const pinnedControl = pinned.control || "";
   let match: AtspiMatchResult;
   if (pinnedWindow && pinnedControl) {
     // Tokens are the control identity: one fresh verification call, no
     // separate find spawn and no raw model-name exact comparison.
     match = await atspiMatches(pinnedWindow, pinnedControl, "", signal);
-    if (!match.ok) {
-      return {
-        ok: false,
-        error: `control "${target}" vanished or changed since it was located (${match.error || "no longer in its window"})`,
-      };
-    }
-    if (match.window && match.window !== pinnedWindow) {
-      return { ok: false, error: `active window changed for "${target}"` };
-    }
-    if (match.control && match.control !== pinnedControl) {
-      return { ok: false, error: `control "${target}" changed since it was located` };
-    }
   } else {
     // Text-only (or partial-token) target: fresh find + verify in one helper
     // invocation, returning canonical tokens from the re-query.
     match = await atspiResolve(target, pinnedWindow, signal);
-    if (!match.ok) {
-      return { ok: false, error: match.error || `no accessible control matched "${target}" in the active window` };
-    }
-    if (pinnedWindow && match.window && match.window !== pinnedWindow) {
-      return { ok: false, error: `active window changed for "${target}"` };
-    }
-    if (pinnedControl && match.control && match.control !== pinnedControl) {
-      return { ok: false, error: `control "${target}" changed since it was located` };
-    }
   }
-  const windowToken = match.window || pinnedWindow;
-  const controlToken = match.control || pinnedControl;
+  if (!match.ok) {
+    const why = match.error || `no accessible control matched "${target}" in the active window`;
+    return {
+      ok: false,
+      error: pinnedWindow && pinnedControl ? `control "${target}" vanished or changed since it was located (${why})` : why,
+    };
+  }
+  const fresh = freshRefFromMatch({
+    window: match.window,
+    control: match.control,
+    name: match.name,
+    x: match.x,
+    y: match.y,
+    width: match.width,
+    height: match.height,
+  });
+  const verdict = verifyElementRef(pinned, fresh, {
+    requireFreshTokens: true,
+    // Text-only targets use the helper's canonical name; the model's spoken
+    // label need not match it character for character.
+    matchName: false,
+  });
+  if (!verdict.ok) {
+    return { ok: false, error: `control "${target}" ${verdict.error || "changed since it was located"}` };
+  }
+  const windowToken = verdict.window || match.window || pinnedWindow;
+  const controlToken = verdict.control || match.control || pinnedControl;
   if (!windowToken || !controlToken) {
     return { ok: false, error: `accessible control "${target}" has no verification token` };
   }
@@ -4003,6 +4424,13 @@ async function handleLiveTaskCall(backend: LiveBackend, callId: string, op: stri
           decider: getDecider(),
           semanticContext: (action) => ({ label: action.target || undefined }),
           sensitiveActionReview: (action, history, signal) => sensitiveReturnReview(action, history, signal),
+    gateAction: (action) => {
+      const decision = checkControlMode(effectiveControlMode(), action);
+      if (!decision.allowed) {
+        sendBar({ type: "notice", message: decision.note || `Blocked (${decision.reason || "control-mode"})` });
+      }
+      return decision;
+    },
           ui: {
             status: () => {},
             confirm: async (question, signal, meta) => {
@@ -4249,62 +4677,77 @@ function thumbChanged(prev: GrayThumb | null, next: GrayThumb | null): boolean {
   return diffGray(prev.data, next.data, prev.width, prev.height).changed;
 }
 
+/** Downscale a protected frame for the local live backend; cloud providers keep full frames. */
+function prepareLiveFrameForBackend(backend: LiveBackend, jpeg: Buffer, dims?: { width: number; height: number }): Buffer {
+  if (backend.provider !== "local" || cfg.modelImageMaxEdge <= 0) return jpeg;
+  const latest = liveBus?.latest();
+  const frame: Frame = {
+    id: latest?.id ?? 0,
+    jpeg,
+    width: dims?.width ?? latest?.width ?? cfg.captureWidth,
+    height: dims?.height ?? latest?.height ?? cfg.captureHeight,
+    capturedAt: latest?.capturedAt ?? Date.now(),
+  };
+  return prepareFrameForModel(frame).jpeg;
+}
+
 /** Redact, send a frame, and remember it as the newest view the model has seen. */
 async function sendLiveFrame(backend: LiveBackend, frame: Frame): Promise<void> {
   if (liveBackend !== backend) return;
   const safe = await protectFrameForModel(frame.jpeg, { width: frame.width, height: frame.height });
   if (!safe || liveBackend !== backend) return;
   liveLastFrameSentAt = Date.now();
+  // Keep thumbnails on the raw source frame: stale checks compare this with
+  // raw frames from the bus, never with a downscaled copy.
   const thumb = grayThumb(frame.jpeg);
   if (thumb) liveModelFrameThumb = thumb;
-  backend.sendFrame(safe);
+  backend.sendFrame(prepareLiveFrameForBackend(backend, safe, { width: frame.width, height: frame.height }));
 }
 
 async function liveFrameLoop(bus: LiveFrameSource, backend: LiveBackend, signal: AbortSignal): Promise<void> {
   let lastId = bus.latest()?.id ?? 0;
   const maxFps = Math.max(0.1, backend.maxFps || 1);
-  const minGap = 1000 / maxFps;
-  const idleGap = Math.max(minGap, LIVE_IDLE_FRAME_GAP_MS);
+  const idleGap = Math.max(1000 / maxFps, LIVE_IDLE_FRAME_GAP_MS);
   while (!signal.aborted && liveBackend === backend) {
     const f = await bus.waitForNext(lastId, 500);
     if (signal.aborted || liveBackend !== backend) break;
-    const now = Date.now();
-    let changed = false;
-    if (f) {
-      lastId = Math.max(lastId, f.id);
-      if (liveReady) changed = thumbChanged(liveModelFrameThumb, grayThumb(f.jpeg));
-    }
-    if (!changed) {
-      // Idle keepalive (Freefall sends one too): a still screen produces no
-      // new frames, and an empty stream lets the live session time out.
-      if (liveReady && liveLastFrameSentAt && now - liveLastFrameSentAt > 60_000) {
-        const latest = bus.latest();
-        if (latest) {
-          lastId = Math.max(lastId, latest.id);
-          await sendLiveFrame(backend, latest);
-        }
-      }
-      continue;
-    }
-    // Freefall-style activity pacing, capped at the provider max fps:
-    // 1/maxFps while the user speaks, the agent acts or a delegate runs;
-    // a slower idle gap (3 s) for a quiet screen. Sleep in short slices so a
-    // speech_start or action wake-up shortens the remaining wait at once.
-    while (!signal.aborted && liveBackend === backend) {
+    if (f) lastId = Math.max(lastId, f.id);
+    // Re-evaluate after every wait: the activity window, keepalive timer and
+    // newest pixels can all change while the loop is sleeping.
+    for (;;) {
+      if (signal.aborted || liveBackend !== backend) break;
+      const latest = bus.latest();
+      if (!latest) break;
+      const thumb = grayThumb(latest.jpeg);
+      const changed = liveReady ? thumbChanged(liveModelFrameThumb, thumb) : false;
+      const now = Date.now();
       const active =
-        liveUserSpeaking || Date.now() - liveLastActionAt < LIVE_ACTIVE_WINDOW_MS || liveDelegateRunning || Boolean(liveDelegateSession);
-      const wait = active ? minGap : idleGap;
-      const remain = wait - (Date.now() - liveLastFrameSentAt);
-      if (remain <= 0) break;
-      await abortableLiveWait(Math.min(remain, 200), signal);
+        liveUserSpeaking ||
+        now - liveLastActionAt < LIVE_ACTIVE_WINDOW_MS ||
+        liveDelegateRunning ||
+        Boolean(liveDelegateSession);
+      const decision = decideFrameGate({
+        changed,
+        ready: liveReady,
+        now,
+        lastSentAt: liveLastFrameSentAt,
+        active,
+        maxFps,
+        idleGapMs: idleGap,
+        keepaliveMs: 60_000,
+      });
+      if (decision.action === "send" || decision.action === "keepalive") {
+        lastId = Math.max(lastId, latest.id);
+        await sendLiveFrame(backend, latest);
+        break;
+      }
+      if (decision.action === "wait") {
+        // Sleep in short slices so speech/action activity shortens the wait.
+        await abortableLiveWait(Math.min(Math.max(1, decision.waitMs), 200), signal);
+        continue;
+      }
+      break;
     }
-    if (signal.aborted || liveBackend !== backend) break;
-    // Send the newest frame, not the one that triggered the wait.
-    const fresh = bus.latest() ?? f!;
-    lastId = Math.max(lastId, fresh.id);
-    const freshThumb = grayThumb(fresh.jpeg);
-    if (!thumbChanged(liveModelFrameThumb, freshThumb)) continue;
-    await sendLiveFrame(backend, fresh);
   }
 }
 
@@ -4436,6 +4879,14 @@ function cleanupLive(): void {
   liveSpeechEndedAt = 0;
   liveReconnectAttempts = 0;
   liveResumeHandle = null;
+  setKillSwitchShortcut(false);
+  liveInputInterrupt = null;
+  liveInputArbiter.endAgentInput();
+  liveActingDepth = 0;
+  liveInputArbiterDepth = 0;
+  lastUserKey = "";
+  lastUserKeyAt = 0;
+  killSwitchState = { armedAt: null };
   if (process.platform !== "linux") sendBar({ type: "live-mic", active: false });
   sendOverlay({ type: "agent-pointer-hide" });
 }
@@ -4462,6 +4913,7 @@ function liveBackendOptions() {
     model: liveModelName(),
     prompt: LIVE_PROMPT + liveHistoryPrompt(),
     tools: LIVE_TOOLS,
+    baseURL: cfg.localLiveUrl,
     resumeHandle: liveResumeHandle || undefined,
     onResumeHandle: (handle: string) => {
       liveResumeHandle = handle;
@@ -4555,7 +5007,7 @@ async function startLiveSession(): Promise<void> {
     return;
   }
   const aecPromise: Promise<EchoCancelSource | null> =
-    process.platform === "linux" && cfg.voiceInput === "default"
+    process.platform === "linux" && cfg.voiceInput === "default" && cfg.liveProvider !== "local"
       ? createEchoCancelSource().catch(() => null)
       : Promise.resolve(null);
   let captureExited = false;
@@ -4680,10 +5132,12 @@ async function startLiveSession(): Promise<void> {
     const backend = createLiveBackend(cfg.liveProvider, liveBackendOptions());
     liveBackend = backend;
     backend.onEvent((ev) => handleLiveEvent(ev, backend));
-    if (process.platform === "linux") {
+    if (process.platform === "linux" && cfg.liveProvider !== "local") {
       // Pair the default mic with the speaker using echo cancellation so video
       // or music playing on the laptop is subtracted before it reaches the
       // model. Explicit inputs (for example tts_sink.monitor) are left alone.
+      // The local live provider gets its text from the local Whisper lane and
+      // does not open a second continuous cloud-audio mic stream.
       let micInput = cfg.voiceInput;
       if (micInput === "default" && !liveAec) {
         const aec = await aecPromise;
@@ -5009,6 +5463,11 @@ function settingsPayload(): Record<string, unknown> {
     },
     firstRunCompleted: storedSettings.firstRunCompleted === true,
     offlineDemo: cfg.offlineDemo,
+    controlMode: effectiveControlMode(),
+    controlModeInfo: controlModeInfo(effectiveControlMode()),
+    controlModes: CONTROL_MODE_INFO,
+    controlModeEnvLocked: envForcesControlMode,
+    controlModeEnv: envForcesControlMode ? envControlMode : "",
     voiceAsrProvider: cfg.voiceAsrProvider,
     whisperModel: cfg.whisperModel ? path.basename(cfg.whisperModel) : "",
     voiceConfigured: cfg.voiceConfigured,
@@ -5185,7 +5644,12 @@ function registerIpc(): void {
           ? `OpenAI Realtime (${cfg.openaiRealtimeModel})`
           : cfg.liveProvider === "openrouter"
             ? `OpenRouter realtime (${cfg.openrouterLiveModel})`
-            : "off",
+            : cfg.liveProvider === "local"
+              ? `Local live (${cfg.localLiveModel})`
+              : "off",
+    controlMode: effectiveControlMode(),
+    controlModeInfo: controlModeInfo(effectiveControlMode()),
+    controlModeEnvLocked: envForcesControlMode,
     alwaysListen: cfg.alwaysListen,
     virtualDefault: cfg.virtual,
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
@@ -5540,6 +6004,24 @@ function registerIpc(): void {
     }
 
     let providerChanged = false;
+    let controlModeChanged = false;
+    if (patch.controlMode !== undefined) {
+      const mode = normalizeControlMode(patch.controlMode);
+      if (!mode) return { ok: false, error: "Unsupported control mode." };
+      if (envForcesControlMode) {
+        if (mode !== envControlMode) {
+          return {
+            ok: false,
+            error: `Control mode is locked to ${envControlMode} by OPENDIVE_CONTROL_MODE/OPENDIVE_DRY_RUN in the environment.`,
+          };
+        }
+      } else if (mode !== configuredControlMode) {
+        configuredControlMode = mode;
+        cfg.controlMode = mode;
+        settings.controlMode = mode;
+        controlModeChanged = true;
+      }
+    }
     if (typeof patch.liveProvider === "string") {
       if (!["auto", "gemini", "openai", "openrouter", "none"].includes(patch.liveProvider)) {
         return { ok: false, error: "Unsupported live provider." };
@@ -5602,6 +6084,16 @@ function registerIpc(): void {
     }
     // Keep the island and settings panel in sync with any changed fields.
     sendBar({ type: "appearance", glassLevel: cfg.glassLevel });
+    if (controlModeChanged) {
+      const info = controlModeInfo(effectiveControlMode());
+      rememberLive("action", `mode -> ${info.label}`);
+      sendBar({ type: "control-mode", mode: info.id, label: info.label, description: info.description });
+      sendBar({ type: "notice", message: `Control mode: ${info.label}. ${info.description}` });
+      sendOverlay({ type: "status", state: info.id === "drive" ? (liveReady ? "listening" : "idle") : "idle" });
+      if (settingsWin && !settingsWin.isDestroyed()) {
+        settingsWin.webContents.send("opendive:event", { type: "control-mode", mode: info.id, label: info.label });
+      }
+    }
     return { ok: true, settings: settingsPayload() };
   });
 
@@ -5665,6 +6157,13 @@ function registerIpc(): void {
 
   ipcMain.on("opendive:confirm-response", (_evt, id: number, approved: boolean) => {
     resolveConfirm(Number(id), approved === true);
+  });
+
+  ipcMain.on("opendive:key", (evt, key: unknown) => {
+    const sender = evt.sender;
+    if (!isTrustedSender(sender, liveWindowContents([bar, overlay]))) return;
+    if (typeof key !== "string" || key.length === 0 || key.length > 32) return;
+    handleUserKey(key, "renderer");
   });
 }
 

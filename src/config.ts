@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parseControlModeEnv, type ControlMode } from "./core/controlMode";
 
 export function findRepoRoot(start: string = __dirname): string {
   let dir = path.resolve(start);
@@ -43,6 +44,40 @@ export type ProviderId = "deepseek" | "nim" | "openrouter" | "ollama" | "compati
 
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 export const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
+export const LOCAL_LIVE_DEFAULT_URL = "http://127.0.0.1:8094/v1";
+export const LOCAL_LIVE_DEFAULT_MODEL = "lfm3-omni-2b";
+
+/** Local live servers are loopback-only HTTP OpenAI-compatible endpoints. */
+export function normalizeLocalLiveUrl(raw: string): string {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:") return "";
+    if (url.username || url.password) return "";
+    const host = url.hostname.toLowerCase();
+    if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) return "";
+    return trimmed;
+  } catch {
+    return "";
+  }
+}
+
+export type LiveProviderId = "gemini" | "openai" | "openrouter" | "local" | "none";
+
+export function selectLiveProvider(
+  requested: string,
+  available: { gemini: boolean; openrouter: boolean; openai: boolean; local: boolean },
+): LiveProviderId {
+  const pref = String(requested || "auto").trim().toLowerCase();
+  if (pref === "gemini") return available.gemini ? "gemini" : "none";
+  if (pref === "openai") return available.openai ? "openai" : "none";
+  if (pref === "openrouter") return available.openrouter ? "openrouter" : "none";
+  // Local is strictly opt-in: auto never selects it.
+  if (pref === "local") return available.local ? "local" : "none";
+  if (pref === "none") return "none";
+  return available.gemini ? "gemini" : available.openrouter ? "openrouter" : available.openai ? "openai" : "none";
+}
 
 export interface AppConfig {
   repoRoot: string;
@@ -82,7 +117,10 @@ export interface AppConfig {
   openaiRealtimeModel: string;
   openrouterApiKey: string;
   openrouterLiveModel: string;
-  liveProvider: "gemini" | "openai" | "openrouter" | "none";
+  /** Opt-in local live provider (loopback llama.cpp OpenAI-compatible server). */
+  localLiveUrl: string;
+  localLiveModel: string;
+  liveProvider: LiveProviderId;
   liveConfigured: boolean;
   /** Keep the microphone listening when the app is open and between tasks. */
   alwaysListen: boolean;
@@ -115,6 +153,8 @@ export interface AppConfig {
   deciderTimeoutMs: number;
   typesafeApiKey: string;
   typesafeBaseUrl: string;
+  /** Whole-computer control mode; dry-run when OPENDIVE_DRY_RUN is set. */
+  controlMode: ControlMode;
   /** Stream command lines from the background planner where supported (default on for DeepSeek). */
   streamPlanner: boolean;
 }
@@ -231,12 +271,16 @@ export function loadConfig(): AppConfig {
   const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   const openaiApiKey = (process.env.OPENAI_API_KEY || "").trim();
   const openrouterApiKey = openrouterKey;
+  const localLiveUrl = normalizeLocalLiveUrl(process.env.OPENDIVE_LOCAL_LIVE_URL || LOCAL_LIVE_DEFAULT_URL);
+  const localLiveModel = (process.env.OPENDIVE_LOCAL_LIVE_MODEL || LOCAL_LIVE_DEFAULT_MODEL).trim();
   const liveRequested = (process.env.OPENDIVE_LIVE_PROVIDER || "auto").trim().toLowerCase();
-  let liveProvider: "gemini" | "openai" | "openrouter" | "none" = "none";
-  if (liveRequested === "gemini") liveProvider = geminiApiKey ? "gemini" : "none";
-  else if (liveRequested === "openai") liveProvider = openaiApiKey ? "openai" : "none";
-  else if (liveRequested === "openrouter") liveProvider = openrouterApiKey ? "openrouter" : "none";
-  else liveProvider = geminiApiKey ? "gemini" : openrouterApiKey ? "openrouter" : openaiApiKey ? "openai" : "none";
+  // Local is strictly opt-in: auto never selects it.
+  const liveProvider = selectLiveProvider(liveRequested, {
+    gemini: Boolean(geminiApiKey),
+    openrouter: Boolean(openrouterApiKey),
+    openai: Boolean(openaiApiKey),
+    local: Boolean(localLiveUrl && localLiveModel),
+  });
 
   // Speech-to-text selection: auto prefers local Whisper when installed, then
   // DeepSeek ASR, then NVIDIA NIM Omni. OPENDIVE_VOICE_ASR_PROVIDER forces one.
@@ -275,6 +319,8 @@ export function loadConfig(): AppConfig {
     openaiRealtimeModel: (process.env.OPENDIVE_OPENAI_REALTIME_MODEL || "gpt-realtime-2.1").trim(),
     openrouterApiKey,
     openrouterLiveModel: (process.env.OPENDIVE_OPENROUTER_LIVE_MODEL || "google/gemini-3.8-live").trim(),
+    localLiveUrl,
+    localLiveModel,
     liveProvider,
     liveConfigured: liveProvider !== "none",
     offlineDemo: boolEnv("OPENDIVE_OFFLINE_DEMO", false),
@@ -321,6 +367,7 @@ export function loadConfig(): AppConfig {
     deciderTimeoutMs: numberEnv("OPENDIVE_DECIDER_TIMEOUT_MS", 1500, 50, 10_000),
     typesafeApiKey: (process.env.TYPESAFE_API_KEY || "").trim(),
     typesafeBaseUrl: (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").trim().replace(/\/+$/, ""),
+    controlMode: parseControlModeEnv(process.env),
     streamPlanner: boolEnv("OPENDIVE_STREAM_PLANNER", provider === "deepseek"),
   };
 }

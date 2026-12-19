@@ -46,6 +46,16 @@
 
         <section class="card" style="--i: 1">
           <div class="card-head">
+            <h2>Control mode</h2>
+            <span class="chip" id="controlModeChip">...</span>
+          </div>
+          <p class="note">Whole-computer control level enforced locally before any action or system tool runs.</p>
+          <div class="mode-grid" id="controlModes" role="radiogroup" aria-label="Control mode"></div>
+          <p class="note" id="controlModeNote" hidden></p>
+        </section>
+
+        <section class="card" style="--i: 1">
+          <div class="card-head">
             <h2>Appearance</h2>
             <span class="hint" id="glassLabel">Balanced</span>
           </div>

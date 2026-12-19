@@ -708,13 +708,8 @@ export async function spawnLaunch(target: string): Promise<ExecResult> {
  * portal. It launches apps/URLs directly and rejects everything else.
  */
 export class LocalLaunchExecutor implements Executor {
-  async launch(_target: string): Promise<ExecResult> {
-    // Cursor-only policy: do not spawn apps or URLs in the background.
-    return {
-      ok: false,
-      error:
-        "background launch is disabled. Open things visibly with the cursor: click the address bar, dock icon, or app launcher, type, and press Return.",
-    };
+  async launch(target: string): Promise<ExecResult> {
+    return spawnLaunch(target);
   }
   private unsupported(action: string): Promise<ExecResult> {
     return Promise.resolve({ ok: false, error: `${action} needs desktop control` });

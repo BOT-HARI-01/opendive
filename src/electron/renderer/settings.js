@@ -44,6 +44,9 @@
     settingsPresetDesc: $("settingsPresetDesc"),
     settingsPresetError: $("settingsPresetError"),
     applyPreset: $("applyPreset"),
+    controlModes: $("controlModes"),
+    controlModeChip: $("controlModeChip"),
+    controlModeNote: $("controlModeNote"),
     permChecks: $("permChecks"),
     permChip: $("permChip"),
     permRefresh: $("permRefresh"),
@@ -55,6 +58,64 @@
   let currentSettings = null;
   let selectedPresetId = "gemini";
   let presetInitialized = false;
+  let selectedControlMode = "drive";
+  let controlModeEnvLocked = false;
+  let controlModeEnv = "";
+
+  function renderControlModes(modes) {
+    if (!el.controlModes) return;
+    const list = Array.isArray(modes) && modes.length
+      ? modes
+      : [
+          { id: "dry-run", label: "Dry run", description: "Preview and explain actions without executing anything." },
+          { id: "guide", label: "Guide", description: "Point and label on screen; never clicks, types, or runs tools." },
+          { id: "background", label: "Background", description: "Use files, terminal, settings, and app tools; blocks pointer and keyboard input." },
+          { id: "drive", label: "Drive", description: "Full visible pointer and keyboard control with confirmations." },
+        ];
+    el.controlModes.replaceChildren();
+    for (const mode of list) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "mode-card";
+      button.dataset.mode = mode.id;
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", mode.id === selectedControlMode ? "true" : "false");
+      button.disabled = controlModeEnvLocked;
+      const name = document.createElement("span");
+      name.className = "mode-name";
+      name.textContent = mode.label;
+      const desc = document.createElement("span");
+      desc.className = "mode-desc";
+      desc.textContent = mode.description;
+      button.appendChild(name);
+      button.appendChild(desc);
+      button.addEventListener("click", () => {
+        if (controlModeEnvLocked || selectedControlMode === mode.id) return;
+        selectedControlMode = mode.id;
+        renderControlModes(list);
+        updateControlModeLabels(list);
+      });
+      el.controlModes.appendChild(button);
+    }
+    updateControlModeLabels(list);
+  }
+
+  function updateControlModeLabels(modes) {
+    const active = modes.find((m) => m.id === selectedControlMode) || modes[modes.length - 1];
+    if (el.controlModeChip) {
+      el.controlModeChip.textContent = controlModeEnvLocked ? `${active.label} (locked)` : active.label;
+      el.controlModeChip.classList.toggle("off", !controlModeEnvLocked && selectedControlMode !== "drive");
+    }
+    if (el.controlModeNote) {
+      if (controlModeEnvLocked) {
+        el.controlModeNote.hidden = false;
+        el.controlModeNote.textContent = `Locked to ${active.label} by OPENDIVE_CONTROL_MODE or OPENDIVE_DRY_RUN in the environment.`;
+      } else {
+        el.controlModeNote.hidden = true;
+        el.controlModeNote.textContent = "";
+      }
+    }
+  }
 
   function applyUpdateState(u) {
     if (!u) return;
@@ -591,6 +652,10 @@
     }
     renderSettingsPresets();
     renderSettingsPresetDetail();
+    selectedControlMode = s.controlMode || "drive";
+    controlModeEnvLocked = !!s.controlModeEnvLocked;
+    controlModeEnv = s.controlModeEnv || "";
+    renderControlModes(s.controlModes);
     if (el.actorProviderLabel) {
       el.actorProviderLabel.textContent = `planner: ${s.actorProvider || "none"}${s.actorConfigured ? "" : " (not configured)"}${s.offlineDemo ? " · offline demo" : ""}`;
     }
@@ -696,6 +761,7 @@
       alwaysListen,
       voiceInput: el.voiceInput.value.trim() || "default",
       glassLevel: Number(el.glassRange.value) || 0,
+      controlMode: selectedControlMode,
     };
     saving = true;
     el.save.disabled = true;
@@ -735,6 +801,10 @@
     if (ev.type === "appearance" && typeof ev.glassLevel === "number") applyGlassLevel(ev.glassLevel);
     if (ev.type === "update") applyUpdateState(ev);
     if (ev.type === "chrome-accessibility") applyChromeAccessibility(ev.chromeAccessibility);
+    if (ev.type === "control-mode" && ev.mode) {
+      selectedControlMode = ev.mode;
+      renderControlModes(currentSettings?.controlModes);
+    }
   });
   el.save.addEventListener("click", () => void save());
   el.updateCheck.addEventListener("click", async () => {
