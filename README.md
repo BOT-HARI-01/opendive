@@ -111,7 +111,7 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 | OpenAI Realtime | Real-time voice + screen | `OPENAI_API_KEY` | `gpt-realtime-2.1` | 24 kHz resampled audio, OpenAI-style realtime event loop |
 | OpenRouter realtime | Real-time voice + screen | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | OpenAI-style event loop at OpenRouter's realtime endpoint |
 | Local Whisper | Speech-to-text | none | `whisper-server` on loopback | Preferred when installed; offline |
-| Local live (opt-in) | Local voice transcripts + screen | none | `lfm3-omni-2b` on loopback llama.cpp | Env-only opt-in (`OPENDIVE_LIVE_PROVIDER=local`); never selected by `auto`; experimental, fails real desktop tasks in published tests |
+| Local live (opt-in) | Local voice transcripts + screen | none | `qwen3-vl-4b` on loopback llama.cpp | Env-only opt-in (`OPENDIVE_LIVE_PROVIDER=local`); never selected by `auto`; experimental, mixed real desktop results in published tests |
 | GigaAM v4 (optional local) | Speech-to-text (Russian/English) | none | `gigaam-v4` | `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` + `OPENDIVE_GIGAAM_DIR`; explicit-only, offline, disables live audio providers; see [Optional local Russian and English transcription](#optional-local-russian-and-english-transcription) |
 | DeepSeek | Legacy actor, background planner, fallback ASR | `DEEPSEEK_API_KEY` | `deepseek-flash` actor, `deepseek-asr` ASR | Optional; also used for `task` delegate |
 | NVIDIA NIM | Legacy actor and fallback ASR | `NVIDIA_API_KEY` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Optional; no longer used by the live path |
@@ -167,7 +167,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, control-mode card with env-lock display, microphone source, glass level, today's session log, and a rolling 24-hour local history.
 - **Security and release integrity:** safeStorage-encrypted keys with plaintext 0600 fallback, log and error scrubbing, sanitized child environments, disabled-state command gating, control modes, confirmation-gated system tools, and tag releases with `SHA256SUMS`, keyless Sigstore bundles, GitHub build provenance attestations, and optional free SignPath Foundation Windows signing.
 - **In-app updates in packaged builds:** check GitHub Releases from Settings, download in place, and install on restart while keeping keys, preferences, and history. Source runs report updates as unsupported.
-- **Benchmark harness and measured results:** reproducible local smoke and lane scripts, published LFM3-Omni-2B llama.cpp runtime benchmarks across CPU/Vulkan/CUDA, synthetic head-to-head vs Gemini Live, and a real Electron app test in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
+- **Benchmark harness and measured results:** reproducible local smoke and lane scripts, published local model accuracy and runtime benchmarks (Qwen3-VL-4B-Instruct and the previous LFM3-Omni-2B), synthetic head-to-head vs Gemini Live, and real Electron app tests in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
 - **CLI and dry runs:** `doctor` (including control mode and local model inventory with VRAM fit estimate), `run` with `--virtual` or `--model mock`, `portal-capture`, `transcribe`, `listen`, and `stop`; scrubbed JSONL event logs under `runs/`.
 - **Cross-platform packaging:** electron-builder targets Linux AppImage/tar.gz, macOS dmg/zip (x64 and arm64), and Windows NSIS x64. Linux GNOME Wayland is validated; macOS and Windows bridges are experimental, with macOS ad-hoc signed or unsigned and Windows optionally signed through SignPath Foundation.
 
@@ -232,7 +232,7 @@ The parser tolerates bullets, numbering, quotes, casing, and JSON-encoded string
 - **Visible cursor:** the full-screen transparent overlay draws a lime orbit-ring beacon with a center dot, crosshair ticks, trail dots, click ripples, and a label while moving. AT-SPI `show_numbers()` adds numbered badges.
 - **Launch resolution:** Linux resolves installed applications from `.desktop` entries and reports running status from `/proc`. Ambiguous names return candidates instead of guessing. Launches use `gtk-launch` for desktop entries and `xdg-open` for URLs, passed as argument arrays with no shell. Live `act` `open`/`launch`, live local `open`, and system `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide`; the delegate proxy, saved workflows, and offline demo reject launches.
 - **System tool:** `src/core/systemTools.ts` validates and normalizes requests, classifies risk, checks the control mode, asks for confirmation, and runs ordered workflow steps; `src/platform/systemTools.ts` implements file reads/writes/list/search/copy/move/delete, `/bin/sh -lc` commands with sanitized environments and timeouts, `gsettings`, `wmctrl`/`xdotool`, clipboard helpers, installed-app listing, and `spawnLaunch`. Reads are capped at 256 KiB, directory listings at 400 entries, search at 100 results with depth 8, and command output at 512 KiB. Delete rejects protected paths such as `/`, `/home`, `/usr`, `/etc`, and the user's home directory.
-- **Local live provider (experimental):** `OPENDIVE_LIVE_PROVIDER=local` is env-only, requires a loopback HTTP server (validated as `http` on `127.0.0.1`, `localhost`, or `::1`, no credentials), and uses `/v1/chat/completions`. Local Whisper transcripts drive the loopback model and local voice commands still hit the fast lane first. `doctor` inspects LFM3-Omni-2B GGUF and mmproj files, reports sizes and a rough VRAM fit estimate for a 4 GB GPU, and warns that Qwen3-VL 2B files were not found. Published tests show LFM3 is fast per step but fails real desktop tasks; Gemini remains the default.
+- **Local live provider (experimental):** `OPENDIVE_LIVE_PROVIDER=local` is env-only, requires a loopback HTTP server (validated as `http` on `127.0.0.1`, `localhost`, or `::1`, no credentials), and uses `/v1/chat/completions`. Local Whisper transcripts drive the loopback model and local voice commands still hit the fast lane first. `doctor` inspects Qwen3-VL-4B-Instruct GGUF and mmproj files, reports sizes and a rough VRAM fit estimate for a 4 GB GPU. Qwen3-VL-4B needs the per-action coordinate-required `act` schema and about 2 to 4 s per model step on this laptop; it opened Brave on the real desktop but failed the multi-step YouTube task. Gemini remains the default.
 - **macOS and Windows:** experimental Electron `desktopCapturer` plus the JXA and PowerShell helpers in `native/` and the renderer WebAudio microphone path. Live CLI portal runs remain Linux-only.
 
 ### Legacy step loop and CLI
@@ -276,7 +276,7 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_OPENAI_REALTIME_MODEL` | `gpt-realtime-2.1` | OpenAI Realtime model |
 | `OPENDIVE_OPENROUTER_LIVE_MODEL` | `google/gemini-3.8-live` | OpenRouter realtime model |
 | `OPENDIVE_LOCAL_LIVE_URL` | `http://127.0.0.1:8094/v1` | Loopback-only HTTP base URL for the opt-in local live provider |
-| `OPENDIVE_LOCAL_LIVE_MODEL` | `lfm3-omni-2b` | Model name sent to the local live server |
+| `OPENDIVE_LOCAL_LIVE_MODEL` | `qwen3-vl-4b` | Model name sent to the local live server |
 | `OPENDIVE_CONTROL_MODE` | `drive` (or saved setting) | Whole-computer mode: `dry-run`, `guide`, `background`, or `drive`; env value overrides saved Settings and locks conflicting UI changes |
 | `OPENDIVE_DRY_RUN` | `0` | Truthy values (`1`, `true`, `yes`, `on`) force `dry-run` and take precedence over `OPENDIVE_CONTROL_MODE` |
 | `OPENDIVE_ALWAYS_LISTEN` | `1` | Start live session or voice listening on launch |
@@ -340,43 +340,40 @@ Full method, raw files, hardware, and caveats are published in [docs/BENCHMARKS.
 - Local command parsing and frame-diff checks are sub-millisecond in `scripts/bench-smoke.mjs`: `parseLocalCommand` about 0.00068 ms/call, `parseLiveLine` about 0.00076 ms/call, `parseLiveLines` 7-line batch about 0.0056 ms/call, `diffGray` on a 160x90 thumbnail about 0.023 to 0.027 ms/call, `roiDiff` about 0.00052 ms/call (2026-12-16 smoke run).
 - The local lane (`parseLiveLocalCommand`) handles safe voice and typed commands, numbered picks, and workflows before any model call. The historical 18-case `lane-bench.json` measured a mean 1.534 us per parse; its negative controls predate the expanded lane, so rerun the lane benchmark before citing current coverage counts.
 
-### Local LFM3-Omni-2B runtime (llama.cpp b13418)
+### Local Qwen3-VL-4B runtime (llama.cpp b13418)
 
-Medians of 3 measured runs per path after warmup, model plus mmproj, `--reasoning off --temp 0 -c 4096`. Voice is a 5.12 s realtime question; TTS is a roughly 5 s sentence; image paths are 1024x597 and full 1852x1080 screenshots.
+The opt-in local live provider uses Qwen3-VL-4B-Instruct Q4_K_M (`Qwen3VL-4B-Instruct-Q4_K_M.gguf`, 2,497,281,664 bytes) with `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` (453,974,304 bytes) from `Qwen3-VL-4B-Instruct-GGUF`. On the 4 GB laptop GPU:
 
-| Config | Voice ttft / ttfa / done ms | Voice RTF | TTS ms / RTF | Img1024 ms | ImgFull ms | Peak VRAM MB | Suite sum and speedup |
-| --- | --- | ---: | --- | ---: | ---: | ---: | --- |
-| CPU default | 239 / 513 / 3378 | 1.084 | 5557 / 1.120 | 9196 | 33554 | 12 | 51,685 ms baseline |
-| Vulkan t8 Q4_K_M | 186 / 289 / 1081 | 0.364 | 1227 / 0.267 | 530 | 1448 | 2092 | 4,286 ms, 12.06x |
-| CUDA t8 Q4_K_M | 47 / 112 / 676 | 0.235 | 929 / 0.200 | 427 | 1328 | 2190 | 3,360 ms, 15.38x |
-| CUDA t12 Q4_0 requant | 51 / 110 / 599 | 0.208 | 882 / 0.178 | 418 | 1304 | 2088 | 3,203 ms, 16.14x |
-| CUDA t12 Q4_0 repeat | 50 / 108 / 547 | 0.214 | 862 / 0.177 | 416 | 1310 | 2088 | 3,135 ms, 16.49x |
+- Synthetic benchmark config (`-c 2304 --image-min-tokens 1024 --image-max-tokens 1024`): 3548 MiB VRAM, median 1908 ms per step, about 925 prompt tokens/s and 50 generated tokens/s.
+- Real Electron app prompt plus tool schema (`-c 3584 --image-min-tokens 1024 --image-max-tokens 1024 -ctk q8_0 -ctv q8_0 -fa on`): 3488 MiB VRAM, about 2.5 to 3.9 s per model step.
+- Full 1920x1080 vision also fits with `-c 3584 --image-max-tokens 2116 -ctk q8_0 -ctv q8_0 -fa on` (3654 MiB) but takes about 3.8 s per step; 1024 px is the practical live setting.
 
-The 4-workload aggregate crosses 15x on CUDA because image paths are 21x to 26x faster, while voice and TTS are 5x to 6x and sit at the 4 GB laptop GPU's memory-bandwidth limit. All runs returned the expected answers. Qwen3-VL 2B model files were not installed, so no Qwen result is claimed.
+The `performance` power profile is required; under `power-saver` the GPU memory clock stays at 810 MHz and throughput drops about 7x. Historical LFM3-Omni-2B runtime benchmarks are kept in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
 
 ### Synthetic head-to-head vs Gemini Live
 
-19 deterministic tasks (13 single-target click, 6 multi-step plan) on synthetic 1920x1080 screens, 3 trials each (57 runs per configuration), shared `act({actions:[...]})` schema, text commands.
+19 deterministic tasks (13 single-target click, 6 multi-step plan) on synthetic 1920x1080 screens, 3 trials each (57 runs per configuration), text commands.
 
 | Configuration | Overall | Click tasks | Plan tasks | Median latency | p95 latency | Median click center error |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Gemini Live `gemini-4-live` (1500 ms frame wait excluded from latency) | 93.0% (53/57) | 100% (39/39) | 77.8% (14/18) | 1236 ms | 1570 ms | 2 px |
-| Local LFM3 full 1920x1080, CUDA | 73.7% (42/57) | 92.3% (36/39) | 33.3% (6/18) | 1280 ms | 1737 ms | 160.8 px |
-| Local LFM3 1024x576, CUDA | 78.9% (45/57) | 100% (39/39) | 33.3% (6/18) | 477 ms | 841 ms | 130.6 px |
+| Local Qwen3-VL-4B 1024 px, coordinate-required schema | 94.7% (54/57) | 100% (39/39) | 83.3% (15/18) | 1908 ms | 2689 ms | 7.7 px |
+| Local Qwen3-VL-4B 1024 px, original schema | 70.2% (40/57) | 79.5% (31/39) | 50% (9/18) | 2013 ms | 2915 ms | 8.8 px |
+| Previous local LFM3 1024x576, CUDA | 78.9% (45/57) | 100% (39/39) | 33.3% (6/18) | 477 ms | 841 ms | 130.6 px |
 
-Local at 1024 px is about 2.6x faster at the median and matches hit rate on large synthetic buttons, but its 130 px median center error is too large for dense real interfaces and it fails search, draw, next-tab, and zoom plans. Local at full resolution is neither faster nor more accurate overall. Gemini remains the stronger screen-understanding model.
+Qwen3-VL-4B needs the shared `oneOf` action schema with required numeric `x` and `y` for clicks: on the looser original schema it emits label-backed clicks without `y` and scores below LFM3. It passes every benchmark task except `draw-rectangle` (0/3), is about 4x slower per step than LFM3, and only has synthetic results for that score. LFM3 under the same coordinate-required schema scored 71.9% (41/57), so the gain is not from loosening the benchmark. Gemini remains the default for unattended real desktop work.
 
 ### Real Electron app test
 
 Real GNOME Wayland desktop, real portal capture and input, typed commands injected through `OPENDIVE_LIVE_TEST_TEXT`, one clean run per case (not statistically robust); `OPENDIVE_CONFIRM=0` for unattended runs, other gates active.
 
-| Task | Gemini Live | Local LFM3 640 px | Local LFM3 1024 px |
-| --- | --- | --- | --- |
-| open brave | PASS, 18.56 s, Brave running | FAIL, 4.27 s, clicked own bar and asked user | FAIL (false success), 1.80 s, clicked 0 0 and claimed done |
-| open youtube and play a video (clean) | PASS, 38.35 s, video audio playing | FAIL, 0.58 s, refused with zero tool calls | FAIL, 0.71 s, refused with zero tool calls |
-| open youtube and play a video (Brave already open) | PASS, 18.87 s, video audio playing | not run | FAIL, 0.80 s, misidentified Brave and refused |
+| Task | Gemini Live (2026-12-18) | Local Qwen3-VL-4B (2026-12-19) |
+| --- | --- | --- |
+| open brave | PASS, 18.56 s, Brave running | PASS, 18.3 s, Brave running, 3 model steps |
+| open youtube and play a video (clean) | PASS, 38.35 s, video audio playing | FAIL, 33.5 s; opened youtube.com in Firefox, click aborted by pointer-move arbitration, repeated the batch to the 6-step cap |
+| open youtube and play a video (Brave already open) | PASS, 18.87 s, video audio playing | not run |
 
-Local was much faster per model step (about 0.4 to 1.1 s) but completed none of the real tasks here. Its backend exposes only `act` (no `apps`, `find`, `show_numbers`, or `check`), cannot press a modifier-only `Super_L`, and the 2B model neither planned an app launch for an unopened app nor verified its own clicks. Keep Gemini Live as the default for unattended desktop work; local 1024 remains useful only for fast simple synthetic clicks.
+Local Qwen3-VL-4B still exposes only `act` (no `apps`, `find`, `show_numbers`, `check`, or `system`), though `act` can `open`/launch an app or URL. Per-step time was 2.5 to 3.9 s, about 4x slower than the previous LFM3, and the multi-step YouTube task failed. Previous LFM3 real-app runs are kept in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md). Keep Gemini Live as the default for unattended desktop work.
 
 ### Unit suite
 
@@ -389,7 +386,7 @@ Local was much faster per model step (about 0.4 to 1.1 s) but completed none of 
 - [docs/SIGNING.md](./docs/SIGNING.md): how to verify `SHA256SUMS`, keyless Sigstore bundles, and GitHub build provenance, plus macOS and Windows signing caveats.
 - [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md): tag release procedure and verification steps.
 - [docs/PINNED_TESTERS.md](./docs/PINNED_TESTERS.md): pinned distro testing issue template for GNOME Wayland testers.
-- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke and lane timings, LFM3-Omni-2B llama.cpp runtime benchmarks, synthetic head-to-head vs Gemini Live, real Electron app tests, unit suite counts, and how to reproduce them.
+- [docs/BENCHMARKS.md](./docs/BENCHMARKS.md): measured local smoke and lane timings, local model runtime and accuracy benchmarks (Qwen3-VL-4B-Instruct and previous LFM3-Omni-2B), synthetic head-to-head vs Gemini Live, real Electron app tests, unit suite counts, and how to reproduce them.
 - [docs/demo-script.md](./docs/demo-script.md): 30 to 60 second demo storyboard with voice commands in text.
 - [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md): threat model, data flow, control modes, system tool limits, kill switch, key storage, scrubbing, and reporting.
 - [mobile/README.md](./mobile/README.md) and [mobile/docs/benchmark.md](./mobile/docs/benchmark.md): Android app setup, live session behavior, security, CI, release signing, and measured capture and latency notes.
@@ -446,7 +443,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - Strict TypeScript build and 177 unit tests across seventeen suites cover parsing, frame diff, grid/frame mapping, control modes, policy, kill switch and input arbitration, session loop, model gateway, ASR, GigaAM v4 PCM validation and setup checks, VAD, live audio gate, local live lane and workflows, local model inspection and VRAM fit, lane routing, renderer syntax, AT-SPI targeting, element refs, and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, system tool validation, risk, confirmation, mode gating and workflow orchestration, and release checksum generation and verification.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.4.0 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
 - Whole-computer control is in active development: the system tool, control modes, double-Esc kill switch, and Settings control-mode card pass build and unit tests. The system tool runs with your user privileges, and its `/bin/sh -lc` command path is not an OS sandbox; mode gates, protected path checks, and confirmation prompts are enforced in-process.
-- The opt-in local live provider (`OPENDIVE_LIVE_PROVIDER=local`) is experimental. On this 4 GB laptop GPU, LFM3-Omni-2B is fast per step and handles simple synthetic clicks at 1024 px, but it failed every real desktop task in the published test. Qwen3-VL 2B model files were not present under the checked directories and are not claimed as installed. Keep Gemini Live as the default for unattended work.
+- The opt-in local live provider (`OPENDIVE_LIVE_PROVIDER=local`) is experimental. On this 4 GB laptop GPU, Qwen3-VL-4B-Instruct scores 94.7% on the synthetic coordinate-required benchmark at 1024 px with a 7.7 px median click error, but takes about 2 to 4 s per step and failed the multi-step YouTube real-app test; it opened Brave successfully. It requires the coordinate-required `act` schema. Keep Gemini Live as the default for unattended work.
 - The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 16 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
 - macOS and Windows native bridges and installers remain experimental. macOS builds are ad-hoc signed or unsigned and not notarized; Windows installers are signed through SignPath Foundation only when configured, otherwise unsigned. `desktopCapturer` and native helpers have not been validated on real hardware here.
 - Live confirmation uses deterministic policy, semantic control-label and OCR checks, dangerous key chords, coordinate review, approval preview crops, and an optional typed decider for ambiguous cases. There is no foundation-model safety classifier on the live hot path.

@@ -163,6 +163,6 @@ The `apps(query)` live tool returns up to 40 matching installed entries (name, d
 - AT-SPI targeting is Linux-only and depends on an optional Python helper; some apps and browsers expose no useful tree.
 - In-app routing through Codex CLI is not implemented; onboarding and Settings only detect the CLI and explain the limitation.
 - No spoken agent replies (TTS) are implemented.
-- The local live provider uses LFM3-Omni-2B on the validated hardware; Qwen3-VL 2B files were not installed, and LFM3 failed every real desktop task in the published test. Local `act`-only tools and lack of modifier-only `Super_L` support are known limitations.
+- The local live provider uses Qwen3-VL-4B-Instruct on the validated hardware; it needs the coordinate-required `act` schema, takes about 2 to 4 s per model step, passed the real-app open-brave test, and failed the multi-step YouTube test in the published check. Local `act`-only tools (no `apps`, `find`, `show_numbers`, `check`, or `system`) and lack of modifier-only `Super_L` support are known limitations.
 - macOS and Windows native bridges and screen capture remain experimental.
 - Provider privacy terms apply to screenshot and audio streams sent to the configured provider.

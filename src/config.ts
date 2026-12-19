@@ -45,7 +45,7 @@ export type ProviderId = "deepseek" | "nim" | "openrouter" | "ollama" | "compati
 export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 export const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 export const LOCAL_LIVE_DEFAULT_URL = "http://127.0.0.1:8094/v1";
-export const LOCAL_LIVE_DEFAULT_MODEL = "lfm3-omni-2b";
+export const LOCAL_LIVE_DEFAULT_MODEL = "qwen3-vl-4b";
 
 /** Local live servers are loopback-only HTTP OpenAI-compatible endpoints. */
 export function normalizeLocalLiveUrl(raw: string): string {

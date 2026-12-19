@@ -96,7 +96,7 @@ test("local live backend: health check, frame loop turns, and tool results", asy
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/v1/models") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: [{ id: "lfm3-omni-2b" }] }));
+      res.end(JSON.stringify({ data: [{ id: "qwen3-vl-4b" }] }));
       return;
     }
     if (req.method === "POST" && req.url === "/v1/chat/completions") {
@@ -148,7 +148,7 @@ test("local live backend: health check, frame loop turns, and tool results", asy
   const port = (server.address() as AddressInfo).port;
   const backend = new LocalLiveBackend({
     apiKey: "",
-    model: "lfm3-omni-2b",
+    model: "qwen3-vl-4b",
     prompt: "ignored by local provider",
     tools: [],
     baseURL: `http://127.0.0.1:${port}/v1`,
@@ -196,7 +196,12 @@ test("local live backend: health check, frame loop turns, and tool results", asy
     assert.match(firstUser[0].text, /open brave/);
     assert.match(firstUser[1].image_url.url, /^data:image\/jpeg;base64,/);
     assert.equal(requests[0].tools[0].function.name, "act");
-    assert.equal(requests[0].model, "lfm3-omni-2b");
+    assert.equal(requests[0].model, "qwen3-vl-4b");
+    const actionItems = requests[0].tools[0].function.parameters.properties.actions.items;
+    assert.ok(Array.isArray(actionItems.oneOf));
+    const clickVariant = actionItems.oneOf.find((v: any) => v.properties?.type?.const === "click");
+    assert.ok(clickVariant);
+    assert.deepEqual(clickVariant.required, ["type", "x", "y"]);
     const secondUser = requests[1].messages[1].content;
     assert.match(secondUser[0].text, /Previous steps/);
     assert.match(secondUser[0].text, /click 120 340: ok/);
@@ -248,7 +253,7 @@ test("local live backend: invalid model actions are fed back and do not emit too
   const port = (server.address() as AddressInfo).port;
   const backend = new LocalLiveBackend({
     apiKey: "",
-    model: "lfm3-omni-2b",
+    model: "qwen3-vl-4b",
     prompt: "",
     tools: [],
     baseURL: `http://127.0.0.1:${port}/v1`,

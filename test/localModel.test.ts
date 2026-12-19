@@ -41,47 +41,44 @@ test("local model: VRAM fit estimate reports weights, KV cache, overhead, and he
   assert.equal(unknown.fits, false);
 });
 
-test("local model: inventory finds LFM3 pairs, explicit paths, and Qwen3-VL files", () => {
+test("local model: inventory finds Qwen3-VL pairs and explicit paths", () => {
   const root = tempDir("opendive-models-");
   try {
-    const bench = path.join(root, "bench");
-    const original = path.join(root, "LFM3-Omni-2B-GGUF");
-    const qwenDir = path.join(root, "qwen3-vl");
-    fs.mkdirSync(bench, { recursive: true });
-    fs.mkdirSync(original, { recursive: true });
+    const qwenDir = path.join(root, "Qwen3-VL-4B-Instruct-GGUF");
     fs.mkdirSync(qwenDir, { recursive: true });
-    fs.writeFileSync(path.join(bench, "LFM3-Omni-2B-requant-Q4_0.gguf"), Buffer.alloc(120));
-    fs.writeFileSync(path.join(bench, "mmproj-requant-Q4_0.gguf"), Buffer.alloc(30));
-    fs.writeFileSync(path.join(original, "LFM3-Omni-2B-Q4_K_M.gguf"), Buffer.alloc(10));
-    fs.writeFileSync(path.join(qwenDir, "Qwen3-VL-2B-Instruct-Q4_K_M.gguf"), Buffer.alloc(40));
+    fs.writeFileSync(path.join(qwenDir, "Qwen3VL-4B-Instruct-Q4_K_M.gguf"), Buffer.alloc(120));
+    fs.writeFileSync(path.join(qwenDir, "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"), Buffer.alloc(30));
 
     const inventory = inspectLocalModels({ searchRoots: [root] });
-    assert.equal(inventory.pairs.length, 2);
+    assert.equal(inventory.pairs.length, 1);
     assert.ok(inventory.available);
-    assert.equal(inventory.available?.label, "LFM3-Omni-2B requant Q4_0");
+    assert.equal(inventory.available?.label, "Qwen3-VL-4B-Instruct Q4_K_M");
     assert.equal(inventory.available?.model.bytes, 120);
     assert.equal(inventory.available?.mmproj.bytes, 30);
-    const incomplete = inventory.pairs.find((p) => p.label.includes("original"));
-    assert.ok(incomplete);
-    assert.equal(incomplete?.model.exists, true);
-    assert.equal(incomplete?.mmproj.exists, false);
-    assert.equal(inventory.qwen3Vl2bFiles.length, 1);
-    assert.equal(inventory.qwen3Vl2bFiles[0].bytes, 40);
+
+    // An incomplete pair is listed but never selected.
+    const incompleteRoot = path.join(root, "incomplete");
+    const incompleteDir = path.join(incompleteRoot, "Qwen3-VL-4B-Instruct-GGUF");
+    fs.mkdirSync(incompleteDir, { recursive: true });
+    fs.writeFileSync(path.join(incompleteDir, "Qwen3VL-4B-Instruct-Q4_K_M.gguf"), Buffer.alloc(10));
+    const incomplete = inspectLocalModels({ searchRoots: [incompleteRoot] });
+    assert.equal(incomplete.pairs.length, 1);
+    assert.equal(incomplete.pairs[0].model.exists, true);
+    assert.equal(incomplete.pairs[0].mmproj.exists, false);
+    assert.equal(incomplete.available, null);
 
     // Explicit paths take precedence as a pair entry.
     const explicit = inspectLocalModels({
       searchRoots: [],
-      explicitModel: path.join(bench, "LFM3-Omni-2B-requant-Q4_0.gguf"),
-      explicitMmproj: path.join(bench, "mmproj-requant-Q4_0.gguf"),
+      explicitModel: path.join(qwenDir, "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+      explicitMmproj: path.join(qwenDir, "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"),
     });
     assert.equal(explicit.pairs[0].label, "explicit local live model");
     assert.equal(explicit.available?.model.bytes, 120);
-    assert.equal(explicit.qwen3Vl2bFiles.length, 0);
 
     const empty = inspectLocalModels({ searchRoots: [path.join(root, "missing")] });
     assert.equal(empty.available, null);
     assert.equal(empty.pairs.length, 0);
-    assert.equal(empty.qwen3Vl2bFiles.length, 0);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

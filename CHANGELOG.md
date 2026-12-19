@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Local live model switched to Qwen3-VL-4B-Instruct:** `OPENDIVE_LOCAL_LIVE_MODEL` now defaults to `qwen3-vl-4b`. Model discovery and `doctor` now look for `Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q4_K_M.gguf` plus `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf`, report a VRAM estimate at 2.3k context and 1024 px vision, and warn when that pair is absent. The LFM3-Omni-2B model files were deleted and its current-model references removed; historical LFM3 benchmark results remain published in `docs/BENCHMARKS.md`.
+- **Coordinate-required local `act` schema:** the local live tool schema now uses per-action `oneOf` variants that require numeric `x` and `y` for `click`, `double_click`, `right_click`, and `move`, with explicit required fields for `drag`, `scroll`, `type`, `press`, `wait`, and `open`. The prompt and tool description forbid label-only clicks. The new `open` action lets the local model launch apps or URLs through the existing launch-policy gate.
+- **Measured Qwen3-VL-4B results and real-app checks:** with the coordinate-required schema at 1024 px, Qwen3-VL-4B scored 94.7% (54/57) on the synthetic benchmark with 7.7 px median click error at 1908 ms median latency (p95 2689 ms), versus 70.2% on the original schema. Real-app check: "open brave" passed in 18.3 s; "open youtube and play a video" failed in 33.5 s (click interrupted by pointer-move arbitration, repeated batch to the 6-step cap). Gemini Live remains the default for unattended real desktop work. Launch requirements: `powerprofilesctl set performance`; the real-app prompt fits at `-c 3584 --image-min-tokens 1024 --image-max-tokens 1024 -ctk q8_0 -ctv q8_0 -fa on`.
+
+### Tests
+
+- Updated local model inventory and local live tests for Qwen3-VL-4B defaults and added an assertion that the `click` schema variant requires `["type","x","y"]`. `npm test` passes 177 tests across 17 suites on 2026-12-19.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

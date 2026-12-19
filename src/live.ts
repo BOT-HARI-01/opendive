@@ -466,7 +466,7 @@ export class OpenAiStyleLiveBackend extends BaseLive {
   }
 }
 
-const LOCAL_LIVE_PROMPT = `You are Opendive, a fast voice-and-screen desktop agent on Linux. You receive the current screen and a spoken request. Act immediately with the act tool as soon as the request is clear. Never narrate before acting. Use the exact action contract in the tool schema and 0-1000 full-screen coordinates. Click the center of the visible control. For search or URL entry, click the input or address bar, type the text, then press Return or click the visible submit button. Prefer visible UI controls; never invent invisible controls. Direct app or URL launches are allowed through open/launch or the system tool when the active mode permits them. After an action that changes the screen, stop the batch so the fresh screen can be inspected. Reply with text only when the task is already complete or cannot be done from the current screen.`;
+const LOCAL_LIVE_PROMPT = `You are Opendive, a fast voice-and-screen desktop agent on Linux. You receive the current screen and a spoken request. Act immediately with the act tool as soon as the request is clear. Never narrate before acting. Use the exact action contract in the tool schema and 0-1000 full-screen coordinates. Click the center of the visible control. Every click, double_click, right_click, or move must include numeric x and y; never replace coordinates with a text label. For search or URL entry, click the input or address bar, type the text, then press Return or click the visible submit button. Prefer visible UI controls; never invent invisible controls. Use open for an app name or URL only when the requested app or site is not already visible. After an action that changes the screen, stop the batch so the fresh screen can be inspected. Reply with text only when the task is already complete or cannot be done from the current screen.`;
 
 const LOCAL_LIVE_ACT_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -475,27 +475,112 @@ const LOCAL_LIVE_ACT_SCHEMA: Record<string, unknown> = {
       type: "array",
       description: "Ordered list of desktop actions to execute.",
       items: {
-        type: "object",
-        properties: {
-          type: {
-            type: "string",
-            enum: ["click", "double_click", "right_click", "move", "scroll", "type", "press", "drag", "wait"],
+        oneOf: [
+          {
+            type: "object",
+            description: "Click the center of a visible control. x and y are required.",
+            properties: {
+              type: { const: "click" },
+              x: { type: "number", description: "0-1000 target center x." },
+              y: { type: "number", description: "0-1000 target center y." },
+            },
+            required: ["type", "x", "y"],
           },
-          x: { type: "number", description: "0-1000 target center x for click/move/scroll, or drag start x." },
-          y: { type: "number", description: "0-1000 target center y for click/move/scroll, or drag start y." },
-          x2: { type: "number", description: "0-1000 drag end x." },
-          y2: { type: "number", description: "0-1000 drag end y." },
-          dx: { type: "number", description: "Horizontal scroll ticks, positive right." },
-          dy: { type: "number", description: "Vertical scroll ticks, positive down; small values 3-10." },
-          text: { type: "string", description: "Text to type." },
-          keys: {
-            type: "array",
-            items: { type: "string" },
-            description: 'Keys for press, for example ["ctrl","tab"], ["ctrl","plus"], ["Return"].',
+          {
+            type: "object",
+            description: "Double-click the center of a visible control. x and y are required.",
+            properties: {
+              type: { const: "double_click" },
+              x: { type: "number", description: "0-1000 target center x." },
+              y: { type: "number", description: "0-1000 target center y." },
+            },
+            required: ["type", "x", "y"],
           },
-          ms: { type: "number", description: "Wait duration in milliseconds." },
-        },
-        required: ["type"],
+          {
+            type: "object",
+            description: "Right-click the center of a visible control. x and y are required.",
+            properties: {
+              type: { const: "right_click" },
+              x: { type: "number", description: "0-1000 target center x." },
+              y: { type: "number", description: "0-1000 target center y." },
+            },
+            required: ["type", "x", "y"],
+          },
+          {
+            type: "object",
+            description: "Move the pointer to a visible control center. x and y are required.",
+            properties: {
+              type: { const: "move" },
+              x: { type: "number", description: "0-1000 target center x." },
+              y: { type: "number", description: "0-1000 target center y." },
+            },
+            required: ["type", "x", "y"],
+          },
+          {
+            type: "object",
+            description: "Drag inside a canvas from x,y to x2,y2.",
+            properties: {
+              type: { const: "drag" },
+              x: { type: "number", description: "0-1000 drag start x." },
+              y: { type: "number", description: "0-1000 drag start y." },
+              x2: { type: "number", description: "0-1000 drag end x." },
+              y2: { type: "number", description: "0-1000 drag end y." },
+            },
+            required: ["type", "x", "y", "x2", "y2"],
+          },
+          {
+            type: "object",
+            description: "Scroll wheel over x,y. Positive dy scrolls down.",
+            properties: {
+              type: { const: "scroll" },
+              x: { type: "number", description: "0-1000 scroll area center x." },
+              y: { type: "number", description: "0-1000 scroll area center y." },
+              dx: { type: "number", description: "Horizontal scroll ticks, positive right." },
+              dy: { type: "number", description: "Vertical scroll ticks, positive down; small values 3-10." },
+            },
+            required: ["type", "x", "y", "dx", "dy"],
+          },
+          {
+            type: "object",
+            description: "Type text.",
+            properties: {
+              type: { const: "type" },
+              text: { type: "string", description: "Text to type." },
+            },
+            required: ["type", "text"],
+          },
+          {
+            type: "object",
+            description: "Press keys such as ctrl+tab or Return.",
+            properties: {
+              type: { const: "press" },
+              keys: {
+                type: "array",
+                items: { type: "string" },
+                description: 'Keys for press, for example ["ctrl","tab"], ["ctrl","plus"], ["Return"].',
+              },
+            },
+            required: ["type", "keys"],
+          },
+          {
+            type: "object",
+            description: "Wait.",
+            properties: {
+              type: { const: "wait" },
+              ms: { type: "number", description: "Wait duration in milliseconds." },
+            },
+            required: ["type", "ms"],
+          },
+          {
+            type: "object",
+            description: "Open an app or URL by name when it is not already visible.",
+            properties: {
+              type: { const: "open" },
+              target: { type: "string", description: "App name such as brave, or a URL." },
+            },
+            required: ["type", "target"],
+          },
+        ],
       },
     },
   },
@@ -503,7 +588,7 @@ const LOCAL_LIVE_ACT_SCHEMA: Record<string, unknown> = {
 };
 
 const LOCAL_LIVE_TOOL_DESC =
-  "Run one desktop action or a short ordered plan on the current screen. Coordinates use a 0-1000 grid over the full screen, origin top-left. Click the center of the target's full bounding box, never corners or edges. click/double_click/right_click/move use x,y. drag uses x,y as start and x2,y2 as end inside the canvas or target area. scroll uses x,y over the area and dx,dy in wheel ticks (positive dy scrolls down; use small values 3-10). type uses text; first click the field if it is not focused. press uses keys such as [\"ctrl\",\"tab\"], [\"ctrl\",\"plus\"], [\"Return\"]; use Return to submit text. wait uses ms. Ignore any control bar or cursor overlay.";
+  "Run one desktop action or a short ordered plan on the current screen. Coordinates use a 0-1000 grid over the full screen, origin top-left. Click the center of the target's full bounding box, never corners or edges. Every click, double_click, right_click, or move MUST include numeric x and y; never use a text label instead of coordinates on a click. drag uses x,y as start and x2,y2 as end inside the canvas or target area. scroll uses x,y over the area and dx,dy in wheel ticks (positive dy scrolls down; use small values 3-10). type uses text; first click the field if it is not focused. press uses keys such as [\"ctrl\",\"tab\"], [\"ctrl\",\"plus\"], [\"Return\"]; use Return to submit text. wait uses ms. open uses target for an app name or URL and only when the app or site is not already visible. Ignore any control bar or cursor overlay.";
 
 export interface LocalActionTranslation {
   lines: string[];
@@ -716,7 +801,7 @@ export class LocalLiveBackend implements LiveBackend {
 
   constructor(opts: LiveOptions) {
     this.opts = opts;
-    this.model = opts.model || "lfm3-omni-2b";
+    this.model = opts.model || "qwen3-vl-4b";
     this.baseURL = (opts.baseURL || "http://127.0.0.1:8094/v1").replace(/\/+$/, "");
     this.maxSteps = Math.max(1, Math.min(12, Math.floor(opts.maxSteps ?? 6)));
     this.ready = new Promise<void>((resolve, reject) => {

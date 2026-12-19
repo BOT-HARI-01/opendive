@@ -142,7 +142,9 @@ Before the non-live speed changes (captureFps 4, settleMs 250, full-resolution J
 
 Both scenarios executed 3 actions and triggered 1 AT-SPI review loader call. The after run used `captureFps=10`, `settleMs=80`, adaptive settle, prefetched coordinate review, early completion via `finish_on_success`, and batched multi-action turns. The batched scenario sends all three safe actions in one turn, so its single scripted model call replaces the four calls of the sequential run.
 
-## Local model runtime benchmarks (LFM3-Omni-2B via llama.cpp)
+## Previous local model runtime benchmarks (LFM3-Omni-2B via llama.cpp)
+
+LFM3-Omni-2B was the local live model until 2026-12-19, when Qwen3-VL-4B-Instruct replaced it and the LFM3 files were removed. This section and the 2026-12-18 head-to-head and real-app sections are kept as historical measured results.
 
 These runs measure the local live model and runtime prepared for the opt-in `local` live provider. Hardware: Lenovo 82S9 (IdeaPad Gaming), Intel i5-12450H (8 cores / 12 threads), 15 GB RAM, NVIDIA RTX 3050 Laptop 4 GB (driver 595.112.07, compute capability 8.6). Power profile `performance`, battery (AC offline), fan speed not forced because the controls are root-only.
 
@@ -151,7 +153,7 @@ Runtime and files:
 - llama.cpp b13418, CUDA libraries from `/usr/local/lib/ollama/cuda_v12`.
 - `LFM3-Omni-2B-requant-Q4_0.gguf` (1,049,623,488 bytes) plus `mmproj-requant-Q4_0.gguf` (270,584,832 bytes), locally requantized with `llama-quantize --allow-requantize`. The official Q4_0 download was incomplete (66/126 chunks), so the requant was used for the GPU and comparison runs.
 - Originals: `LFM3-Omni-2B-Q4_K_M.gguf` (1,099,630,080 bytes) plus `mmproj-LFM3-Omni-2B-Q4_K_M.gguf` (291,586,720 bytes).
-- Qwen3-VL 2B model files were not present under the checked model directories, so no Qwen3-VL 2B benchmark was run. It is not claimed as installed.
+- Qwen3-VL-2B was never benchmarked; Qwen3-VL-4B-Instruct was evaluated separately in the section below.
 
 Harness: one `llama-server` with `--reasoning off --temp 0 -c 4096`, one uncounted warmup per path, three measured runs per path, median reported, unique nonces to defeat prefix caches. Voice is a 5.12 s 24 kHz WAV over `/v1/realtime` measured from end of upload to first text, first audio, and `response.done`. TTS is a roughly 5 s sentence from `/v1/audio/speech`. `img1024` and `imgFull` are chat completions with a 1024x597 downscaled and the original 1852x1080 screenshot. All runs returned the expected answers: "The capital of France is Paris." and "The application shown is YouTube."
 
@@ -179,7 +181,50 @@ Additional measurements on the CUDA Q4_0 requant configuration:
 
 Raw files: `/home/botbox/Code/models/bench/bench-*.json`, `server-*.log`, `temps-*.log`, and `README.md` in the bench directory.
 
-## Head-to-head vs Gemini Live on synthetic screens
+## Local model evaluation: Qwen3-VL-4B-Instruct (2026-12-19)
+
+Date: 2026-12-19, same laptop, `performance` profile. This is the evaluation that replaced LFM3-Omni-2B as the opt-in local model. Runtime: llama.cpp b13418 CUDA. Model files:
+
+- `/home/botbox/Code/models/Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q4_K_M.gguf` (2,497,281,664 bytes)
+- `/home/botbox/Code/models/Qwen3-VL-4B-Instruct-GGUF/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` (453,974,304 bytes)
+
+Same 57-run synthetic suite as the head-to-head below. Unless noted, the local config used 1024 px input with `--image-min-tokens 1024 --image-max-tokens 1024` and `-c 2304 -ngl 99`.
+
+| Configuration | Overall | Clicks | Plan tasks | Median latency | p95 latency | Median click center error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Published Gemini Live baseline | 93.0% (53/57) | 100% (39/39) | 77.8% (14/18) | 1236 ms | 1570 ms | 2 px |
+| Published local LFM3 1024 baseline | 78.9% (45/57) | 100% (39/39) | 33.3% (6/18) | 477 ms | 841 ms | 130.6 px |
+| Qwen3-VL-4B 1024, original schema | 70.2% (40/57) | 79.5% (31/39) | 50% (9/18) | 2013 ms | 2915 ms | 8.8 px |
+| Qwen3-VL-4B 1024, coordinate-required schema | **94.7% (54/57)** | **100% (39/39)** | **83.3% (15/18)** | **1908 ms** | **2689 ms** | **7.7 px** |
+| Local LFM3 1024, same coordinate-required schema | 71.9% (41/57) | 97.4% (38/39) | 16.7% (3/18) | 474 ms | 799 ms | 130.6 px |
+| GUI-Owl-1.5-4B 1024, original schema (rejected) | 45.6% (26/57) | 51.3% (20/39) | 33.3% (6/18) | 1619 ms | 1981 ms | 5.4 px |
+
+The original harness schema allowed action objects with only `type` required. Qwen3-VL-4B often answered label-backed clicks such as `{"type":"click","x":222,"text":"Open File"}` without `y`, which the evaluator rejected. The coordinate-required schema uses per-action `oneOf` variants with `required: ["type","x","y"]` for `click`, `double_click`, `right_click`, and `move`, and explicit required fields for `drag`, `scroll`, `type`, `press`, and `wait`. It does not loosen the benchmark: LFM3 scored lower under the same schema (71.9%).
+
+Qwen3-VL-4B with the original schema and no minimum image tokens scored 64.9% (37/57); adding `--image-min-tokens 1024` raised that to 70.2%. It still lost to the published LFM3 78.9% on that schema, so the schema and model are installed together.
+
+Runtime and fit:
+
+- 1024 px, `-c 2304`: 3548 MiB VRAM. About 925 prompt tokens/s and 50 generated tokens/s; median 1908 ms per benchmark step (about 1112 ms prompt eval and 772 ms generation).
+- Real Electron app prompt plus tool schema, `-c 3584 --image-min-tokens 1024 --image-max-tokens 1024 -ctk q8_0 -ctv q8_0 -fa on`: 3488 MiB VRAM and about 2.5 to 3.9 s per model step in the real-app runs.
+- Full 1920x1080 vision, `-c 3584 --image-min-tokens 1024 --image-max-tokens 2116 -ctk q8_0 -ctv q8_0 -fa on`: 3654 MiB VRAM and about 3.8 s per step in a one-task probe; 1024 px is the practical live config.
+
+Qwen3-VL-4B failed only `draw-rectangle` (0/3); its drag began at the rectangle tool icon instead of inside the canvas. It passed every other task. The model is about 4x slower per step than LFM3 and requires the `performance` power profile; under `power-saver` the GPU memory clock stayed at 810 MHz and measured throughput dropped about 7x.
+
+### Real Electron app check (2026-12-19)
+
+Same real-app method as the 2026-12-18 section below, using Qwen3-VL-4B with the coordinate-required `act` schema plus an `open` action at 1024 px vision.
+
+| Task | Result |
+| --- | --- |
+| open brave | PASS, 18.3 s; Brave launched; 3 model steps (open, wait, final reply noting Brave was not yet visible) |
+| open youtube and play a video (clean) | FAIL, 33.5 s; opened youtube.com in Firefox, then a click was interrupted by pointer-move arbitration and the model repeated the same click/type/Return batch until the 6-step cap |
+
+The local backend still exposes only `act` (no `apps`, `find`, `show_numbers`, `check`, or `system`); `act` can now `open`/launch apps or URLs. Keep Gemini Live as the default for unattended real desktop work.
+
+Raw files: `LOCAL-MODEL-EVAL-2026-12-19.md`, `compare-live-v2.mjs`, `compare-qwen3vl4b-1024-v2.json`, `compare-lfm3-1024-v2.json`, `compare-qwen3vl4b-1024-t1024.json`, `compare-qwen3vl4b-1024.json`, `compare-guiowl4b-1024.json`, and `compare-summary-candidates.txt` in the bench directory.
+
+## Head-to-head vs Gemini Live on synthetic screens (2026-12-18, previous local model)
 
 Date: 2026-12-18, same laptop, `performance` profile on battery. 19 deterministic tasks on 14 synthetic 1920x1080 desktop screenshots: 13 single-target click tasks (settings buttons, menu items, radio options, numbered plan cards, toolbar, confirm dialog, WhatsApp search, video play) and 6 multi-step plan tasks (search the web, open YouTube, draw a rectangle in Excalidraw, scroll down, switch to next tab, zoom in).
 
@@ -208,9 +253,9 @@ Fast lane caveat: `lane-bench.json` is an older 18-case run with mean 1.534 us p
 
 Caveats: synthetic clean UIs with large controls, text commands rather than voice or ASR, and a shared structured tool schema. The earlier flat/lines tool variants probed before the main run gave inconsistent accuracy; the shared schema isolates vision and planning rather than tool-grammar compliance. The local model was locally requantized Q4_0, not the incomplete official Q4_0 download. Thermals during this sweep: max system sensor 81.0 C, max GPU 68 C. Raw files: `compare-summary.txt`, `compare-summary.json`, `compare-gemini.json`, `compare-local-full.json`, `compare-local-1024.json`, `compare-live.mjs`, `lane-bench.mjs`, `lane-bench.json`, `screens.json`, `gen-screens.py` in the bench directory.
 
-## Real Opendive Electron app test
+## Real Opendive Electron app test (2026-12-18, previous local model)
 
-Date: 2026-12-18, same laptop. The real Electron app was driven on GNOME Wayland with real XDG portal capture and input, a temporary config, and typed commands injected through `OPENDIVE_LIVE_TEST_TEXT` about 1200 ms after `[live] ready`. This exercises the live screen loop, tool calls, safety gates, and portal input, but not microphones or ASR. `OPENDIVE_CONFIRM=0` disabled the per-action approval island for unattended runs; the control-bar skip guard, duplicate suppression, parser, done-claim verification, and other gates stayed active. Brave, Firefox, and the Proton VPN window were closed and live history was cleared before each case.
+Date: 2026-12-18, same laptop. The real Electron app was driven on GNOME Wayland with real XDG portal capture and input, a temporary config, and typed commands injected through `OPENDIVE_LIVE_TEST_TEXT` about 1200 ms after `[live] ready`. This exercises the live screen loop, tool calls, safety gates, and portal input, but not microphones or ASR. `OPENDIVE_CONFIRM=0` disabled the per-action approval island for unattended runs; the control-bar skip guard, duplicate suppression, parser, done-claim verification, and other gates stayed active. Brave, Firefox, and the Proton VPN window were closed and live history was cleared before each case. Qwen3-VL-4B real-app results are in the 2026-12-19 section above.
 
 Starting state: OpenCode terminal visible, with the Opendive app icon added to the dock. Success was checked externally: Brave or Firefox process launch for "open brave"; a loaded video page plus an active PulseAudio sink input and Brave title containing "Audio playing" for YouTube. One clean run per case.
 
@@ -242,7 +287,7 @@ Suites cover core parsing and policy, session loop with action batching, early c
 Measured in this workspace on 2026-12-19 with `npm test`:
 
 - `tests 177`, `pass 177`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 5584.08966
+- Node test runner `duration_ms` 5252.83128
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.

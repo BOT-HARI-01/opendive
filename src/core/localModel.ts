@@ -22,21 +22,14 @@ export interface LocalModelPair {
 export interface LocalModelInventory {
   pairs: LocalModelPair[];
   available: LocalModelPair | null;
-  qwen3Vl2bFiles: ModelFileInfo[];
 }
 
-const LFM3_CANDIDATES: Array<{ label: string; dir: string; model: string; mmproj: string }> = [
+const LOCAL_MODEL_CANDIDATES: Array<{ label: string; dir: string; model: string; mmproj: string }> = [
   {
-    label: "LFM3-Omni-2B requant Q4_0",
-    dir: path.join("bench"),
-    model: "LFM3-Omni-2B-requant-Q4_0.gguf",
-    mmproj: "mmproj-requant-Q4_0.gguf",
-  },
-  {
-    label: "LFM3-Omni-2B original Q4_K_M",
-    dir: path.join("LFM3-Omni-2B-GGUF"),
-    model: "LFM3-Omni-2B-Q4_K_M.gguf",
-    mmproj: "mmproj-LFM3-Omni-2B-Q4_K_M.gguf",
+    label: "Qwen3-VL-4B-Instruct Q4_K_M",
+    dir: path.join("Qwen3-VL-4B-Instruct-GGUF"),
+    model: "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+    mmproj: "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
   },
 ];
 
@@ -62,8 +55,8 @@ export function defaultModelSearchRoots(repoRoot?: string): string[] {
 }
 
 /**
- * Check explicit paths and known candidate directories for LFM3-Omni-2B
- * model + mmproj pairs, plus any local Qwen3-VL 2B GGUF files.
+ * Check explicit paths and known candidate directories for a Qwen3-VL-4B
+ * model + mmproj pair.
  */
 export function inspectLocalModels(opts: {
   searchRoots?: string[];
@@ -82,7 +75,7 @@ export function inspectLocalModels(opts: {
     path.resolve(root),
   );
   for (const root of roots) {
-    for (const candidate of LFM3_CANDIDATES) {
+    for (const candidate of LOCAL_MODEL_CANDIDATES) {
       const dir = path.join(root, candidate.dir);
       if (!fs.existsSync(dir)) continue;
       const pair: LocalModelPair = {
@@ -93,34 +86,8 @@ export function inspectLocalModels(opts: {
       if (pair.model.exists || pair.mmproj.exists) pairs.push(pair);
     }
   }
-  const qwen3Vl2bFiles: ModelFileInfo[] = [];
-  for (const root of roots) {
-    scanQwenFiles(root, qwen3Vl2bFiles, 0);
-  }
   const available = pairs.find((pair) => pair.model.exists && pair.mmproj.exists) ?? null;
-  return { pairs, available, qwen3Vl2bFiles };
-}
-
-function scanQwenFiles(dir: string, out: ModelFileInfo[], depth: number): void {
-  if (depth > 3 || out.length >= 12) return;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (out.length >= 12) return;
-    if (entry.name === "llama.cpp" || entry.name === ".git") continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      scanQwenFiles(full, out, depth + 1);
-      continue;
-    }
-    if (/qwen.*vl.*2b|qwen3-vl-2b/i.test(entry.name) && /\.gguf$/i.test(entry.name)) {
-      out.push(fileInfo(full));
-    }
-  }
+  return { pairs, available };
 }
 
 export interface VramFitInput {

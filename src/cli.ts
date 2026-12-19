@@ -124,28 +124,20 @@ async function cmdDoctor(): Promise<number> {
       modelBytes: available.model.bytes,
       mmprojBytes: available.mmproj.bytes,
       totalVramMb,
+      contextTokens: 2304,
     });
     line(
       "OK",
       "local live models",
       `${available.label}: model ${modelMb} MB (${available.model.bytes} bytes), mmproj ${mmprojMb} MB (${available.mmproj.bytes} bytes); ` +
-        `estimated ${Math.round(fit.estimatedTotalMb)} MB at 4k context (weights ${Math.round(fit.weightsMb)} + KV ${Math.round(fit.kvCacheMb)} + overhead ${Math.round(fit.overheadMb)})` +
+        `estimated ${Math.round(fit.estimatedTotalMb)} MB at 2.3k context and 1024 px vision (weights ${Math.round(fit.weightsMb)} + KV ${Math.round(fit.kvCacheMb)} + overhead ${Math.round(fit.overheadMb)})` +
         (totalVramMb > 0
           ? ` on ${totalVramMb} MB VRAM (${fit.fits ? `fits, ${Math.round(fit.headroomMb)} MB headroom` : `exceeds by ${Math.round(-fit.headroomMb)} MB`})`
           : " (nvidia-smi VRAM unavailable)") +
         " - opt-in via OPENDIVE_LIVE_PROVIDER=local",
     );
   } else {
-    line("WARN", "local live models", "no complete LFM3-Omni-2B GGUF + mmproj pair found; opt-in local live provider unavailable");
-  }
-  if (localModels.qwen3Vl2bFiles.length) {
-    line(
-      "OK",
-      "qwen3-vl-2b",
-      `${localModels.qwen3Vl2bFiles.length} GGUF file(s) found: ${localModels.qwen3Vl2bFiles.map((f) => `${path.basename(f.path)} (${f.bytes} bytes)`).join(", ")}`,
-    );
-  } else {
-    line("WARN", "qwen3-vl-2b", "not installed under checked model directories; local Qwen3-VL 2B verification unavailable");
+    line("WARN", "local live models", "no complete Qwen3-VL-4B-Instruct GGUF + mmproj pair found; opt-in local live provider unavailable");
   }
   line(
     cfg.actorConfigured ? "OK" : "WARN",
