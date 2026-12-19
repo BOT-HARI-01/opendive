@@ -101,7 +101,7 @@ First launch opens onboarding. Pick Gemini Live, OpenAI Realtime, OpenRouter, Ol
 
 The development `npm start` script runs Electron through XWayland with `--ozone-platform=x11 --no-sandbox`. No root, `/dev/uinput`, `ydotool`, or X11-only input path is needed.
 
-Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-base.en.bin` in `~/.local/share/opendive/whisper/`, or set `OPENDIVE_WHISPER_SERVER` / `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand. See [docs/linux.md](./docs/linux.md).
+Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-base.en.bin` in `~/.local/share/opendive/whisper/`, or set `OPENDIVE_WHISPER_SERVER` / `OPENDIVE_WHISPER_MODEL`. The app starts the server on `127.0.0.1:8178` on demand. See [docs/linux.md](./docs/linux.md). An optional local GigaAM v4 recognizer (Russian/English) is available with `OPENDIVE_VOICE_ASR_PROVIDER=gigaam`; see [Optional local Russian and English transcription](#optional-local-russian-and-english-transcription).
 
 ## Providers
 
@@ -112,6 +112,7 @@ Optional local Whisper: place `whisper-server`, `ggml-tiny.en.bin`, or `ggml-bas
 | OpenRouter realtime | Real-time voice + screen | `OPENROUTER_API_KEY` | `google/gemini-3.8-live` | OpenAI-style event loop at OpenRouter's realtime endpoint |
 | Local Whisper | Speech-to-text | none | `whisper-server` on loopback | Preferred when installed; offline |
 | Local live (opt-in) | Local voice transcripts + screen | none | `lfm3-omni-2b` on loopback llama.cpp | Env-only opt-in (`OPENDIVE_LIVE_PROVIDER=local`); never selected by `auto`; experimental, fails real desktop tasks in published tests |
+| GigaAM v4 (optional local) | Speech-to-text (Russian/English) | none | `gigaam-v4` | `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` + `OPENDIVE_GIGAAM_DIR`; explicit-only, offline, disables live audio providers; see [Optional local Russian and English transcription](#optional-local-russian-and-english-transcription) |
 | DeepSeek | Legacy actor, background planner, fallback ASR | `DEEPSEEK_API_KEY` | `deepseek-flash` actor, `deepseek-asr` ASR | Optional; also used for `task` delegate |
 | NVIDIA NIM | Legacy actor and fallback ASR | `NVIDIA_API_KEY` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Optional; no longer used by the live path |
 | OpenRouter chat (legacy actor) | Legacy actor, background planner | `OPENDIVE_API_KEY` or `OPENROUTER_API_KEY` | `deepseek/deepseek-chat` | `OPENDIVE_PROVIDER=openrouter`, chat-completions planner only |
@@ -130,7 +131,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Live provider:** while a live session is active, the provider you selected receives microphone audio around speech and changed screen JPEG frames at native resolution, capped at about 1 frame per second. The local speech gate drops silence and steady background audio; on Linux, echo cancellation subtracts speaker output from the microphone before streaming. OpenRouter is also supported alongside Gemini and OpenAI.
 - **Local live provider (opt-in):** with `OPENDIVE_LIVE_PROVIDER=local`, local Whisper transcripts and changed screen frames go only to the loopback llama.cpp server you start on this machine. Nothing leaves the computer through a live provider; local tool calls still follow the same mode, confirmation, and verification gates.
 - **Legacy planner and background delegate:** the configured DeepSeek, NVIDIA NIM, or custom OpenAI-compatible endpoint receives task text, recent action history, and a screenshot per step. Live `task` delegation uses the same shared live frames and executor.
-- **Speech-to-text:** local Whisper stays on the machine. If it is unavailable, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
+- **Speech-to-text:** local Whisper and optional local GigaAM v4 stay on the machine. If neither is selected, a WAV clip of one utterance is sent to DeepSeek ASR or NVIDIA NIM Omni.
 - **Local files:** keys, settings, session history, and the portal token live in `~/.config/opendive/` with owner-only permissions. Keys saved from onboarding or Settings are encrypted with Electron safeStorage when available; legacy plaintext `keys.json` files are migrated on read, and when safeStorage is unavailable keys fall back to a mode `0600` plaintext file with a warning in logs and Settings. Keys are never returned to renderers or logged.
 - **Log and child-process scrubbing:** logs, CLI errors, UI debug output, and JSONL event logs pass through a scrubbing layer that masks provider key formats, authorization values, query credentials, and literal configured or environment secret values. Child processes for AT-SPI, GStreamer, ffmpeg, Whisper, tesseract, launchers, and probes receive a sanitized environment without secret-named variables.
 - **Updates:** packaged builds can check GitHub Releases through `electron-updater`. There is no telemetry and no hosted Opendive backend; nothing else is uploaded by the app.
@@ -280,7 +281,8 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_DRY_RUN` | `0` | Truthy values (`1`, `true`, `yes`, `on`) force `dry-run` and take precedence over `OPENDIVE_CONTROL_MODE` |
 | `OPENDIVE_ALWAYS_LISTEN` | `1` | Start live session or voice listening on launch |
 | `OPENDIVE_LIVE_AEC` | enabled | Set to `0` to disable Linux echo cancellation |
-| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper`, `deepseek`, `nim` |
+| `OPENDIVE_VOICE_ASR_PROVIDER` | `auto` | `auto`, `whisper`, `gigaam`, `deepseek`, `nim` |
+| `OPENDIVE_GIGAAM_DIR` | none | Extracted GigaAM v4 directory; required when `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` |
 | `OPENDIVE_WHISPER_SERVER` | auto-detected | Path to `whisper-server` |
 | `OPENDIVE_WHISPER_MODEL` | auto-detected | Path to a ggml whisper model |
 | `OPENDIVE_WHISPER_PORT` | `8178` | Loopback port for local whisper server |
@@ -378,7 +380,7 @@ Local was much faster per model step (about 0.4 to 1.1 s) but completed none of 
 
 ### Unit suite
 
-`npm test` builds TypeScript and runs 17 Node test runner suites: 172 tests passed, 0 failed, duration about 5.46 s (2026-12-19).
+`npm test` builds TypeScript and runs 17 Node test runner suites: 177 tests passed, 0 failed, duration about 5.58 s (2026-12-19).
 
 ## Documentation
 
@@ -427,7 +429,7 @@ opendive/
     core/                   # liveCommands.ts, localLane.ts, workflows.ts, frameDiff.ts, frameMapping.ts, controlMode.ts, elementRef.ts, killSwitch.ts, localModel.ts, plannerSplit.ts, systemTools.ts, session.ts, policy.ts, frames.ts, logger.ts, keyVault.ts, scrub.ts, onboarding.ts
     model/                  # legacy DeepSeek/NIM actor gateway, schema, prompts, mock
     platform/               # portal.ts, capture.ts, keys.ts, injector.ts, systemTools.ts, native.ts
-    voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM), index.ts
+    voice/                  # recorder.ts, aec.ts, asr.ts (Whisper server, DeepSeek, NIM, GigaAM v4), gigaam.ts, index.ts
     electron/               # main.ts, preload.ts, renderer/ (island, overlay, settings, onboarding)
   test/                     # core, model, voice, targeting, atspiBridge, liveLocal, localLive, phase2, phase3, phase4, controlMode, elementRef, frameMapping, killSwitch, localModel, plannerSplit, systemTools suites
   native/                   # Linux AT-SPI helper, macOS JXA and Windows PowerShell helpers
@@ -441,7 +443,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 
 ### Status and known limits
 
-- Strict TypeScript build and 172 unit tests across seventeen suites cover parsing, frame diff, grid/frame mapping, control modes, policy, kill switch and input arbitration, session loop, model gateway, ASR, VAD, live audio gate, local live lane and workflows, local model inspection and VRAM fit, lane routing, renderer syntax, AT-SPI targeting, element refs, and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, system tool validation, risk, confirmation, mode gating and workflow orchestration, and release checksum generation and verification.
+- Strict TypeScript build and 177 unit tests across seventeen suites cover parsing, frame diff, grid/frame mapping, control modes, policy, kill switch and input arbitration, session loop, model gateway, ASR, GigaAM v4 PCM validation and setup checks, VAD, live audio gate, local live lane and workflows, local model inspection and VRAM fit, lane routing, renderer syntax, AT-SPI targeting, element refs, and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, system tool validation, risk, confirmation, mode gating and workflow orchestration, and release checksum generation and verification.
 - Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.3 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
 - Whole-computer control is in active development: the system tool, control modes, double-Esc kill switch, and Settings control-mode card pass build and unit tests. The system tool runs with your user privileges, and its `/bin/sh -lc` command path is not an OS sandbox; mode gates, protected path checks, and confirmation prompts are enforced in-process.
 - The opt-in local live provider (`OPENDIVE_LIVE_PROVIDER=local`) is experimental. On this 4 GB laptop GPU, LFM3-Omni-2B is fast per step and handles simple synthetic clicks at 1024 px, but it failed every real desktop task in the published test. Qwen3-VL 2B model files were not present under the checked directories and are not claimed as installed. Keep Gemini Live as the default for unattended work.
@@ -455,6 +457,19 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams. The local live provider keeps transcripts and frames on loopback.
 - Saved workflows reject launch lines and are limited to 40 action lines; the background delegate still rejects launches.
 - Older `v0.2.x` releases remain published but are superseded by v0.3.3 and do not include the full checksum, Sigstore, and attestation asset set.
+
+## Optional local Russian and English transcription
+
+For source builds, run `npm install --no-save --package-lock=false sherpa-onnx-node@2.0.4` after npm ci.
+Extract the [GigaAM v4 RU/EN transducer](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2) and set these environment variables before launching:
+
+```sh
+export OPENDIVE_VOICE_ASR_PROVIDER=gigaam
+export OPENDIVE_GIGAAM_DIR=/absolute/path/to/extracted-model-directory
+node dist/src/cli.js transcribe --file sample.wav
+```
+
+The first utterance verifies all four model files and loads the CPU recognizer. Use canonical mono PCM16 WAV (8–48 kHz, up to 120 seconds). Each recording is decoded as a batch. This selection disables live audio providers and fails locally if setup is incomplete. Text and screen data still follow the configured planner settings. Unset the two variables to restore automatic selection.
 
 ## Contributing and license
 

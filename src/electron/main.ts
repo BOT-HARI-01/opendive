@@ -509,6 +509,7 @@ function writeJsonFile(file: string, value: unknown): void {
 }
 
 function resolveLiveProvider(preference: string): "gemini" | "openai" | "openrouter" | "local" | "none" {
+  if (process.env.OPENDIVE_VOICE_ASR_PROVIDER?.trim().toLowerCase() === "gigaam") return "none";
   const pref = preference.toLowerCase();
   if (pref === "local") return cfg.localLiveUrl && cfg.localLiveModel ? "local" : "none";
   const has = {
@@ -656,7 +657,9 @@ function applyStoredSettings(): void {
 function refreshVoiceAsrProvider(): void {
   const requested = (process.env.OPENDIVE_VOICE_ASR_PROVIDER || "auto").trim().toLowerCase();
   const whisperAvailable = Boolean(cfg.whisperServerBin && cfg.whisperModel);
-  if (requested === "whisper" || requested === "local") {
+  if (requested === "gigaam") {
+    cfg.voiceAsrProvider = "gigaam";
+  } else if (requested === "whisper" || requested === "local") {
     cfg.voiceAsrProvider = whisperAvailable ? "whisper" : "none";
   } else if (requested === "deepseek") {
     cfg.voiceAsrProvider = cfg.deepseekApiKey ? "deepseek" : "none";
@@ -1823,10 +1826,10 @@ function makeEarlyWhisperTranscriber(): {
   transcriber: ReturnType<typeof createTranscriber>;
   early: EarlyTranscriber;
 } | null {
-  if (!(cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel)) return null;
+  if (cfg.voiceAsrProvider !== "gigaam" && !(cfg.voiceAsrProvider === "whisper" && cfg.whisperServerBin && cfg.whisperModel)) return null;
   try {
     const transcriber = createTranscriber({
-      provider: "whisper",
+      provider: cfg.voiceAsrProvider,
       whisperServerBin: cfg.whisperServerBin,
       whisperModel: cfg.whisperModel,
       whisperPort: cfg.whisperPort,
@@ -5623,13 +5626,15 @@ function registerIpc(): void {
     voiceAutoSubmit: cfg.voiceAutoSubmit,
     voiceAsrProvider: cfg.voiceAsrProvider,
     voiceAsrLabel:
-      cfg.voiceAsrProvider === "whisper"
-        ? "Whisper local"
-        : cfg.voiceAsrProvider === "deepseek"
-          ? "DeepSeek ASR"
-          : cfg.voiceAsrProvider === "nim"
-            ? "NIM Omni"
-            : "off",
+      cfg.voiceAsrProvider === "gigaam"
+        ? "GigaAM v4 local"
+        : cfg.voiceAsrProvider === "whisper"
+          ? "Whisper local"
+          : cfg.voiceAsrProvider === "deepseek"
+            ? "DeepSeek ASR"
+            : cfg.voiceAsrProvider === "nim"
+              ? "NIM Omni"
+              : "off",
     voiceAsrModel: cfg.voiceAsrModel,
     glassLevel: cfg.glassLevel,
     liveConfigured: cfg.liveConfigured,

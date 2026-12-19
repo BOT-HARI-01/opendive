@@ -539,3 +539,81 @@ test("voice: LiveAudioGate forwards quiet speech and rejects sub-floor noise", (
   assert.equal(out.length, 0);
   assert.equal(noisy.speaking, false);
 });
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { GIGAAM_FILES, GigaAM, gigaamSetupProblem, monoPcm } from "../src/voice/gigaam";
+import { createTranscriber as selectSpeech } from "../src/voice/asr";
+import { loadConfig as speechConfig } from "../src/config";
+
+test("GigaAM converts PCM16 and rejects malformed or multichannel recordings", () => {
+  const pcm = Buffer.from([0,128,0,0,0,64]);
+  assert.deepEqual([...monoPcm(encodeWavFromRecorder(pcm)).samples], [-1,0,0.5]);
+  assert.throws(() => monoPcm(Buffer.alloc(2)));
+  assert.throws(() => monoPcm(encodeWavFromRecorder(pcm, 16000, 2)));
+  assert.throws(() => monoPcm(encodeWavFromRecorder(pcm, 0)));
+});
+
+test("GigaAM cannot fall through to hosted ASR or live audio", () => {
+  const saved = { ...process.env };
+  try {
+    process.env.OPENDIVE_VOICE_ASR_PROVIDER = "gigaam";
+    process.env.GEMINI_API_KEY = "fixture";
+    process.env.OPENDIVE_LIVE_PROVIDER = "gemini";
+    delete process.env.OPENDIVE_GIGAAM_DIR;
+    const cfg = speechConfig();
+    assert.equal(cfg.voiceAsrProvider,"gigaam");
+    assert.equal(cfg.liveProvider,"none");
+    const options = {provider: cfg.voiceAsrProvider, deepseekApiKey:"fixture"};
+    assert.throws(() => selectSpeech(options), /OPENDIVE_GIGAAM_DIR/);
+    process.env.OPENDIVE_GIGAAM_DIR = "fixture";
+    assert.equal(selectSpeech(options), selectSpeech(options));
+  } finally {
+    process.env = saved;
+  }
+});
+
+test("GigaAM drops a cancelled decode and reuses the loaded recognizer", async () => {
+  const controller = new AbortController();
+  let loads = 0;
+  const stt = new GigaAM("fixture", async () => {
+    loads++;
+    return {
+      createStream: () => ({ acceptWaveform() {} }),
+      decodeAsync: async () => { controller.abort(); return { text: " Прокрути вниз. " }; },
+    };
+  });
+  const wav = encodeWavFromRecorder(Buffer.alloc(3200));
+  await assert.rejects(stt.transcribe(wav, {signal: controller.signal}), {name:"AbortError"});
+  assert.equal((await stt.transcribe(wav)).text,"Прокрути вниз.");
+  assert.equal(loads,1);
+});
+
+test("GigaAM normalizes output through cleanTranscript", async () => {
+  let reply: { text: string } = { text: " Opendive, open chrome. " };
+  const stt = new GigaAM("fixture", async () => ({
+    createStream: () => ({ acceptWaveform() {} }),
+    decodeAsync: async () => reply,
+  }));
+  const wav = encodeWavFromRecorder(Buffer.alloc(3200));
+  assert.equal((await stt.transcribe(wav)).text, "open chrome.");
+  reply = { text: "EMPTY" };
+  assert.equal((await stt.transcribe(wav)).text, "");
+  reply = { text: "  ```\nopen files\n```  " };
+  assert.equal((await stt.transcribe(wav)).text, "open files");
+});
+
+test("GigaAM setup check reports missing directory and files", () => {
+  assert.match(gigaamSetupProblem(""), /OPENDIVE_GIGAAM_DIR/);
+  assert.match(gigaamSetupProblem(path.join(os.tmpdir(), "opendive-missing-gigaam-dir")), /not found/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "opendive-gigaam-"));
+  try {
+    for (const name of Object.keys(GIGAAM_FILES)) fs.writeFileSync(path.join(dir, name), "fixture");
+    assert.equal(gigaamSetupProblem(dir), "");
+    fs.rmSync(path.join(dir, "tokens.txt"));
+    assert.match(gigaamSetupProblem(dir), /tokens\.txt/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

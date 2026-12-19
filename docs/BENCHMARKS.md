@@ -237,12 +237,12 @@ Takeaway: keep Gemini Live as the default for unattended real desktop work. Loca
 npm test
 ```
 
-Suites cover core parsing and policy, session loop with action batching, early completion and adaptive settle, AT-SPI coordinate review cache, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts including image downscaling and thinking controls, voice capture/VAD/ASR/audio gate, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions expanded shortcut/workflow parsing, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, and release checksum generation and verification. Newer suites cover control-mode parsing and the mode matrix, element ref extraction and verification, grid/screen/stream/frame mapping and stale target patches, the double-Esc kill switch and input arbiter, local model inventory and VRAM fit estimates, planner/decider lane routing, system tool validation, risk, confirmation, mode gating and workflow orchestration, and the local live lane.
+Suites cover core parsing and policy, session loop with action batching, early completion and adaptive settle, AT-SPI coordinate review cache, frame diff, live line grammar, renderer syntax, model gateway/schema/prompts including image downscaling and thinking controls, voice capture/VAD/ASR/audio gate, optional GigaAM v4 transport validation and setup checks, AT-SPI targeting and the Python `--serve` mock, the persistent AT-SPI bridge protocol, live local command decisions expanded shortcut/workflow parsing, the Phase 2 approval preview, semantic risk, typed deciders, done verifier, check facts, streaming planner dispatch, stale-plan detection, plus the Phase 3 safeStorage key vault migration and fallback, secret scrubbing, log scrubbing, sanitized child environment, onboarding checks and first-run decisions, offline demo policy, Codex detection, provider preset validation, and release checksum generation and verification. Newer suites cover control-mode parsing and the mode matrix, element ref extraction and verification, grid/screen/stream/frame mapping and stale target patches, the double-Esc kill switch and input arbiter, local model inventory and VRAM fit estimates, planner/decider lane routing, system tool validation, risk, confirmation, mode gating and workflow orchestration, and the local live lane.
 
 Measured in this workspace on 2026-12-19 with `npm test`:
 
-- `tests 172`, `pass 172`, `fail 0`, `cancelled 0`, `skipped 0`
-- Node test runner `duration_ms` 5457.693681
+- `tests 177`, `pass 177`, `fail 0`, `cancelled 0`, `skipped 0`
+- Node test runner `duration_ms` 5584.08966
 - `npm run build` passed (strict TypeScript build plus renderer asset copy)
 
 The count and time depend on the current tree; run the command yourself and record the output.

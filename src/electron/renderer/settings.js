@@ -695,7 +695,9 @@
       .replace(/^ggml-/, "")
       .replace(/\.bin$/, "");
     const asr =
-      s.voiceAsrProvider === "whisper"
+      s.voiceAsrProvider === "gigaam"
+        ? "GigaAM v4 local"
+        : s.voiceAsrProvider === "whisper"
         ? `Local Whisper${whisperShort ? " - " + whisperShort : ""}`
         : s.voiceAsrProvider === "deepseek"
           ? "DeepSeek ASR"

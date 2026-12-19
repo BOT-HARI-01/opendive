@@ -127,7 +127,7 @@ The `apps(query)` live tool returns up to 40 matching installed entries (name, d
 ## Voice
 
 - Live mode streams gated microphone PCM to the selected realtime provider while enabled. The local gate forwards pre-roll, speech, and a short trailing silence window, and drops idle or steady background audio. On Linux, the echo-cancel source subtracts speaker playback before gating.
-- Non-live mode uses ffmpeg PCM capture and adaptive VAD; auto transcription uses local Whisper when installed, then DeepSeek ASR, then NIM Omni.
+- Non-live mode uses ffmpeg PCM capture and adaptive VAD; auto transcription uses local Whisper when installed, then DeepSeek ASR, then NIM Omni. Selecting optional local GigaAM v4 (`OPENDIVE_VOICE_ASR_PROVIDER=gigaam`) stays on the machine, checks model hashes, and forces live audio providers off.
 - Raw audio is kept in memory. Only `opendive listen --save` writes a clip, and only when explicitly requested.
 - The system microphone gain is never changed automatically by Opendive.
 - Pause voice with the microphone button or `Ctrl+Shift+M`; pause ends the live session, stops the mic stream, and unloads the echo-cancel module.

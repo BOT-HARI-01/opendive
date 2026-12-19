@@ -5,6 +5,7 @@
  * `audio_url` content part. No extra ASR provider is required: the same NIM
  * key used for the actor also transcribes spoken commands.
  */
+import { GigaAM } from "./gigaam";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -332,7 +333,7 @@ export class WhisperTranscriber implements SpeechTranscriber {
 }
 
 export interface CreateTranscriberOptions {
-  /** auto | whisper | deepseek | nim. */
+  /** auto | whisper | gigaam | deepseek | nim. */
   provider?: string;
   deepseekApiKey?: string;
   deepseekBaseURL?: string;
@@ -344,9 +345,18 @@ export interface CreateTranscriberOptions {
   whisperPort?: number;
 }
 
-/** Pick local Whisper (fastest), DeepSeek ASR, or NIM Omni transcription. */
+// Both the speculative pause and final path share one serialized local decoder.
+let gigaam: { dir: string; backend: GigaAM } | undefined;
+
+/** Select the requested ASR, keeping auto-selection unchanged. */
 export function createTranscriber(opts: CreateTranscriberOptions): SpeechTranscriber {
   const pref = String(opts.provider || "auto").toLowerCase();
+  if (pref === "gigaam") {
+    const dir = process.env.OPENDIVE_GIGAAM_DIR?.trim();
+    if (!dir) throw new VoiceError("Set OPENDIVE_GIGAAM_DIR for GigaAM v4", "config");
+    if (gigaam?.dir !== dir) gigaam = { dir, backend: new GigaAM(dir) };
+    return gigaam.backend;
+  }
   const ds = (opts.deepseekApiKey || "").trim();
   const nv = (opts.nvidiaApiKey || "").trim();
   const whisperBin = (opts.whisperServerBin || "").trim();
