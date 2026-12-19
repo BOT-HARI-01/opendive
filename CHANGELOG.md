@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- **Whole-computer system tool:** live `system(op, ...)` covers files (`read_file`, `write_file`, `list_dir`, `search_files`, `mkdir`, `move_path`, `copy_path`, `delete_path`), terminal (`run_command`), GNOME settings (`get_setting`, `set_setting`), windows (`list_windows`, `focus_window`, `close_window`), apps (`list_apps`, `launch_app`), clipboard (`clipboard_read`, `clipboard_write`), and ordered `workflow_run` sequences that mix system ops with visible `{act:[lines]}` batches. Validation, risk, protected paths, confirmations, mode gating, output caps, timeouts, and sanitized child environments run in the local backend.
+- **Control modes:** deterministic local gate in `src/core/controlMode.ts` with `dry-run`, `guide`, `background`, and `drive` (default), enforced before actions, launches, and system tools. Settings includes a Control mode card; `OPENDIVE_CONTROL_MODE` and truthy `OPENDIVE_DRY_RUN` override saved settings and lock conflicting saves.
+- **Double-Esc kill switch and input arbitration:** the first Esc arms with a bar notice, the second within one second stops active work, duplicate observations within 80 ms are coalesced, and `InputArbiter` interrupts active batches on user keys, scroll, clicks, or pointer bursts. The global Esc shortcut is registered only while an action batch is active.
+- **Launch policy update:** live `act` `open`/`launch`, live local `open` shortcuts, and system `launch_app` are allowed in `background` and `drive` and blocked in `dry-run` and `guide`. The background delegate proxy, saved/runnable workflows, and offline demo still reject launches. `LocalLaunchExecutor.launch` uses the shared `spawnLaunch` resolver.
+- **Element refs, frame mapping, and planner split:** new pure modules for element reference extraction and verification, grid/screen/stream/frame mapping with stale target patches, and planner/decider lane routing.
+- **Expanded local lane and workflows:** local fast-lane parsing handles more safe commands and shortcuts, numbered picks, typed commands, and workflow save/list/run/delete with blocking validation for launch, `done`, and `say` lines. Saved workflows live in `~/.config/opendive/workflows.json`.
+- **Opt-in local live provider (experimental):** env-only `OPENDIVE_LIVE_PROVIDER=local` with loopback-only `OPENDIVE_LOCAL_LIVE_URL` validation, local Whisper transcripts, and structured `act` calls through the normal mode, confirmation, stale-frame, and verification gates. `auto` never selects it. `doctor` reports LFM3-Omni-2B model files and VRAM fit, and warns when Qwen3-VL 2B files are absent.
+- **Optional local GigaAM v4 transcription:** explicit-only `OPENDIVE_VOICE_ASR_PROVIDER=gigaam` with `OPENDIVE_GIGAAM_DIR`, SHA-256 verification of the four sherpa-onnx model files, serialized PCM16 decoding, normalized transcripts, UI labels, and `doctor` setup checks. Selecting it disables live audio providers.
+- **Published benchmarks and docs:** README and `docs/BENCHMARKS.md` now publish the local LFM3 runtime benchmarks (CPU, Vulkan, CUDA), synthetic head-to-head versus Gemini Live, real Electron app runs, and unit suite counts. README FAQ and comparison sections were replaced with measured benchmarks and updated provider, control-mode, system-tool, and launch-policy documentation across `docs/providers.md`, `docs/security.md`, `docs/linux.md`, and `SECURITY.md`.
+
+### Tests
+
+- Added suites for control modes, element refs, frame mapping, kill switch and input arbiter, local model inventory and VRAM fit, planner split, system tools, and local live behavior; extended voice tests for GigaAM validation, cancellation, caching, and setup checks. `npm test` passes 177 tests across 17 suites on 2026-12-19.
+
 ## [0.2.2] - 2026-12-16
 
 ### Fixed

@@ -3,13 +3,13 @@
 [![CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/ci.yml)
 [![Mobile CI](https://github.com/BOT-HARI-01/opendive/actions/workflows/mobile.yml/badge.svg)](https://github.com/BOT-HARI-01/opendive/actions/workflows/mobile.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c8ff4d?style=flat-square)](./LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.3-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
+[![Release](https://img.shields.io/badge/release-v0.4.0-c8ff4d?style=flat-square)](https://github.com/BOT-HARI-01/opendive/releases)
 
 **Opendive is an open-source Skydive alternative: a real-time voice and screen computer-use agent for the desktop.** It is built with TypeScript, Node.js, and Electron. GNOME Wayland on Ubuntu 24.04 is the validated backend; macOS and Windows builds are experimental.
 
 Opendive listens to your voice, watches changed screen frames at native resolution, and acts through the XDG desktop portals with a visible lime beacon cursor plus direct system tools for files, terminals, settings, windows, apps, and clipboard. First-run onboarding picks a provider, checks permissions and Chrome accessibility, and offers an offline local-command demo with no key. Control modes let you choose dry-run previews, guide-only pointing, background tool work, or full drive control. A compact dynamic-island control bar stays on top, and a glass settings panel manages providers, keys, voice, capture, control mode, and session history.
 
-- Publisher: `BOT-HARI-01` | Version: `0.3.3` | License: [MIT](./LICENSE)
+- Publisher: `BOT-HARI-01` | Version: `0.4.0` | License: [MIT](./LICENSE)
 - Repo: <https://github.com/BOT-HARI-01/opendive>
 - Website: <https://bot-hari-01.github.io/opendive/>
 - Skydive alternative page: <https://bot-hari-01.github.io/opendive/skydive-alternative/>
@@ -36,13 +36,13 @@ Opendive listens to your voice, watches changed screen frames at native resoluti
 
 ## Download
 
-**Status: v0.3.3 published.** Linux x64 AppImage and tar.gz, macOS arm64/x64 builds, and the Windows x64 installer are attached to the [v0.3.3 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.3.3) (macOS and Windows builds are experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.3.3.
+**Status: v0.4.0 published.** Linux x64 AppImage and tar.gz, macOS arm64/x64 builds, and the Windows x64 installer are attached to the [v0.4.0 release](https://github.com/BOT-HARI-01/opendive/releases/tag/v0.4.0) (macOS and Windows builds are experimental). You can also build from source with the commands below. Older `v0.2.x` releases remain published for history and are superseded by v0.4.0.
 
 ```bash
-# Linux x64: download the v0.3.3 assets, then verify and run
+# Linux x64: download the v0.4.0 assets, then verify and run
 sha256sum -c SHA256SUMS
-chmod +x Opendive-Linux-0.3.3-x86_64.AppImage
-./Opendive-Linux-0.3.3-x86_64.AppImage
+chmod +x Opendive-Linux-0.4.0-x86_64.AppImage
+./Opendive-Linux-0.4.0-x86_64.AppImage
 ```
 
 Each tag release publishes `SHA256SUMS`, per-artifact keyless Sigstore bundles (`*.sigstore.json`), and GitHub build provenance attestations (`*.attestation.json`). Verify with `cosign verify-blob` and `gh attestation verify` using the commands in [docs/SIGNING.md](./docs/SIGNING.md). Linux binaries are unsigned and verified by checksums and signatures. macOS builds are ad-hoc signed or unsigned and not notarized because Apple notarization requires a paid Apple Developer account. Windows installers are signed through the free SignPath Foundation only when the repository signing variables and secret are configured; otherwise they stay unsigned. No paid signing account or fake secret is used.
@@ -444,7 +444,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 ### Status and known limits
 
 - Strict TypeScript build and 177 unit tests across seventeen suites cover parsing, frame diff, grid/frame mapping, control modes, policy, kill switch and input arbitration, session loop, model gateway, ASR, GigaAM v4 PCM validation and setup checks, VAD, live audio gate, local live lane and workflows, local model inspection and VRAM fit, lane routing, renderer syntax, AT-SPI targeting, element refs, and bridge, Phase 2 review and planning, safeStorage key migration, log scrubbing, onboarding decisions, provider preset validation, system tool validation, risk, confirmation, mode gating and workflow orchestration, and release checksum generation and verification.
-- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.3.3 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
+- Live voice and screen sessions are validated against real Gemini Live on GNOME Wayland with native-resolution portal capture, RemoteDesktop input, dynamic island, beacon cursor, and the glass settings panel. v0.4.0 onboarding and Settings windows pass build and unit checks; verify them in a live Electron session on a test desktop before relying on them.
 - Whole-computer control is in active development: the system tool, control modes, double-Esc kill switch, and Settings control-mode card pass build and unit tests. The system tool runs with your user privileges, and its `/bin/sh -lc` command path is not an OS sandbox; mode gates, protected path checks, and confirmation prompts are enforced in-process.
 - The opt-in local live provider (`OPENDIVE_LIVE_PROVIDER=local`) is experimental. On this 4 GB laptop GPU, LFM3-Omni-2B is fast per step and handles simple synthetic clicks at 1024 px, but it failed every real desktop task in the published test. Qwen3-VL 2B model files were not present under the checked directories and are not claimed as installed. Keep Gemini Live as the default for unattended work.
 - The Android app in `mobile/` passes shared host tests, debug assembly, and release lint and was tested on a Motorola moto g45 5G running Android 15 with Gemini Live. Its `Mobile CI` workflow is defined for Android 14 through 16 emulator smoke tests; check the badge for the latest GitHub run. OpenAI Realtime and the planned iOS target are not yet verified on device. Live turns still depend on provider inference latency; see [mobile/docs/benchmark.md](./mobile/docs/benchmark.md) for the measured breakdown and remaining known issues.
@@ -456,7 +456,7 @@ Automated checks run `npm run build` and `npm test`; see [docs/BENCHMARKS.md](./
 - Spoken agent replies (TTS) are not implemented yet; `say` and `done` appear as bar text and history.
 - No OS-enforced sandbox or target-app screen redaction is implemented. Provider privacy terms apply to screen and audio streams. The local live provider keeps transcripts and frames on loopback.
 - Saved workflows reject launch lines and are limited to 40 action lines; the background delegate still rejects launches.
-- Older `v0.2.x` releases remain published but are superseded by v0.3.3 and do not include the full checksum, Sigstore, and attestation asset set.
+- Older `v0.2.x` releases remain published but are superseded by v0.4.0 and do not include the full checksum, Sigstore, and attestation asset set.
 
 ## Optional local Russian and English transcription
 
