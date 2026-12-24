@@ -44,9 +44,11 @@ export function nativeLaunchCommand(platform: NodeJS.Platform, target: string): 
   const trimmed = target.trim();
   if (!trimmed) throw new Error("launch target is empty");
   const lower = trimmed.toLowerCase();
+  // "notepad.exe" looks like a domain name; on Windows it is a program.
+  const isWindowsProgram = platform === "win32" && /^[^/]+\.(exe|msc|msi|cpl|bat|cmd)$/i.test(trimmed);
   const url = /^https?:\/\//i.test(trimmed)
     ? trimmed
-    : /^[\w-]+(\.[\w-]+)+(\/[^\s]*)?$/.test(trimmed)
+    : !isWindowsProgram && /^[\w-]+(\.[\w-]+)+(\/[^\s]*)?$/.test(trimmed)
       ? `https://${trimmed}`
       : null;
 
