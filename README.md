@@ -164,7 +164,7 @@ Read [SECURITY.md](./SECURITY.md) and [docs/security.md](./docs/security.md) bef
 - **Local Whisper speech-to-text** through a loopback `whisper-server` with speculative early transcription during the trailing silence pause (discarded if speech resumes), DeepSeek ASR and NVIDIA NIM Omni fallbacks, plus ffmpeg 16 kHz capture and adaptive VAD.
 - **Background delegate planner:** live `task(op="delegate"|"status"|"stop", text)` hands a long multi-step job to the DeepSeek/NIM planner while the conversation stays live. With `OPENDIVE_STREAM_PLANNER` on (default for DeepSeek), it streams command lines and dispatches each line as it arrives, re-plans on external screen changes, verifies done claims, and falls back to the step loop if the stream fails before any action. The delegate owns the acting turn and receives a note when it finishes.
 - **Visible control and emergency stop:** a lime beacon cursor with glide, click ripples, labels, and numbered AT-SPI badges; clicks on the bar are blocked; double-Esc within 1 s stops active work, and user input interrupts active batches. Launches and visible input follow the active control mode.
-- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, control-mode card with env-lock display, microphone source, glass level, today's session log, and a rolling 24-hour local history.
+- **Dynamic-island bar, glass settings panel, and session history:** hover expansion, write-only key fields with safeStorage encryption and migration, one-click provider presets, provider and model pickers, control-mode card with env-lock display, microphone source, glass level, accent color and agent cursor style and size, today's session log, and a rolling 24-hour local history.
 - **Security and release integrity:** safeStorage-encrypted keys with plaintext 0600 fallback, log and error scrubbing, sanitized child environments, disabled-state command gating, control modes, confirmation-gated system tools, and tag releases with `SHA256SUMS`, keyless Sigstore bundles, GitHub build provenance attestations, and optional free SignPath Foundation Windows signing.
 - **In-app updates in packaged builds:** check GitHub Releases from Settings, download in place, and install on restart while keeping keys, preferences, and history. Source runs report updates as unsupported.
 - **Benchmark harness and measured results:** reproducible local smoke and lane scripts, published local model accuracy and runtime benchmarks (Qwen3-VL-4B-Instruct and the previous LFM3-Omni-2B), synthetic head-to-head vs Gemini Live, and real Electron app tests in [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
@@ -264,7 +264,7 @@ Instant local commands skip the model in the legacy/CLI path: `type`, `label`, `
 
 ## Configuration
 
-Environment variables live in `.env` (gitignored, recommended mode `0600`) or the process environment. Settings saved from the app override provider keys, model choices, always-listen, microphone input, and glass level for the running install.
+Environment variables live in `.env` (gitignored, recommended mode `0600`) or the process environment. Settings saved from the app override provider keys, model choices, always-listen, microphone input, glass level, accent color, and cursor style and size for the running install.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
