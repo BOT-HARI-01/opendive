@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <title>Opendive overlay</title>
+    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="overlay.css" />
   </head>
   <body>
@@ -11,6 +12,7 @@
     <div id="agentCursor" class="agent-cursor" hidden aria-hidden="true">
       <svg class="cursor-arrow" viewBox="0 0 32 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <path
+          class="cursor-body"
           d="M2 2
              L2 31.5
              L9.4 24.2
@@ -19,21 +21,20 @@
              L14.8 22.4
              L25 22.4
              Z"
-          fill="#c8ff4d"
-          stroke="#0b0b0b"
           stroke-width="2.4"
           stroke-linejoin="round"
           stroke-linecap="round"
         />
         <path
+          class="cursor-shine"
           d="M5.4 7.4 L5.4 26"
           fill="none"
-          stroke="#0b0b0b"
           stroke-width="1.1"
           stroke-linecap="round"
           opacity="0.2"
         />
       </svg>
+      <span class="cursor-dot"></span>
       <span class="tag">Opendive</span>
     </div>
     <div id="pill" class="pill" hidden>

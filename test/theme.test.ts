@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import {
   ACCENT_PRESETS,
   DEFAULT_THEME,
@@ -13,6 +15,9 @@ import {
   themeVars,
   tintIcon,
 } from "../src/core/theme";
+import { findRepoRoot } from "../src/config";
+
+const rendererDir = path.join(findRepoRoot(), "src", "electron", "renderer");
 
 test("accent accepts preset ids and hex colors only", () => {
   assert.equal(normalizeAccent(" Sky "), "sky");
@@ -82,6 +87,18 @@ test("environment variables set the theme", () => {
     cursorSize: 150,
   });
   assert.deepEqual(themeFromEnv({ OPENDIVE_ACCENT: "nope" }), DEFAULT_THEME);
+});
+
+test("renderer CSS takes the accent from theme.css only", () => {
+  const defaults = fs.readFileSync(path.join(rendererDir, "theme.css"), "utf8");
+  for (const [name, value] of Object.entries(themeVars(DEFAULT_THEME))) {
+    assert.ok(defaults.includes(`${name}: ${value};`), name);
+  }
+  for (const file of fs.readdirSync(rendererDir)) {
+    const source = fs.readFileSync(path.join(rendererDir, file), "utf8");
+    if (file !== "theme.css") assert.doesNotMatch(source, /#c8ff4d|#d6ff75|200,\s*255,\s*77/i, file);
+    if (file.endsWith(".html")) assert.match(source, /href="theme\.css"/, file);
+  }
 });
 
 test("tray icon tint recolors the lime pixels and leaves neutrals alone", () => {

@@ -203,7 +203,7 @@ export function parseLiveLine(rawLine: string): LiveLine | null {
       if (!text) return null;
       return {
         kind: "action",
-        action: { type: "annotate", text: text.slice(0, 200), x, y, color: "#c8ff4d" },
+        action: { type: "annotate", text: text.slice(0, 200), x, y },
         raw,
       };
     }

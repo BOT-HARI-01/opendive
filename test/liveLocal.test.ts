@@ -65,7 +65,7 @@ test("live local lane: expanded local shortcuts parse before the model", () => {
 
   const label = parseLiveLocalCommand("label ship it");
   assert.ok(label && label.kind === "action");
-  assert.deepEqual(label.action, { type: "annotate", text: "ship it", x: 500, y: 400, color: "#c8ff4d" });
+  assert.deepEqual(label.action, { type: "annotate", text: "ship it", x: 500, y: 400 });
 
   const wait = parseLiveLocalCommand("wait 500");
   assert.ok(wait && wait.kind === "action");

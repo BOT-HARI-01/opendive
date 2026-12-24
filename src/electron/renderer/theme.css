@@ -1,0 +1,12 @@
+/*
+ * Theme defaults (original lime). preload.ts overrides these at runtime with
+ * the saved theme; see src/core/theme.ts.
+ */
+:root {
+  --accent: #c8ff4d;
+  --accent-rgb: 200, 255, 77;
+  --accent-hover: #d6ff75;
+  --accent-ink: #0a0a0a;
+  --accent-text: #c8ff4d;
+  --cursor-scale: 1;
+}

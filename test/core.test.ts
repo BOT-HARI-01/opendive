@@ -299,7 +299,7 @@ test("policy: confirmation rules + local commands", () => {
   assert.equal(requiresConfirmation({ type: "type", text: "hello" }, "anything", []), false);
 
   assert.deepEqual(parseLocalCommand("type Hello, world!")?.action, { type: "type", text: "Hello, world!" });
-  assert.deepEqual(parseLocalCommand("label Ship it")?.action, { type: "annotate", text: "Ship it", x: 500, y: 400, color: "#c8ff4d" });
+  assert.deepEqual(parseLocalCommand("label Ship it")?.action, { type: "annotate", text: "Ship it", x: 500, y: 400 });
   assert.deepEqual(parseLocalCommand("open chrome")?.action, { type: "launch", target: "chrome" });
   assert.deepEqual(parseLocalCommand("open https://example.com")?.action, { type: "launch", target: "https://example.com" });
   assert.deepEqual(parseLocalCommand("open example.com")?.action, { type: "launch", target: "example.com" });

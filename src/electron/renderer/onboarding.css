@@ -27,7 +27,7 @@
 
 .preset.selected {
   border-color: var(--accent-line);
-  background: rgba(200, 255, 77, 0.08);
+  background: rgba(var(--accent-rgb), 0.08);
 }
 
 .preset.unavailable {
@@ -85,7 +85,7 @@
 .offline-title {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .offline-list {
@@ -138,8 +138,8 @@
 }
 
 .check-row.ok .check-dot {
-  background: var(--accent);
-  box-shadow: 0 0 10px rgba(200, 255, 77, 0.4);
+  background: var(--accent-text);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.4);
 }
 
 .check-row.warn .check-dot {
@@ -177,7 +177,7 @@
 }
 
 .check-row.ok .check-status {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-line);
 }
 
@@ -274,9 +274,9 @@
   font-size: 11px;
   border-radius: 8px;
   font-weight: 650;
-  background: #c8ff4d;
-  color: #0b0b0b;
-  border: 1px solid #c8ff4d;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 1px solid var(--accent);
   cursor: pointer;
   line-height: 1.2;
 }

@@ -32,7 +32,7 @@ body {
   display: none;
 }
 
-/* Direct lime pointer, anchored so the arrow tip is exactly at (0, 0). */
+/* Direct accent pointer, anchored so the arrow tip is exactly at (0, 0). */
 .agent-cursor .cursor-arrow {
   position: absolute;
   left: -2px;
@@ -40,22 +40,64 @@ body {
   width: 32px;
   height: 40px;
   overflow: visible;
-  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 8px rgba(200, 255, 77, 0.42));
+  /* Scale around the arrow tip so it stays on the exact coordinate. */
+  transform: scale(var(--cursor-scale));
+  transform-origin: 2px 2px;
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.42));
+}
+
+.agent-cursor .cursor-body {
+  fill: var(--accent);
+  stroke: var(--accent-ink);
+}
+
+.agent-cursor .cursor-shine {
+  stroke: var(--accent-ink);
+}
+
+/* Minimal dot, centered on the coordinate. */
+.agent-cursor .cursor-dot {
+  display: none;
+  position: absolute;
+  box-sizing: border-box;
+  width: calc(14px * var(--cursor-scale));
+  height: calc(14px * var(--cursor-scale));
+  left: calc(-7px * var(--cursor-scale));
+  top: calc(-7px * var(--cursor-scale));
+  border-radius: 50%;
+  background: var(--accent);
+  border: calc(2px * var(--cursor-scale)) solid var(--accent-ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+:root[data-cursor-style="dot"] .agent-cursor .cursor-arrow,
+:root[data-cursor-style="dot"] .agent-cursor .tag,
+:root[data-cursor-style="arrow"] .agent-cursor .tag {
+  display: none;
+}
+
+:root[data-cursor-style="dot"] .agent-cursor .cursor-dot {
+  display: block;
 }
 
 .agent-cursor.active .cursor-arrow {
-  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 12px rgba(200, 255, 77, 0.72));
+  filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 12px rgba(var(--accent-rgb), 0.72));
+}
+
+/* The plain arrow has a neutral shadow and no accent glow. */
+:root[data-cursor-style="arrow"] .agent-cursor .cursor-arrow {
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.6));
 }
 
 .agent-cursor .tag {
   position: absolute;
-  left: 24px;
-  top: 27px;
+  left: calc(24px * var(--cursor-scale));
+  top: calc(27px * var(--cursor-scale));
   padding: 3px 7px;
   border-radius: 6px;
   background: #0b0b0b;
-  border: 1px solid #c8ff4d;
-  color: #c8ff4d;
+  border: 1px solid var(--accent-text);
+  color: var(--accent-text);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 9.5px;
   font-weight: 600;
@@ -102,7 +144,7 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #c8ff4d;
+  background: var(--accent-text);
   flex: 0 0 6px;
 }
 
@@ -119,7 +161,7 @@ body {
   margin-left: -17px;
   margin-top: -17px;
   border-radius: 50%;
-  border: 2.5px solid #c8ff4d;
+  border: 2.5px solid var(--accent-text);
   animation: halo 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
 }
 
@@ -156,7 +198,7 @@ body {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  border: 2.5px solid var(--c, #c8ff4d);
+  border: 2.5px solid var(--c, var(--accent-text));
 }
 
 .annotation .label {
@@ -164,8 +206,8 @@ body {
   padding: 5px 9px;
   border-radius: 5px;
   background: #0f0f0f;
-  border: 1px solid var(--c, #c8ff4d);
-  color: var(--c, #c8ff4d);
+  border: 1px solid var(--c, var(--accent-text));
+  color: var(--c, var(--accent-text));
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 11px;
   font-weight: 500;
@@ -194,9 +236,9 @@ body {
   height: 20px;
   padding: 0 5px;
   border-radius: 10px;
-  background: #c8ff4d;
-  color: #0b0b0b;
-  border: 1.5px solid #0b0b0b;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 1.5px solid var(--accent-ink);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 11px;
   font-weight: 700;
