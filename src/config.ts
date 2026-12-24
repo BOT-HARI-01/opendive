@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseControlModeEnv, type ControlMode } from "./core/controlMode";
+import { themeFromEnv, type Theme } from "./core/theme";
 
 export function findRepoRoot(start: string = __dirname): string {
   let dir = path.resolve(start);
@@ -126,6 +127,7 @@ export interface AppConfig {
   alwaysListen: boolean;
   /** Shared app surface: 0 = solid dark, 100 = strongest liquid glass. */
   glassLevel: number;
+  theme: Theme;
   voiceInput: string;
   voiceMaxMs: number;
   voiceSilenceMs: number;
@@ -330,6 +332,7 @@ export function loadConfig(): AppConfig {
     offlineDemo: boolEnv("OPENDIVE_OFFLINE_DEMO", false),
     alwaysListen: boolEnv("OPENDIVE_ALWAYS_LISTEN", true),
     glassLevel: numberEnv("OPENDIVE_GLASS_LEVEL", 35, 0, 100),
+    theme: themeFromEnv(process.env),
     voiceInput: (process.env.OPENDIVE_AUDIO_INPUT || "default").trim(),
     voiceMaxMs: numberEnv("OPENDIVE_VOICE_MAX_MS", 15000, 1000, 60000),
     voiceSilenceMs: numberEnv("OPENDIVE_VOICE_SILENCE_MS", 400, 200, 5000),
