@@ -228,6 +228,8 @@ export interface WhisperTranscriberOptions extends TranscriberOptions {
   modelPath?: string;
   port?: number;
   threads?: number;
+  /** Test seam: override child_process.spawn. */
+  spawnProcess?: typeof spawn;
 }
 
 /**
@@ -241,6 +243,7 @@ export class WhisperTranscriber implements SpeechTranscriber {
   private readonly modelPath: string;
   private readonly baseURL: string;
   private readonly threads: number;
+  private readonly spawnProcess: typeof spawn;
   private startPromise: Promise<void> | null = null;
 
   constructor(opts: WhisperTranscriberOptions) {
@@ -250,6 +253,7 @@ export class WhisperTranscriber implements SpeechTranscriber {
       throw new VoiceError("Local Whisper is not installed (whisper-server and model missing)", "missing_key");
     }
     this.serverBin = bin;
+    this.spawnProcess = opts.spawnProcess ?? spawn;
     this.modelPath = modelPath;
     const port = opts.port ?? Number(process.env.OPENDIVE_WHISPER_PORT || 8178);
     this.baseURL = `http://127.0.0.1:${port}`;
@@ -273,10 +277,10 @@ export class WhisperTranscriber implements SpeechTranscriber {
     if (this.startPromise) return this.startPromise;
     this.startPromise = (async () => {
       try {
-        const child = spawn(
+        const child = this.spawnProcess(
           this.serverBin,
           ["-m", this.modelPath, "--host", "127.0.0.1", "--port", this.baseURL.split(":").pop()!, "-t", String(this.threads)],
-          { stdio: "ignore", detached: true, env: minimalChildEnv() },
+          { stdio: "ignore", detached: true, windowsHide: true, env: minimalChildEnv() },
         );
         child.once("error", () => {
           /* surfaced by the health timeout below */
