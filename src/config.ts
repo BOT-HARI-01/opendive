@@ -179,6 +179,11 @@ function imageDetailEnv(name: string, fallback: "low" | "high" | "auto"): "low" 
   return fallback;
 }
 
+export function whisperServerCandidates(whisperDir: string, repoRoot: string, override: string, platform: NodeJS.Platform): string[] {
+  const name = platform === "win32" ? "whisper-server.exe" : "whisper-server";
+  return [override, path.join(whisperDir, name), path.join(repoRoot, "whisper", name)].filter(Boolean);
+}
+
 export function loadConfig(): AppConfig {
   const repoRoot = findRepoRoot();
   loadDotEnv(path.join(repoRoot, ".env"));
@@ -247,11 +252,6 @@ export function loadConfig(): AppConfig {
       return false;
     }
   };
-  const whisperServerCandidates = [
-    process.env.OPENDIVE_WHISPER_SERVER || "",
-    path.join(whisperDir, "whisper-server"),
-    path.join(repoRoot, "whisper", "whisper-server"),
-  ].filter(Boolean);
   const whisperModelCandidates = [
     process.env.OPENDIVE_WHISPER_MODEL || "",
     // tiny.en transcribes short commands in ~0.45 s on CPU vs ~1.0 s for base.en.
@@ -260,7 +260,8 @@ export function loadConfig(): AppConfig {
     path.join(repoRoot, "whisper", "ggml-tiny.en.bin"),
     path.join(repoRoot, "whisper", "ggml-base.en.bin"),
   ].filter(Boolean);
-  const whisperServerBin = whisperServerCandidates.find(existsFile) || "";
+  const whisperServerBin =
+    whisperServerCandidates(whisperDir, repoRoot, process.env.OPENDIVE_WHISPER_SERVER || "", process.platform).find(existsFile) || "";
   const whisperModel = whisperServerBin ? whisperModelCandidates.find(existsFile) || "" : "";
   const whisperPort = numberEnv("OPENDIVE_WHISPER_PORT", 8178, 1024, 65535);
   const whisperAvailable = Boolean(whisperServerBin && whisperModel);
