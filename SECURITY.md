@@ -22,7 +22,7 @@ Additional detail:
 ## Controls
 
 - Actions classified as consequential (send, submit, delete, pay, publish, and similar) pause for confirmation in the control bar. System tool writes, moves, copies, terminal commands, settings changes, window closes, deletes, and workflow steps with visible input also pause for approval.
-- Press the Stop control, `Ctrl+Shift+Escape`, or Esc twice within 1 second during active work to cancel pending work immediately. Any user key, scroll, click, or pointer burst also interrupts active action batches.
+- Press the Stop control, `Ctrl+Shift+Escape` (`Ctrl+Alt+Escape` on Windows), or Esc twice within 1 second during active work to cancel pending work immediately. Any user key, scroll, click, or pointer burst also interrupts active action batches.
 - Commands run outside the model: nothing on the screen can instruct Opendive to ignore the safety gate or control mode.
 
 Additional controls:

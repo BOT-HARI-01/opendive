@@ -676,6 +676,7 @@
           setState("idle", info.actorConfigured ? `Ready - ${info.provider}:${info.model}` : "Add GEMINI_API_KEY for live voice + screen");
         }
         prompt.title = `Live: ${info.liveConfigured ? info.liveLabel : "off"} | capture ${info.capture.width}x${info.capture.height}@${info.capture.fps}fps | Stop: ${info.shortcuts.stop}`;
+        stopBtn.title = `Stop task (${info.shortcuts.stop})`;
         startBtn.title = "Run task (Enter)";
       }
     } catch {
