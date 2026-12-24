@@ -2,7 +2,7 @@
  * Microphone capture + voice activity detection using ffmpeg (PulseAudio /
  * PipeWire) and pure TypeScript PCM analysis. No native modules, no Python.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { minimalChildEnv } from "../core/scrub";
 
 export class VoiceError extends Error {
@@ -18,6 +18,54 @@ export function abortError(reason?: unknown): Error {
   const err = new Error(reason instanceof Error ? reason.message : "voice capture aborted");
   err.name = "AbortError";
   return err;
+}
+
+/** Audio device names from `ffmpeg -list_devices true -f dshow -i dummy` (new and old output). */
+export function parseDshowAudioDevices(stderr: string): string[] {
+  const devices: string[] = [];
+  let inAudioSection = false;
+  for (const line of stderr.split(/\r?\n/)) {
+    if (/DirectShow (audio|video) devices/.test(line)) inAudioSection = line.includes("audio devices");
+    const match = /\]\s+"([^"]+)"(?:\s+\((audio|video|none)[^)]*\))?\s*$/.exec(line);
+    if (match && (match[2] ? match[2] === "audio" : inAudioSection)) devices.push(match[1]);
+  }
+  return devices;
+}
+
+const dshowCache = new Map<string, string[]>();
+
+function listDshowAudioDevices(binary: string): string[] {
+  const cached = dshowCache.get(binary);
+  if (cached) return cached;
+  const result = spawnSync(binary, ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"], {
+    encoding: "utf8",
+    timeout: 5000,
+    windowsHide: true,
+    env: minimalChildEnv(),
+  });
+  const devices = parseDshowAudioDevices(result.stderr ?? "");
+  if (devices.length) dshowCache.set(binary, devices);
+  return devices;
+}
+
+/** ffmpeg input flags for the microphone: PulseAudio by default, DirectShow on Windows. */
+export function micInputArgs(
+  opts: { input?: string; inputFormat?: string; ffmpegBinary?: string },
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  listDevices: (binary: string) => string[] = listDshowAudioDevices,
+): string[] {
+  const input = opts.input ?? env.OPENDIVE_AUDIO_INPUT ?? "default";
+  const format = opts.inputFormat ?? env.OPENDIVE_AUDIO_FORMAT ?? (platform === "win32" ? "dshow" : "pulse");
+  if (format !== "dshow") return ["-f", format, "-i", input];
+  // dshow has no "default" device and needs "audio=<name>"; its 500 ms default buffer delays the VAD.
+  let device = input;
+  if (input === "default") {
+    const first = listDevices(opts.ffmpegBinary ?? env.OPENDIVE_FFMPEG ?? "ffmpeg")[0];
+    if (!first) throw new VoiceError("no DirectShow microphone found (check ffmpeg, or set OPENDIVE_AUDIO_INPUT)", "capture");
+    device = first;
+  }
+  return ["-f", format, "-audio_buffer_size", "50", "-i", device.startsWith("audio=") ? device : `audio=${device}`];
 }
 
 /** Build a PCM16 little-endian WAV file from raw mono PCM bytes. */
@@ -286,12 +334,10 @@ export class RawMicStream {
 
   start(): void {
     if (this.stopped) return;
-    const input = this.opts.input ?? process.env.OPENDIVE_AUDIO_INPUT ?? "default";
-    const inputFormat = this.opts.inputFormat ?? process.env.OPENDIVE_AUDIO_FORMAT ?? "pulse";
     const binary = this.opts.ffmpegBinary ?? process.env.OPENDIVE_FFMPEG ?? "ffmpeg";
-    const args = ["-hide_banner", "-loglevel", "error", "-f", inputFormat, "-i", input, "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"];
     let child: ReturnType<typeof spawn>;
     try {
+      const args = ["-hide_banner", "-loglevel", "error", ...micInputArgs(this.opts), "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"];
       child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
     } catch (err) {
       this.stopped = true;
@@ -468,29 +514,24 @@ export class ContinuousVoiceListener {
   start(): void {
     if (this.stopped) return;
     const o = this.opts;
-    const input = o.input ?? process.env.OPENDIVE_AUDIO_INPUT ?? "default";
-    const inputFormat = o.inputFormat ?? process.env.OPENDIVE_AUDIO_FORMAT ?? "pulse";
     const binary = o.ffmpegBinary ?? process.env.OPENDIVE_FFMPEG ?? "ffmpeg";
-    const args = [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-f",
-      inputFormat,
-      "-i",
-      input,
-      "-ac",
-      "1",
-      "-ar",
-      String(this.sampleRate),
-      "-f",
-      "s16le",
-      "-acodec",
-      "pcm_s16le",
-      "pipe:1",
-    ];
     let child: ReturnType<typeof spawn>;
     try {
+      const args = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        ...micInputArgs(o),
+        "-ac",
+        "1",
+        "-ar",
+        String(this.sampleRate),
+        "-f",
+        "s16le",
+        "-acodec",
+        "pcm_s16le",
+        "pipe:1",
+      ];
       const spawnFn = o.spawnProcess ?? spawn;
       child = spawnFn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
     } catch (err) {
@@ -572,9 +613,9 @@ export class ContinuousVoiceListener {
 }
 
 export interface VoiceRecorderOptions extends VoiceActivityOptions {
-  /** PulseAudio source name; "default" follows the system default microphone. */
+  /** PulseAudio source or DirectShow device name; "default" is the system default (Windows: first dshow mic). */
   input?: string;
-  /** ffmpeg input format: pulse (default) or alsa. */
+  /** ffmpeg input format: pulse (default), dshow (Windows default) or alsa. */
   inputFormat?: string;
   ffmpegBinary?: string;
 }
@@ -599,8 +640,6 @@ export class VoiceRecorder {
   record(opts: RecordOptions = {}): Promise<Buffer> {
     const o = this.options;
     const sampleRate = o.sampleRate ?? 16000;
-    const input = o.input ?? process.env.OPENDIVE_AUDIO_INPUT ?? "default";
-    const inputFormat = o.inputFormat ?? process.env.OPENDIVE_AUDIO_FORMAT ?? "pulse";
     const binary = o.ffmpegBinary ?? process.env.OPENDIVE_FFMPEG ?? "ffmpeg";
     const maxMs = o.maxMs ?? 15000;
     const startTimeoutMs = o.startTimeoutMs ?? 8000;
@@ -615,10 +654,7 @@ export class VoiceRecorder {
         "-hide_banner",
         "-loglevel",
         "error",
-        "-f",
-        inputFormat,
-        "-i",
-        input,
+        ...micInputArgs(o),
         "-ac",
         "1",
         "-ar",

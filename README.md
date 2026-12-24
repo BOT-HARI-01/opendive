@@ -286,8 +286,8 @@ Environment variables live in `.env` (gitignored, recommended mode `0600`) or th
 | `OPENDIVE_WHISPER_SERVER` | auto-detected | Path to `whisper-server` |
 | `OPENDIVE_WHISPER_MODEL` | auto-detected | Path to a ggml whisper model |
 | `OPENDIVE_WHISPER_PORT` | `8178` | Loopback port for local whisper server |
-| `OPENDIVE_AUDIO_INPUT` | `default` | PulseAudio/PipeWire source for ffmpeg |
-| `OPENDIVE_AUDIO_FORMAT` | `pulse` | ffmpeg input format |
+| `OPENDIVE_AUDIO_INPUT` | `default` | PulseAudio/PipeWire source for ffmpeg; on Windows a DirectShow device name (`default` = first microphone) |
+| `OPENDIVE_AUDIO_FORMAT` | `pulse` (`dshow` on Windows) | ffmpeg input format |
 | `OPENDIVE_VOICE_SILENCE_MS` | `400` | Silence that ends an utterance |
 | `OPENDIVE_VOICE_START_TIMEOUT_MS` | `8000` | Give up if no speech starts |
 | `OPENDIVE_VOICE_MAX_MS` | `15000` | Maximum utterance length |
