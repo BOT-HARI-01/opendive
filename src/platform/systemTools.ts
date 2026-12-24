@@ -235,7 +235,8 @@ export function createPlatformSystemBackend(): SystemBackend {
       const workdir = resolveUserPath(cwd || "~");
       const timeout = timeoutMs ?? 30_000;
       const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-      const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+      // cmd.exe does not understand Node's \" escaping, so hand it the command verbatim.
+      const args = process.platform === "win32" ? ["/d", "/s", "/c", `"${command}"`] : ["-lc", command];
       return new Promise((resolve) => {
         execFile(
           shell,
@@ -245,6 +246,8 @@ export function createPlatformSystemBackend(): SystemBackend {
             timeout,
             maxBuffer: MAX_COMMAND_BUFFER * 2,
             encoding: "utf8",
+            windowsVerbatimArguments: true,
+            windowsHide: true,
             env: minimalChildEnv(process.env, { OPENDIVE_SYSTEM_TOOL: "1" }),
           },
           (err, stdout, stderr) => {
