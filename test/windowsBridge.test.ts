@@ -26,3 +26,11 @@ test("Windows bridge accepts every key name the key parser accepts", { skip }, (
   const unsupported = runBridge(`foreach ($n in @(${list})) { try { [void](Key-Vk $n) } catch { $n } }`);
   assert.equal(unsupported, "");
 });
+
+test("Windows typing presses Enter and Tab for newlines and tabs", { skip }, () => {
+  const out = runBridge(
+    '[OpendiveNativeInput]::TextInputs("a`r`nb`tc`n") | Where-Object { $_.U.ki.dwFlags -band 2 } | ForEach-Object { "$($_.U.ki.wVk):$($_.U.ki.wScan)" }',
+  );
+  // vk:scan per key release: unicode characters have vk 0, Enter is 13, Tab is 9.
+  assert.deepEqual(out.split(/\r?\n/), ["0:97", "13:0", "0:98", "9:0", "0:99", "13:0"]);
+});

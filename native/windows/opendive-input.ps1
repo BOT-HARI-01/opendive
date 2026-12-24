@@ -35,14 +35,27 @@ public class OpendiveNativeInput {
     return input;
   }
 
+  // Apps ignore a Unicode LF/TAB packet, so newlines and tabs are sent as real key presses.
+  public static INPUT[] TextInputs(string text) {
+    var inputs = new System.Collections.Generic.List<INPUT>();
+    foreach (char ch in text.Replace("\r\n", "\n")) {
+      ushort vk = (ushort)(ch == '\n' || ch == '\r' ? 0x0D : ch == '\t' ? 0x09 : 0);
+      if (vk != 0) {
+        inputs.Add(VkInput(vk, 0));
+        inputs.Add(VkInput(vk, 0x0002));
+      } else {
+        inputs.Add(KeyInput((ushort)ch, 0x0004));
+        inputs.Add(KeyInput((ushort)ch, 0x0004 | 0x0002));
+      }
+    }
+    return inputs.ToArray();
+  }
+
   public static void TypeUnicode(string text) {
-    foreach (char ch in text) {
-      ushort code = (ushort)ch;
-      INPUT[] inputs = new INPUT[] {
-        KeyInput(code, 0x0004),
-        KeyInput(code, 0x0004 | 0x0002)
-      };
-      if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == 0)
+    INPUT[] all = TextInputs(text);
+    for (int i = 0; i < all.Length; i += 2) {
+      INPUT[] pair = new INPUT[] { all[i], all[i + 1] };
+      if (SendInput(2, pair, Marshal.SizeOf(typeof(INPUT))) == 0)
         throw new Exception("Windows blocked Unicode input.");
     }
   }
