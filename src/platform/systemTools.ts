@@ -116,6 +116,11 @@ function firstAvailable(candidates: string[]): string | null {
   return null;
 }
 
+/** Windows PowerShell pipes use the OEM code page unless told otherwise. */
+export function utf8PowerShell(script: string): string {
+  return `[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${script}`;
+}
+
 function parseWmctrlList(stdout: string): SystemWindow[] {
   const out: SystemWindow[] = [];
   for (const line of stdout.split(/\r?\n/)) {
@@ -344,7 +349,7 @@ export function createPlatformSystemBackend(): SystemBackend {
     async clipboardRead() {
       if (process.platform === "darwin") return helperOutput("pbpaste", []);
       if (process.platform === "win32") {
-        return helperOutput("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], 8000);
+        return helperOutput("powershell.exe", ["-NoProfile", "-Command", utf8PowerShell("Get-Clipboard -Raw")], 8000);
       }
       const wl = firstAvailable(["wl-paste"]);
       if (wl) {
@@ -370,7 +375,7 @@ export function createPlatformSystemBackend(): SystemBackend {
       if (process.platform === "win32") {
         const res = await runHelper(
           "powershell.exe",
-          ["-NoProfile", "-Command", "[Console]::In.ReadToEnd() | Set-Clipboard"],
+          ["-NoProfile", "-Command", utf8PowerShell("[Console]::In.ReadToEnd() | Set-Clipboard")],
           { input: text, timeoutMs: 8000 },
         );
         if (res.code !== 0) throw new Error(res.stderr.trim() || "Set-Clipboard failed");
