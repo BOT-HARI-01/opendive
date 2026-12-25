@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Appearance: accent color presets and a custom color, plus cursor style and size. Lime stays the default.
+- `OPENDIVE_ACCENT`, `OPENDIVE_CURSOR_STYLE` and `OPENDIVE_CURSOR_SIZE` set the defaults.
+
 ### Changed
 
 - **Local live model switched to Qwen3-VL-4B-Instruct:** `OPENDIVE_LOCAL_LIVE_MODEL` now defaults to `qwen3-vl-4b`. Model discovery and `doctor` now look for `Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q4_K_M.gguf` plus `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf`, report a VRAM estimate at 2.3k context and 1024 px vision, and warn when that pair is absent. The LFM3-Omni-2B model files were deleted and its current-model references removed; historical LFM3 benchmark results remain published in `docs/BENCHMARKS.md`.
