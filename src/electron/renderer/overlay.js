@@ -118,13 +118,14 @@
     if (!action || typeof action !== "object") return;
     const x = typeof action.x === "number" ? action.x : 500;
     const y = typeof action.y === "number" ? action.y : 400;
-    const color = typeof action.color === "string" && action.color.trim() ? action.color.trim() : "#c8ff4d";
+    // No color means the theme accent (the CSS fallback for --c).
+    const color = typeof action.color === "string" ? action.color.trim() : "";
     const el = document.createElement("div");
     el.className = "annotation";
     const p = normToPx(x, y);
     el.style.left = p.x + "px";
     el.style.top = p.y + "px";
-    el.style.setProperty("--c", color);
+    if (color) el.style.setProperty("--c", color);
     const ring = document.createElement("div");
     ring.className = "ring";
     el.appendChild(ring);

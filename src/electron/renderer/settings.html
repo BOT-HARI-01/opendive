@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <title>Opendive Settings</title>
+    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="settings.css" />
     <link rel="stylesheet" href="onboarding.css" />
   </head>
@@ -65,6 +66,24 @@
             <span class="glass-end">Liquid glass</span>
           </div>
           <p class="note">Applies to the island and settings panel together.</p>
+
+          <div class="theme-block">
+            <span class="theme-title">Accent color</span>
+            <div class="swatches" id="accentSwatches" role="radiogroup" aria-label="Accent color">
+              <label class="swatch custom" title="Custom color">
+                <input id="accentCustom" type="color" aria-label="Custom accent color" />
+              </label>
+            </div>
+          </div>
+          <div class="theme-block">
+            <span class="theme-title">Agent cursor</span>
+            <div class="segments" id="cursorStyles" role="radiogroup" aria-label="Cursor style"></div>
+          </div>
+          <div class="glass-control">
+            <span class="glass-end">Small</span>
+            <input id="cursorSize" class="range" type="range" min="50" max="200" step="10" value="100" aria-label="Cursor size" />
+            <span class="glass-end" id="cursorSizeLabel">100%</span>
+          </div>
         </section>
 
         <section class="card" style="--i: 3">
@@ -165,5 +184,6 @@
       </footer>
     </main>
     <script src="settings.js"></script>
+    <script src="theme-settings.js"></script>
   </body>
 </html>

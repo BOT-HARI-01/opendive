@@ -2,6 +2,19 @@ import { contextBridge, ipcRenderer } from "electron";
 
 type Listener = (event: any) => void;
 
+// Every window gets the theme here, so renderer scripts need no theme code.
+// The values are built and validated in the main process (core/theme.ts).
+function applyTheme(theme: { vars: Record<string, string>; cursorStyle: string }): void {
+  const root = document.documentElement;
+  for (const [name, value] of Object.entries(theme.vars)) root.style.setProperty(name, value);
+  root.dataset.cursorStyle = theme.cursorStyle;
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  void ipcRenderer.invoke("opendive:theme").then(applyTheme);
+});
+ipcRenderer.on("opendive:theme-changed", (_evt, theme) => applyTheme(theme));
+
 contextBridge.exposeInMainWorld("opendive", {
   info: () => ipcRenderer.invoke("opendive:info"),
   start: (payload: { task: string; virtual?: boolean } | string) => ipcRenderer.invoke("opendive:start", payload),
@@ -21,6 +34,8 @@ contextBridge.exposeInMainWorld("opendive", {
   keyClear: (field: string) => ipcRenderer.invoke("opendive:key-clear", field),
   closeOnboarding: () => ipcRenderer.send("opendive:onboarding-close"),
   settings: () => ipcRenderer.invoke("opendive:settings"),
+  theme: () => ipcRenderer.invoke("opendive:theme"),
+  saveTheme: (patch: Record<string, unknown>) => ipcRenderer.invoke("opendive:theme-save", patch),
   saveSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke("opendive:save-settings", patch),
   enableChromeAccessibility: () => ipcRenderer.invoke("opendive:chrome-enable-accessibility"),
   installDependency: (id: string) => ipcRenderer.invoke("opendive:install-dependency", id),

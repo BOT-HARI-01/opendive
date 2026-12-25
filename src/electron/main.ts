@@ -100,6 +100,8 @@ import {
   CONTROL_MODE_INFO,
   type ControlMode,
 } from "../core/controlMode";
+import { resolveTheme } from "../core/theme";
+import { registerThemeIpc, trayIcon } from "./themeIpc";
 import {
   decideFrameGate,
   gridToScreen,
@@ -636,6 +638,7 @@ function applyStoredSettings(): void {
     cfg.glassLevel = Math.max(0, Math.min(100, Math.round(settings.glassLevel)));
   }
   if (typeof settings.offlineDemo === "boolean") cfg.offlineDemo = settings.offlineDemo;
+  cfg.theme = resolveTheme(settings, cfg.theme);
   const savedMode = normalizeControlMode(settings.controlMode);
   configuredControlMode = savedMode ?? DEFAULT_CONTROL_MODE;
   cfg.controlMode = effectiveControlMode();
@@ -2089,7 +2092,7 @@ Targeting & Execution:
 - Launching an app visibly: click its icon in the dock, or open the OS app launcher (Activities or the app grid), type the app name, and press Return. If the app is already running, click its window or dock icon instead of launching another copy.
 - Scrolling: put the pointer over the scrollable content first (scroll x y ... moves there), then scroll with scroll x y 0 dy or the short form scroll down 5 / scroll up 5. Use small tick values, never hundreds. If the page did not move, move the pointer over the content area or check whether you are already at the top or bottom.
 - Aim at centers: Estimate a control's full bounding box (left, top, right, bottom) and use click box x1 y1 x2 y2 for buttons, icons, tabs, cards, rows, and avatars. Never click corners, borders, text labels, or card kebab menus by accident. When find(target) returns a match, use its exact box.
-- Ignore the Opendive control bar at the top center and the lime Opendive cursor overlay; the overlay shows where you act, it is not part of the app UI, so read controls by the app content beneath it.
+- Ignore the Opendive control bar at the top center and the Opendive cursor overlay; the overlay shows where you act, it is not part of the app UI, so read controls by the app content beneath it.
 - Prefer visible UI controls over shortcuts (click + for a new tab; click the address bar or an input box before typing). Use press only for text editing (ctrl+a, BackSpace), submission/dismissal (Return, Escape), or the OS app launcher when an app is not running.
 - Before typing into a populated field (like a URL or search bar), select all (ctrl+a) or clear it first so text does not concatenate.
 - After any action that changes the screen, end with a short wait and stop the turn so you can inspect the next frame before continuing.
@@ -5615,6 +5618,16 @@ function isSettingsOnboardingOrBarSender(evt: unknown): boolean {
 
 function registerIpc(): void {
   loadLiveHistory();
+  registerThemeIpc({
+    get: () => cfg.theme,
+    canSave: isSettingsSender,
+    save: (patch) => {
+      cfg.theme = { ...cfg.theme, ...patch };
+      writeJsonFile(SETTINGS_FILE, { ...readJsonFile(SETTINGS_FILE), ...patch });
+      if (tray && APP_ICON) tray.setImage(trayIcon(APP_ICON, cfg.theme));
+      return cfg.theme;
+    },
+  });
   ipcMain.handle("opendive:info", () => ({
     version: appVersion(),
     provider: cfg.provider,
@@ -6177,9 +6190,9 @@ function registerIpc(): void {
 function setupTray(): void {
   if (tray || !APP_ICON) return;
   try {
-    const image = nativeImage.createFromPath(APP_ICON);
+    const image = trayIcon(APP_ICON, cfg.theme);
     if (image.isEmpty()) return;
-    tray = new Tray(image.resize({ width: 18, height: 18 }));
+    tray = new Tray(image);
     tray.setToolTip("Opendive");
     tray.setContextMenu(
       Menu.buildFromTemplate([

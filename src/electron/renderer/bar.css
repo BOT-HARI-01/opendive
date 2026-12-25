@@ -6,10 +6,8 @@
   --text: #f2f2f2;
   --muted: #9a9a9a;
   --faint: #6f6f6f;
-  --accent: #c8ff4d;
-  --accent-soft: rgba(200, 255, 77, 0.1);
-  --accent-line: rgba(200, 255, 77, 0.42);
-  --ink: #0a0a0a;
+  --accent-soft: rgba(var(--accent-rgb), 0.1);
+  --accent-line: rgba(var(--accent-rgb), 0.42);
 }
 
 * {
@@ -87,7 +85,7 @@ body {
   position: absolute;
   inset: 8px;
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--accent-ink);
 }
 
 .orb.working,
@@ -136,8 +134,8 @@ body {
 }
 
 .icon-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }
 
 .icon-btn:active {
@@ -152,29 +150,29 @@ body {
 .icon-btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 .icon-btn.primary svg {
-  fill: var(--ink);
-  stroke: var(--ink);
+  fill: var(--accent-ink);
+  stroke: var(--accent-ink);
 }
 
 .icon-btn.primary:hover {
-  background: #d6ff75;
-  border-color: #d6ff75;
-  color: var(--ink);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-ink);
 }
 
 .icon-btn.mic.listening {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 .icon-btn.danger:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }
 
 .icon-btn.ghost {
@@ -226,7 +224,7 @@ body {
 }
 
 #prompt:focus {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
 
 #prompt:disabled {
@@ -257,7 +255,7 @@ body {
 
 .dot.working,
 .dot.listening {
-  background: var(--accent);
+  background: var(--accent-text);
 }
 
 .dot.waiting_for_user,
@@ -334,7 +332,7 @@ body {
 }
 
 .hist-item.user .hist-who {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .hist-item.agent .hist-who {
@@ -410,9 +408,9 @@ body {
 
 .preview-highlight {
   position: absolute;
-  border: 2px solid var(--accent);
+  border: 2px solid var(--accent-text);
   border-radius: 4px;
-  background: rgba(200, 255, 77, 0.12);
+  background: rgba(var(--accent-rgb), 0.12);
   box-shadow: 0 0 0 1px rgba(10, 10, 10, 0.55);
   pointer-events: none;
 }
@@ -458,7 +456,7 @@ body {
 .btn.approve {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--ink);
+  color: var(--accent-ink);
 }
 
 .btn.subtle {
@@ -468,8 +466,8 @@ body {
 }
 
 .btn.subtle:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }
 
 .toast {

@@ -220,6 +220,9 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 | `OPENDIVE_MODEL_IMAGE_DETAIL` | `low` | OpenAI-style image detail hint for the model screenshot: `low`, `high`, or `auto`. |
 | `OPENDIVE_SAVE_FRAMES` | `0` | Save captured frames for debugging. |
 | `OPENDIVE_GLASS_LEVEL` | `35` | UI glass intensity (0 to 100). |
+| `OPENDIVE_ACCENT` | `lime` | Accent color: `lime`, `sky`, `violet`, `coral`, `amber`, `rose`, `graphite`, or a `#rrggbb` value. A color saved in Settings takes precedence. |
+| `OPENDIVE_CURSOR_STYLE` | `beacon` | Agent cursor: `beacon` (arrow with glow and tag), `arrow` (plain), or `dot`. |
+| `OPENDIVE_CURSOR_SIZE` | `100` | Agent cursor size in percent (50 to 200). |
 | `OPENDIVE_MAX_STEPS` | `25` | Maximum legacy planner steps (1 to 100). |
 | `OPENDIVE_SETTLE_MS` | `80` | Legacy action settle delay (0 to 5000 ms). |
 | `OPENDIVE_ADAPTIVE_SETTLE` | `1` | Wait for a fresh, quiet frame after an action instead of sleeping the full settle delay. Set to `0` for the fixed delay. |
@@ -245,7 +248,7 @@ Replace the model with an installed vision model that supports tool calls. Pair 
 | File | Purpose |
 | --- | --- |
 | `keys.json` | Keys saved from onboarding or Settings (`geminiApiKey`, `openaiApiKey`, `openrouterApiKey`, `deepseekApiKey`, `compatibleApiKey`, `nvidiaApiKey`), never returned to the renderer. Encrypted with Electron safeStorage when available (envelope `format: "opendive-keys"`, `version: 1`, base64 `ciphertext`); legacy plaintext files are migrated on read; falls back to mode `0600` plaintext with a warning if safeStorage is unavailable. |
-| `settings.json` | Live provider preference, model IDs, `controlMode`, always-listen, microphone input, glass level, actor preset values (`actorProvider`, `actorBaseURL`, `actorModel`), `firstRunCompleted`, and `offlineDemo`. |
+| `settings.json` | Live provider preference, model IDs, `controlMode`, always-listen, microphone input, glass level, theme (`accent`, `cursorStyle`, `cursorSize`), actor preset values (`actorProvider`, `actorBaseURL`, `actorModel`), `firstRunCompleted`, and `offlineDemo`. |
 | `live-history.json` | Rolling 24-hour / 40-entry session history (user transcripts, agent replies, action summaries). |
 | `workflows.json` | Saved live workflows (`version: 1`, name plus validated live command lines, max 40 lines per workflow, mode `0600`). Launch lines and `done`/`say` lines are rejected when saving and loading. |
 | `portal-session.json` | Single-use GNOME portal restore token, saved only when pointer and keyboard are both granted. |

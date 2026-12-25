@@ -384,7 +384,7 @@ export function parseLocalCommand(input: string): LocalCommandResult | null {
   m = /^label\s+([\s\S]+)$/i.exec(wrapped);
   if (m) {
     return {
-      action: { type: "annotate", text: m[1].slice(0, 200), x: 500, y: 400, color: "#c8ff4d" },
+      action: { type: "annotate", text: m[1].slice(0, 200), x: 500, y: 400 },
       summary: "Label shown.",
     };
   }
