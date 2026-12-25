@@ -35,14 +35,27 @@ public class OpendiveNativeInput {
     return input;
   }
 
+  // Apps ignore a Unicode LF/TAB packet, so newlines and tabs are sent as real key presses.
+  public static INPUT[] TextInputs(string text) {
+    var inputs = new System.Collections.Generic.List<INPUT>();
+    foreach (char ch in text.Replace("\r\n", "\n")) {
+      ushort vk = (ushort)(ch == '\n' || ch == '\r' ? 0x0D : ch == '\t' ? 0x09 : 0);
+      if (vk != 0) {
+        inputs.Add(VkInput(vk, 0));
+        inputs.Add(VkInput(vk, 0x0002));
+      } else {
+        inputs.Add(KeyInput((ushort)ch, 0x0004));
+        inputs.Add(KeyInput((ushort)ch, 0x0004 | 0x0002));
+      }
+    }
+    return inputs.ToArray();
+  }
+
   public static void TypeUnicode(string text) {
-    foreach (char ch in text) {
-      ushort code = (ushort)ch;
-      INPUT[] inputs = new INPUT[] {
-        KeyInput(code, 0x0004),
-        KeyInput(code, 0x0004 | 0x0002)
-      };
-      if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))) == 0)
+    INPUT[] all = TextInputs(text);
+    for (int i = 0; i < all.Length; i += 2) {
+      INPUT[] pair = new INPUT[] { all[i], all[i + 1] };
+      if (SendInput(2, pair, Marshal.SizeOf(typeof(INPUT))) == 0)
         throw new Exception("Windows blocked Unicode input.");
     }
   }
@@ -82,40 +95,71 @@ function Key-Vk([string]$key) {
     "return" { return 0x0D }
     "tab" { return 0x09 }
     "space" { return 0x20 }
+    "spacebar" { return 0x20 }
     "backspace" { return 0x08 }
+    "bksp" { return 0x08 }
     "delete" { return 0x2E }
     "del" { return 0x2E }
     "esc" { return 0x1B }
     "escape" { return 0x1B }
     "left" { return 0x25 }
+    "arrowleft" { return 0x25 }
     "up" { return 0x26 }
+    "arrowup" { return 0x26 }
     "right" { return 0x27 }
+    "arrowright" { return 0x27 }
     "down" { return 0x28 }
+    "arrowdown" { return 0x28 }
     "home" { return 0x24 }
     "end" { return 0x23 }
     "pageup" { return 0x21 }
+    "pgup" { return 0x21 }
+    "prior" { return 0x21 }
     "pagedown" { return 0x22 }
+    "pgdn" { return 0x22 }
+    "next" { return 0x22 }
     "insert" { return 0x2D }
+    "ins" { return 0x2D }
     "ctrl" { return 0x11 }
     "control" { return 0x11 }
+    "control_l" { return 0x11 }
     "primary" { return 0x11 }
     "shift" { return 0x10 }
     "alt" { return 0x12 }
+    "alt_l" { return 0x12 }
     "option" { return 0x12 }
     "super" { return 0x5B }
+    "super_l" { return 0x5B }
     "meta" { return 0x5B }
     "win" { return 0x5B }
     "cmd" { return 0x5B }
+    "command" { return 0x5B }
+    "capslock" { return 0x14 }
+    "menu" { return 0x5D }
+    "print" { return 0x2C }
+    "pause" { return 0x13 }
     "-" { return 0xBD }
+    "minus" { return 0xBD }
     "=" { return 0xBB }
+    "equal" { return 0xBB }
+    "plus" { return 0xBB }
     "," { return 0xBC }
+    "comma" { return 0xBC }
     "." { return 0xBE }
+    "period" { return 0xBE }
     "/" { return 0xBF }
+    "slash" { return 0xBF }
     ";" { return 0xBA }
+    "semicolon" { return 0xBA }
     "'" { return 0xDE }
+    "apostrophe" { return 0xDE }
     "[" { return 0xDB }
+    "bracketleft" { return 0xDB }
     "]" { return 0xDD }
+    "bracketright" { return 0xDD }
     "\" { return 0xDC }
+    "backslash" { return 0xDC }
+    '`' { return 0xC0 }
     "grave" { return 0xC0 }
   }
   if ($k.Length -eq 1) {
@@ -184,7 +228,7 @@ function Invoke-CommandObject($cmd) {
           $lower = $part.Trim().ToLower()
           if ($lower -eq "") { continue }
           $vk = [uint16](Key-Vk $lower)
-          if ($lower -in @("ctrl","control","primary","shift","alt","option","super","meta","win","cmd")) {
+          if ($vk -in @(0x10, 0x11, 0x12, 0x5B)) {
             [void]$mods.Add($vk)
           } else { $mains += $vk }
         }

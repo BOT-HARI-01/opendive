@@ -153,9 +153,11 @@ const CHILD_ENV_ALLOW = [
 ];
 
 /** True when an environment variable is safe to pass to a desktop helper. */
-export function isAllowedChildEnvName(name: string): boolean {
+export function isAllowedChildEnvName(name: string, platform: NodeJS.Platform = process.platform): boolean {
   if (!name || isSecretEnvName(name)) return false;
-  return CHILD_ENV_ALLOW.some((pattern) => pattern.test(name));
+  // Windows env names are case-insensitive and arrive as "Path", "SystemRoot", "ComSpec".
+  const key = platform === "win32" ? name.toUpperCase() : name;
+  return CHILD_ENV_ALLOW.some((pattern) => pattern.test(key));
 }
 
 /**
@@ -166,11 +168,12 @@ export function isAllowedChildEnvName(name: string): boolean {
 export function minimalChildEnv(
   source: Record<string, string | undefined> = process.env,
   extra: Record<string, string | undefined> = {},
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(source || {})) {
     if (value === undefined) continue;
-    if (!isAllowedChildEnvName(name)) continue;
+    if (!isAllowedChildEnvName(name, platform)) continue;
     env[name] = value;
   }
   for (const [name, value] of Object.entries(extra || {})) {

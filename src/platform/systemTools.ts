@@ -15,6 +15,7 @@ import type {
   SystemWindow,
 } from "../core/systemTools";
 import { listInstalledApps, spawnLaunch } from "./injector";
+import { closeWindowScript, focusWindowScript, LIST_WINDOWS_SCRIPT } from "./windowsWindows";
 
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_LIST_ENTRIES = 400;
@@ -114,6 +115,15 @@ function firstAvailable(candidates: string[]): string | null {
     }
   }
   return null;
+}
+
+/** Windows PowerShell pipes use the OEM code page unless told otherwise. */
+export function utf8PowerShell(script: string): string {
+  return `[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${script}`;
+}
+
+function windowsPowerShell(script: string): Promise<string> {
+  return helperOutput("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", utf8PowerShell(script)], 10_000);
 }
 
 function parseWmctrlList(stdout: string): SystemWindow[] {
@@ -235,7 +245,8 @@ export function createPlatformSystemBackend(): SystemBackend {
       const workdir = resolveUserPath(cwd || "~");
       const timeout = timeoutMs ?? 30_000;
       const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-      const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-lc", command];
+      // cmd.exe does not understand Node's \" escaping, so hand it the command verbatim.
+      const args = process.platform === "win32" ? ["/d", "/s", "/c", `"${command}"`] : ["-lc", command];
       return new Promise((resolve) => {
         execFile(
           shell,
@@ -245,6 +256,8 @@ export function createPlatformSystemBackend(): SystemBackend {
             timeout,
             maxBuffer: MAX_COMMAND_BUFFER * 2,
             encoding: "utf8",
+            windowsVerbatimArguments: true,
+            windowsHide: true,
             env: minimalChildEnv(process.env, { OPENDIVE_SYSTEM_TOOL: "1" }),
           },
           (err, stdout, stderr) => {
@@ -281,6 +294,7 @@ export function createPlatformSystemBackend(): SystemBackend {
     },
 
     async listWindows() {
+      if (process.platform === "win32") return JSON.parse(await windowsPowerShell(LIST_WINDOWS_SCRIPT)) as SystemWindow[];
       const wm = wmctrl();
       if (wm) {
         const out = await helperOutput(wm, ["-lx"]);
@@ -300,6 +314,10 @@ export function createPlatformSystemBackend(): SystemBackend {
     },
 
     async focusWindow(window) {
+      if (process.platform === "win32") {
+        await windowsPowerShell(focusWindowScript(window));
+        return;
+      }
       const wm = wmctrl();
       if (wm) {
         await helperOutput(wm, ["-i", "-a", window]);
@@ -314,6 +332,10 @@ export function createPlatformSystemBackend(): SystemBackend {
     },
 
     async closeWindow(window) {
+      if (process.platform === "win32") {
+        await windowsPowerShell(closeWindowScript(window));
+        return;
+      }
       const wm = wmctrl();
       if (wm) {
         await helperOutput(wm, ["-i", "-c", window]);
@@ -341,7 +363,7 @@ export function createPlatformSystemBackend(): SystemBackend {
     async clipboardRead() {
       if (process.platform === "darwin") return helperOutput("pbpaste", []);
       if (process.platform === "win32") {
-        return helperOutput("powershell.exe", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], 8000);
+        return helperOutput("powershell.exe", ["-NoProfile", "-Command", utf8PowerShell("Get-Clipboard -Raw")], 8000);
       }
       const wl = firstAvailable(["wl-paste"]);
       if (wl) {
@@ -367,7 +389,7 @@ export function createPlatformSystemBackend(): SystemBackend {
       if (process.platform === "win32") {
         const res = await runHelper(
           "powershell.exe",
-          ["-NoProfile", "-Command", "[Console]::In.ReadToEnd() | Set-Clipboard"],
+          ["-NoProfile", "-Command", utf8PowerShell("[Console]::In.ReadToEnd() | Set-Clipboard")],
           { input: text, timeoutMs: 8000 },
         );
         if (res.code !== 0) throw new Error(res.stderr.trim() || "Set-Clipboard failed");

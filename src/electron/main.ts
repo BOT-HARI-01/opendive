@@ -157,6 +157,8 @@ import { DeepSeekActor, MockActor } from "../model";
 import { FrameBus, GstPipeWireCapture } from "../platform/capture";
 import { LocalLaunchExecutor, PortalExecutor, VirtualExecutor, listInstalledApps } from "../platform/injector";
 import { NativeExecutor } from "../platform/native";
+import { watchStopRequests } from "../core/stopRequest";
+import { shortcutLabels, stopAccelerator } from "../core/shortcuts";
 import { PortalSession, portalCapabilities } from "../platform/portal";
 import {
   createEchoCancelSource,
@@ -5481,7 +5483,7 @@ function settingsPayload(): Record<string, unknown> {
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
     historyCount: liveHistory.length,
     historySince: liveHistory.length ? liveHistory[0].ts : null,
-    shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape", voice: "Ctrl+Shift+M" },
+    shortcuts: shortcutLabels(),
     chromeAccessibility: { ...chromeAccessibility },
     configDir: cfg.configDir,
   };
@@ -5658,7 +5660,7 @@ function registerIpc(): void {
     alwaysListen: cfg.alwaysListen,
     virtualDefault: cfg.virtual,
     capture: { width: cfg.captureWidth, height: cfg.captureHeight, fps: cfg.captureFps },
-    shortcuts: { focus: "Ctrl+Shift+Space", stop: "Ctrl+Shift+Escape", voice: "Ctrl+Shift+M" },
+    shortcuts: shortcutLabels(),
     chromeAccessibility: { ...chromeAccessibility },
   }));
 
@@ -6221,7 +6223,7 @@ function registerShortcuts(): void {
       bar.setFocusable(true);
       bar.focus();
     });
-    const stopOk = globalShortcut.register("CommandOrControl+Shift+Escape", () => {
+    const stopOk = globalShortcut.register(stopAccelerator(), () => {
       void stopActive("Stopped by hotkey");
     });
     const voiceOk = globalShortcut.register("CommandOrControl+Shift+M", () => {
@@ -6254,6 +6256,7 @@ app.whenReady().then(() => {
   setupTray();
   if (app.isPackaged) setTimeout(() => void checkForUpdates(true), 4500);
   writePidFile();
+  if (process.platform === "win32") watchStopRequests(cfg.configDir, () => void stopActive("Stopped from CLI"));
   setState("idle");
   if (shouldShowOnboarding(readJsonFile(SETTINGS_FILE), process.env)) {
     setTimeout(() => {

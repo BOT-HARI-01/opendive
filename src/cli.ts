@@ -12,6 +12,7 @@ import {
   savePortalState,
 } from "./config";
 import { EventLogger } from "./core/logger";
+import { requestStop } from "./core/stopRequest";
 import { controlModeInfo } from "./core/controlMode";
 import { evaluateLocalModelFit, inspectLocalModels } from "./core/localModel";
 import { minimalChildEnv, scrubSecrets, secretValuesFromEnv } from "./core/scrub";
@@ -584,7 +585,7 @@ function cmdStop(): number {
   try {
     const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
     if (!Number.isFinite(pid) || pid <= 1) throw new Error("bad pid file");
-    process.kill(pid, "SIGUSR1");
+    requestStop(cfg.configDir, pid);
     console.log(`sent stop signal to pid ${pid}`);
     return 0;
   } catch (err) {
